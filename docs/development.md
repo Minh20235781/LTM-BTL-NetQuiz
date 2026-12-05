@@ -71,14 +71,14 @@ bash scripts/run-server.sh 8888
 
 RLS bật trên cả tám bảng; không có policy API công khai. Kết nối libpq phải dùng owner/role được cấu hình quyền PostgreSQL phù hợp; tạo role riêng cần cấu hình quyền và RLS tương ứng, không chỉ cấp tên đăng nhập.
 
-`db/seed.sql` chỉ thêm môn học, không tạo tài khoản demo hoặc đáp án giả được duyệt. `db/sample-questions.sql` là dữ liệu phát triển tùy chọn: sau khi có hai tài khoản TEACHER khác nhau, truyền username qua biến psql để thêm 30 câu mẫu (10/mức). Script này ghi trực tiếp câu APPROVED để tạo fixture kiểm thử, không thay cho luồng duyệt của ứng dụng và không dùng cho đề thi thật:
+`db/seed.sql` chỉ thêm môn học, không tạo tài khoản demo hoặc đáp án giả được duyệt. `db/sample-questions.sql` là dữ liệu phát triển tùy chọn: sau khi có một tài khoản `TEACHER` và một tài khoản `ADMIN` đang hoạt động, truyền username qua biến psql để thêm 60 câu mẫu (10/mức cho cả hai loại `EXAM` và `PRACTICE`). Script này ghi trực tiếp câu APPROVED để tạo fixture kiểm thử, không thay cho luồng duyệt của ứng dụng và không dùng cho đề thi thật:
 
 ```bash
 PGDATABASE="$DATABASE_URL" psql -X -v ON_ERROR_STOP=1 \
-  -v creator=teacher01 -v reviewer=teacher02 -f db/sample-questions.sql
+  -v creator=teacher01 -v approver=admin01 -f db/sample-questions.sql
 ```
 
-Schema bổ sung `subjects.is_active`, `exam_session_snapshots.option_order` và `disconnected_at` để biểu diễn ẩn môn, ánh xạ phương án đã xáo và thời điểm mất kết nối. Các ràng buộc số điểm, mode/phòng và JSONB được kiểm tra tại DB. Quyền tạo/duyệt bởi TEACHER, sở hữu phòng và bảo vệ ADMIN cuối cùng vẫn phải được xử lý trong nghiệp vụ/giao dịch server.
+Schema trong `db/schema.sql` khớp đúng 8 bảng và các cột theo đặc tả v2.0 (gồm `usage_type`, `review_note`, trigger `trg_question_approver`, `room_participants.join_status` và `remaining_sec`/`paused`/`disconnect_count`). Các ràng buộc số điểm, mode/phòng và JSONB được kiểm tra tại DB. Quyền sở hữu phòng, chỉ định thí sinh và bảo vệ ADMIN cuối cùng vẫn phải được xử lý trong nghiệp vụ/giao dịch server.
 
 ## Trạng thái hiện thực
 

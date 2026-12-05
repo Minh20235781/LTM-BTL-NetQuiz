@@ -6,7 +6,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE public.users (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     username text UNIQUE NOT NULL CHECK (username ~ '^[A-Za-z0-9_.-]{3,32}$'),
-    salt char(16) NOT NULL CHECK (salt ~ '^[0-9a-f]{16}$'),
+    salt text NOT NULL CHECK (salt ~ '^[0-9a-f]{16}$'),
     password_hash char(64) NOT NULL CHECK (password_hash ~ '^[0-9a-f]{64}$'),
     full_name text NOT NULL CHECK (length(trim(full_name)) > 0),
     role text NOT NULL CHECK (role IN ('ADMIN', 'TEACHER', 'STUDENT')),
@@ -18,27 +18,42 @@ CREATE TABLE public.users (
 );
 CREATE TABLE public.subjects (
     code text PRIMARY KEY,
-    name text NOT NULL,
-    is_active boolean NOT NULL DEFAULT true
+    name text NOT NULL
 );
 CREATE TABLE public.questions (
     id bigserial PRIMARY KEY,
     subject_code text NOT NULL REFERENCES public.subjects(code),
     topic text NOT NULL,
     difficulty smallint NOT NULL CHECK (difficulty BETWEEN 1 AND 3),
+    usage_type text NOT NULL CHECK (usage_type IN ('PRACTICE', 'EXAM')),
     content text NOT NULL,
     opt_a text NOT NULL, opt_b text NOT NULL, opt_c text NOT NULL, opt_d text NOT NULL,
     correct_opt char(1) NOT NULL CHECK (correct_opt IN ('A','B','C','D')),
     explanation text,
+    review_note text,
     status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT','UNDER_REVIEW','APPROVED')),
     created_by uuid NOT NULL REFERENCES public.users(id),
     approved_by uuid REFERENCES public.users(id),
     created_at timestamptz NOT NULL DEFAULT now(),
     approved_at timestamptz,
-    CHECK (approved_by IS NULL OR approved_by <> created_by),
+    -- approved_by must be ADMIN: enforced by trigger trg_question_approver below.
     CHECK (status <> 'APPROVED' OR (approved_by IS NOT NULL AND approved_at IS NOT NULL))
 );
-CREATE INDEX idx_q_pick ON public.questions(subject_code, difficulty) WHERE status = 'APPROVED';
+CREATE INDEX idx_q_pick ON public.questions(usage_type, subject_code, difficulty) WHERE status = 'APPROVED';
+
+CREATE OR REPLACE FUNCTION public.enforce_question_approver() RETURNS trigger AS $$
+BEGIN
+    IF NEW.status = 'APPROVED' AND NOT EXISTS (
+        SELECT 1 FROM public.users WHERE id = NEW.approved_by AND role = 'ADMIN'
+    ) THEN
+        RAISE EXCEPTION 'Chỉ ADMIN mới được duyệt câu hỏi';
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_question_approver
+    BEFORE INSERT OR UPDATE ON public.questions
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_question_approver();
 CREATE TABLE public.exam_rooms (
     id bigserial PRIMARY KEY,
     room_code text UNIQUE NOT NULL,
@@ -59,9 +74,14 @@ CREATE TABLE public.exam_rooms (
 CREATE TABLE public.room_participants (
     room_id bigint REFERENCES public.exam_rooms(id) ON DELETE CASCADE,
     user_id uuid REFERENCES public.users(id),
-    joined_at timestamptz NOT NULL DEFAULT now(),
+    assigned_by uuid REFERENCES public.users(id),
+    assigned_at timestamptz NOT NULL DEFAULT now(),
+    join_status text NOT NULL DEFAULT 'ASSIGNED' CHECK (join_status IN ('ASSIGNED', 'JOINED')),
+    joined_at timestamptz,
     PRIMARY KEY (room_id, user_id)
 );
+CREATE INDEX idx_rp_user ON public.room_participants(user_id);
+CREATE INDEX idx_room_creator ON public.exam_rooms(created_by);
 CREATE TABLE public.exam_results (
     id bigserial PRIMARY KEY,
     room_id bigint REFERENCES public.exam_rooms(id),
@@ -84,10 +104,9 @@ CREATE TABLE public.exam_session_snapshots (
     room_id bigint NOT NULL REFERENCES public.exam_rooms(id),
     question_ids jsonb NOT NULL CHECK (jsonb_typeof(question_ids) = 'array'),
     answers jsonb NOT NULL CHECK (jsonb_typeof(answers) = 'object'),
-    -- Maps displayed A-D choices back to original choices for each question.
-    option_order jsonb NOT NULL CHECK (jsonb_typeof(option_order) = 'object'),
-    exam_end_at timestamptz NOT NULL,
-    disconnected_at timestamptz,
+    remaining_sec integer NOT NULL CHECK (remaining_sec >= 0),
+    paused boolean NOT NULL DEFAULT true,
+    disconnect_count integer NOT NULL DEFAULT 0 CHECK (disconnect_count >= 0),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE public.activity_logs (
