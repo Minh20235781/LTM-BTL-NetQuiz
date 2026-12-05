@@ -1,0 +1,13 @@
+name: C Linux build
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: bash scripts/setup-ubuntu.sh
+      - name: Build with warnings as errors
+        run: make -j2 CFLAGS='-std=c11 -O2 -g -Wall -Wextra -Wpedantic -Werror'
+      - name: Test core, TCP and GTK
+        run: make test

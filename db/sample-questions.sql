@@ -1,0 +1,26 @@
+-- Optional psql seed after TWO distinct TEACHER accounts exist.
+-- Usage: psql -v creator=teacher01 -v reviewer=teacher02 -f db/sample-questions.sql
+-- Run once: adds 30 APPROVED questions (10 per difficulty) to IT4062.
+BEGIN;
+CREATE TEMP TABLE seed_teachers ON COMMIT DROP AS
+SELECT c.id AS creator_id, r.id AS reviewer_id
+FROM public.users c CROSS JOIN public.users r
+WHERE c.username = :'creator' AND r.username = :'reviewer'
+  AND c.role = 'TEACHER' AND r.role = 'TEACHER'
+  AND c.status = 'ACTIVE' AND r.status = 'ACTIVE' AND c.id <> r.id;
+DO $$ BEGIN
+    IF (SELECT count(*) FROM seed_teachers) <> 1 THEN
+        RAISE EXCEPTION 'Need two distinct active TEACHER usernames';
+    END IF;
+END $$;
+-- These synthetic questions are for development only, not real assessment.
+INSERT INTO public.questions(subject_code, topic, difficulty, content,
+    opt_a, opt_b, opt_c, opt_d, correct_opt, explanation, status,
+    created_by, approved_by, approved_at)
+SELECT 'IT4062', 'TCP framing (demo)', difficulty,
+    format('[DEMO %s-%s] Header NetQuiz có kích thước bao nhiêu byte?', difficulty, n),
+    '16 byte', '4 byte', '8 byte', '32 byte', 'A',
+    'Header của giao thức NetQuiz gồm 16 byte; dùng câu mẫu này chỉ để kiểm thử.',
+    'APPROVED', creator_id, reviewer_id, now()
+FROM seed_teachers CROSS JOIN generate_series(1, 3) difficulty CROSS JOIN generate_series(1, 10) n;
+COMMIT;

@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+bin/*
+!bin/.gitkeep
+build/
+logs/*
+!logs/.gitkeep
+*.o
+*.d
+*.core
+__pycache__/
+.vscode/*.log

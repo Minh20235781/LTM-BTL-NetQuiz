@@ -1,317 +1,519 @@
-# NetQuiz – Ứng dụng thi trắc nghiệm trực tuyến
+# NetQuiz - Hệ thống thi trắc nghiệm qua mạng LAN
 
-Bài tập lớn môn **Lập trình mạng (IT4062)**. NetQuiz là hệ thống thi trắc nghiệm client–server: nhiều người dùng kết nối tới một server qua **socket TCP**, tạo và tham gia phòng thi, làm bài trong thời gian giới hạn, nộp bài và nhận kết quả. Ngoài ra còn có chế độ luyện tập, lưu lịch sử và thống kê bằng đồ thị.
+Bài tập lớn môn **Lập trình mạng (IT4062)**. NetQuiz là hệ thống client-server viết bằng C trên Linux, phục vụ thi trắc nghiệm và luyện tập qua mạng LAN. Client sử dụng **GTK3**, giao tiếp với server bằng **TCP unicast**; server lưu dữ liệu trên **Supabase PostgreSQL** thông qua **libpq**.
 
-- **Ngôn ngữ:** C (gcc) trên Ubuntu 22.04, cả server và client
-- **Mạng:** TCP, server một tiến trình dùng `select()`
-- **Giao diện:** GTK3 (viết bằng C), đồ thị vẽ bằng Cairo
-- **Lưu trữ:** file text
+README này được viết theo **Đặc tả thiết kế hệ thống thi trực tuyến phân tán qua mạng LAN, phiên bản 2.0 - C/Socket/GTK3, Supabase và Admin** (34 trang).
 
-> Trạng thái: đang phát triển. Tên file thực thi và một số chi tiết dưới đây là thiết kế dự kiến, sẽ được cập nhật khi code hoàn thiện.
+> **Trạng thái kho mã:** đã dựng bộ khung theo mục 9, có Makefile, schema/seed SQL, server TCP non-blocking, nhóm luồng DB, client GTK3 kiểm tra kết nối và kiểm thử nền tảng. Các luồng tài khoản, phòng thi, luyện tập, quản trị và khôi phục phiên đầy đủ **chưa được triển khai**. Các mục nghiệp vụ bên dưới mô tả mục tiêu theo đặc tả; xem [trạng thái hiện thực và hướng dẫn phát triển](docs/development.md).
 
----
+**Chạy thử nhanh trong Ubuntu 22.04/WSL:**
 
-## 1. Thành viên
+```bash
+bash scripts/setup-ubuntu.sh
+make doctor
+make -j2
+make test
+./bin/exam_server --no-db 8888
+# Mở terminal Ubuntu thứ hai:
+./bin/exam_client 127.0.0.1 8888
+```
 
-| Thành viên | Phụ trách |
+Client hiện có nút kiểm tra kết nối TCP, chưa có đăng nhập/làm bài. Chưa cần Supabase để chạy thử này; cấu hình cloud được chuẩn bị trong `.env.example`.
+
+## 1. Công nghệ và phạm vi
+
+| Thành phần | Thiết kế theo đặc tả |
 |---|---|
-| Hoàng | Khung mạng, tài khoản, phiên, kiểm soát quyền, ghi log; giao diện đăng nhập và cửa sổ chính |
-| Trọng | Phòng thi và luồng thi (tạo, tham gia, bắt đầu, làm bài, nộp, chấm, kết quả); giao diện phòng và màn hình thi |
-| Minh | Ngân hàng câu hỏi, luyện tập, lịch sử, thống kê đồ thị, quản trị câu hỏi; giao diện luyện tập, lịch sử, thống kê |
+| Ngôn ngữ | C99/C11, POSIX.1-2008 |
+| Môi trường | Ubuntu 22.04 LTS, gcc 11.4.0 hoặc tương thích |
+| Giao tiếp client-server | TCP unicast, giao thức ứng dụng tự thiết kế |
+| Socket server | `select()` kết hợp socket non-blocking, timeout 1 giây |
+| Xử lý CSDL | Nhóm 4 luồng DB, mỗi luồng có một `PGconn` riêng |
+| Giao diện | GTK+ 3.0; `GtkDrawingArea` và Cairo để vẽ đồ thị |
+| Lưu trữ chính | Supabase PostgreSQL, truy cập bằng `libpq`, `sslmode=require` |
+| Xác thực | Cơ chế riêng: SHA-256 + Salt, Session Token, RBAC; bộ khung dùng OpenSSL cho SHA-256 và random |
+| Nhật ký | Console, file cục bộ `logs/server_activity.log` và bảng `activity_logs` |
 
-Cả ba thành viên đều viết phần server lẫn giao diện cho module của mình.
+Máy chủ có IP tĩnh trong LAN và cần Internet để kết nối Supabase. Máy trạm chỉ kết nối TCP tới server, không truy cập Supabase trực tiếp. Hệ thống **không sử dụng Supabase Auth**; Supabase đóng vai trò cơ sở dữ liệu.
 
----
+## 2. Phân công công việc theo thành viên
 
-## 2. Chức năng
+Phân công theo bảng chức năng của nhóm, giữ **27 điểm** cho 17 tính năng ban đầu và bổ sung **3 điểm RBAC**, chia đều mỗi thành viên 1 điểm. Tổng phân công là **30 điểm**, mỗi thành viên **10 điểm**. Mô tả kỹ thuật được cập nhật theo đặc tả v2.0; điểm của các tính năng ban đầu giữ theo bảng nhóm cung cấp.
 
-### Chế độ thi
-- Tạo phòng thi: đặt số câu hỏi, thời gian thi, số câu dễ/vừa/khó, chủ đề
-- Xem danh sách phòng và trạng thái: chưa bắt đầu, đang diễn ra, đã kết thúc
-- Tham gia phòng khi phòng chưa bắt đầu
-- Chủ phòng quyết định bắt đầu thi và có thể kết thúc sớm
-- Khi bắt đầu, server gửi đề thi cho mọi người trong phòng
-- Đổi đáp án đã chọn khi còn thời gian
-- Nộp bài sớm; hết giờ server tự chấm và thông báo số câu đúng cho từng người
-- Xem kết quả và bảng xếp hạng của phòng đã kết thúc
+### 2.1. Tổng hợp phân công
 
-### Chế độ luyện tập
-- Tự chọn số câu, thời gian, độ khó và chủ đề
-- Nộp bài và nhận số câu đúng
+| Thành viên | Các tính năng phụ trách | Tổng điểm |
+|---|---|---|
+| **Võ Huy Hoàng** | STT 1-6 (9 điểm) + RBAC phía server: bảng quyền opcode và quản lý vai trò/phiên (1 điểm) | **10** |
+| **Nguyễn Nhật Minh** | STT 7-12 (9 điểm) + RBAC nghiệp vụ phòng thi: sở hữu phòng và tư cách thí sinh (1 điểm) | **10** |
+| **Lê Minh Trọng** | STT 13-17 (9 điểm) + RBAC giao diện, phạm vi kết quả/thống kê và kiểm thử tích hợp (1 điểm) | **10** |
+| **Tổng cộng** | **17 tính năng cơ bản + RBAC** | **30** |
 
-### Chức năng khác
-- Đăng ký, đăng nhập, quản lý phiên, phân quyền (khách, thí sinh, chủ phòng, quản trị viên)
-- Phân loại câu hỏi theo độ khó (1–3) và chủ đề; sinh đề theo cấu hình
-- Lưu lịch sử các bài đã làm, thống kê bằng đồ thị
-- Ghi log hoạt động của server
-- Giao diện đồ họa
+### 2.2. Bảng phân công chi tiết
 
-### Chức năng nâng cao (dự kiến)
-- Vào lại bài đang làm sau khi mất kết nối (RESUME)
-- Băm mật khẩu có salt, khóa tạm khi đăng nhập sai nhiều lần, ngắt kết nối nhàn rỗi
-- Bảng xếp hạng tức thời, chat trong phòng chờ
-- Quản trị và import ngân hàng câu hỏi, xáo trộn đề cho từng thí sinh
-- Tự tìm server bằng UDP broadcast
+Bảng dưới đây giữ người thực hiện và điểm của nhóm, đồng thời thay các mô tả cũ bằng thiết kế hiện tại: header nhị phân 16 byte, TCP unicast, nhóm luồng DB, Supabase và ba vai trò ADMIN/TEACHER/STUDENT. Cột ghi chú của GV để trống để giảng viên nhận xét.
 
----
+| STT | Tên tính năng | Điểm | Người thực hiện | Mô tả tính năng | Ghi chú của GV |
+|---|---|---|---|---|---|
+| 1 | Xử lý truyền dòng | 1 | Võ Huy Hoàng | Đóng khung TCP bằng header nhị phân 16 byte gồm magic, version, opcode, seq_id, payload_len, checksum và reserved; payload tối đa 65.536 byte. Xử lý dính gói/phân mảnh bằng bộ đệm và máy trạng thái trên server non-blocking; dùng readn/writen ở ngữ cảnh phù hợp. | |
+| 2 | Cài đặt cơ chế vào/ra socket trên server | 2 | Võ Huy Hoàng | Xây dựng TCP server dùng select() và socket non-blocking, bộ đệm nhận/hàng đợi gửi riêng từng client. Tích hợp nhóm 4 luồng DB qua hàng đợi và self-pipe; chỉ luồng chính quản lý phiên/phòng và ghi socket, không để truy vấn Supabase chặn vòng lặp mạng. | |
+| 3 | Đăng ký và quản lý tài khoản | 2 | Võ Huy Hoàng | Tự đăng ký chỉ tạo STUDENT; kiểm tra username duy nhất và dữ liệu đầu vào. Băm SHA-256 kết hợp Salt ngẫu nhiên trước khi lưu vào users trên Supabase. Triển khai nghiệp vụ ADMIN tạo tài khoản giảng viên, khóa/mở khóa, đổi vai trò và đặt lại mật khẩu tạm theo chính sách đặc tả. | |
+| 4 | Đăng nhập và quản lý phiên | 2 | Võ Huy Hoàng | Xác thực, cấp token ngẫu nhiên 32 ký tự hex, hỗ trợ đăng xuất và thu hồi phiên. Giữ phiên mất mạng trong 300 giây, khôi phục qua REQ_RECONNECT; ghi snapshot định kỳ khoảng 10 giây để hỗ trợ phục hồi sau khởi động lại. Khóa tài khoản sau 5 lần sai và xử lý yêu cầu đổi mật khẩu tạm lần đầu. | |
+| 5 | Kiểm soát quyền truy cập | 1 | Võ Huy Hoàng | Kiểm tra token, trạng thái phiên và tính hợp lệ của yêu cầu trước khi xử lý nghiệp vụ; cho phép các lệnh xác thực/khôi phục theo trạng thái phù hợp. Từ chối truy cập trái phép bằng RES_ERROR, gồm PERMISSION_DENIED hoặc INVALID_STATE, và phối hợp ghi log. | |
+| 6 | Tham gia chế độ luyện tập | 1 | Võ Huy Hoàng | Cho phép STUDENT và TEACHER chọn môn, độ khó hoặc ngẫu nhiên, số câu và thời gian; sinh đề, chấm điểm thang 10, trả số câu đúng và giải thích theo luồng luyện tập. Lưu exam_results với mode PRACTICE, room_id NULL; chi tiết opcode nộp bài và thời điểm gửi giải thích cần chốt theo mục 13. | |
+| 7 | Tạo phòng thi | 2 | Nguyễn Nhật Minh | Chỉ TEACHER tạo phòng với tên, môn, số câu, thời gian và cơ cấu dễ/trung bình/khó. Kiểm tra tổng cơ cấu và số câu APPROVED đủ dùng; lưu exam_rooms ở trạng thái WAITING, gán giảng viên tạo phòng làm chủ phòng. | |
+| 8 | Xem danh sách phòng thi | 1 | Nguyễn Nhật Minh | Hiển thị danh sách phòng cùng thông tin cấu hình, giảng viên tạo phòng, số người tham gia và trạng thái WAITING/RUNNING/FINISHED/CANCELLED; cung cấp dữ liệu phù hợp cho sảnh sinh viên, giảng viên và bảng quản trị. | |
+| 9 | Tham gia vào phòng thi | 2 | Nguyễn Nhật Minh | Chỉ STUDENT tham gia phòng WAITING; kiểm tra phiên, trạng thái và tư cách thành viên, ghi room_participants và cập nhật danh sách phòng chờ. Không cho phép tham gia mới khi phòng đã bắt đầu hoặc kết thúc. | |
+| 10 | Bắt đầu bài thi | 1 | Nguyễn Nhật Minh | Chỉ giảng viên sở hữu phòng được bắt đầu; cập nhật WAITING sang RUNNING có điều kiện. Bốc câu APPROVED đúng cơ cấu, xáo thứ tự câu và phương án riêng từng thí sinh, phát bằng TCP unicast; kiểm tra ACK_EXAM_RCV trước khi kích hoạt thời gian thí sinh theo đặc tả. | |
+| 11 | Thay đổi phương án trả lời trước đó | 1 | Nguyễn Nhật Minh | Xử lý REQ_UPDATE_ANS cho thí sinh thuộc phòng, còn thời gian và chưa nộp; cập nhật lựa chọn mới nhất trong Session Cache. Giữ nhất quán ánh xạ câu/phương án cá nhân và phối hợp snapshot để phục hồi bài thi. | |
+| 12 | Nộp bài và chấm điểm | 2 | Nguyễn Nhật Minh | Server tự chấm khi thí sinh nộp sớm hoặc hết giờ, tính số đúng/tổng câu × 10 theo đề cá nhân. Ghi exam_results chống trùng bằng unique index theo phòng/người dùng; trả kết quả qua TCP theo quyền. Chuyển phòng FINISHED khi mọi người đã nộp hoặc hết giờ; triển khai xử lý đóng/hủy phòng cưỡng chế cho ADMIN. | |
+| 13 | Xem kết quả thi của các phòng thi | 1 | Lê Minh Trọng | Hiển thị điểm, số câu đúng/tổng câu và thời gian làm bài theo phạm vi: ADMIN xem mọi phòng, TEACHER xem phòng mình tạo, STUDENT chỉ xem kết quả cá nhân sau khi phòng kết thúc. Server lọc dữ liệu trước khi gửi, không phát bảng điểm chung cho mọi thí sinh. | |
+| 14 | Ghi log hoạt động | 1 | Lê Minh Trọng | Ghi kết nối, xác thực, thao tác phòng/thi, lỗi và vi phạm quyền ra console, logs/server_activity.log và bảng activity_logs qua hàng đợi DB. Ghi đầy đủ người thực hiện, đối tượng, hành động, kết quả cho thao tác ADMIN; cung cấp dữ liệu nhật ký và thống kê giám sát theo quyền. | |
+| 15 | Phân loại câu hỏi theo độ khó, chủ đề | 2 | Lê Minh Trọng | Lưu questions theo môn, chủ đề và độ khó 1-3; hỗ trợ bốc đề đúng cơ cấu. Triển khai quy trình DRAFT/UNDER_REVIEW/APPROVED, chỉ dùng câu đã duyệt cho thi chính thức; ràng buộc người duyệt khác người tạo. Phối hợp quản lý danh mục subjects theo quyền ADMIN. | |
+| 16 | Lưu trữ thông tin bài thi + đồ thị | 2 | Lê Minh Trọng | Lưu kết quả EXAM/PRACTICE, thời điểm nộp, điểm, số đúng/tổng câu, thời gian và đáp án chi tiết trong Supabase. Dùng Cairo vẽ đường tiến độ cá nhân và cột phổ điểm theo phòng; cung cấp thống kê toàn hệ thống cho ADMIN đúng phạm vi quyền. | |
+| 17 | Giao diện đồ họa | 3 | Lê Minh Trọng | Xây dựng GTK3 theo ba vai trò: đăng nhập/đăng ký, bảng giảng viên, sảnh sinh viên, phòng chờ, làm bài, kết quả/đồ thị và bảng ADMIN. Tách Network Worker Thread khỏi GTK Main Loop, cập nhật qua g_idle_add(); thao tác quản trị nguy hiểm có xác nhận. | |
+| 18 | Phân quyền theo vai trò (RBAC) | 3 | Võ Huy Hoàng: 1 điểm; Nguyễn Nhật Minh: 1 điểm; Lê Minh Trọng: 1 điểm | Phối hợp hiện thực ba vai trò ADMIN/TEACHER/STUDENT, bảng quyền opcode, kiểm tra sở hữu/tư cách thành viên, giao diện và phạm vi dữ liệu tương ứng; kiểm thử yêu cầu trái quyền và bảo vệ ADMIN cuối cùng. Phạm vi từng người tại mục 2.3. | |
+| 19 | **Tổng điểm** | **30** | **Võ Huy Hoàng: 10 điểm; Nguyễn Nhật Minh: 10 điểm; Lê Minh Trọng: 10 điểm** | **27 điểm tính năng ban đầu + 3 điểm RBAC.** | |
 
-## 3. Kiến trúc
+### 2.3. Phân chia RBAC: mỗi thành viên 1 điểm
 
-```
- Client 1 (GTK) ──┐
- Client 2 (GTK) ──┼── TCP :8888 ──►  SERVER (1 tiến trình, vòng lặp select)
- Client N (GTK) ──┘                   ├─ net: accept / recv / send, bộ đệm nhận mỗi kết nối
-                                      ├─ dispatcher: kiểm tra trạng thái + quyền, gọi handler
-                                      ├─ handler: auth | room | exam | practice | history
-                                      ├─ timer: timeout của select (1 giây) kiểm tra phòng hết giờ
-                                      └─ storage: users.txt, questions.txt, history.txt, server.log
-```
+| Thành viên | Phạm vi RBAC | Kết quả cần đạt |
+|---|---|---|
+| **Võ Huy Hoàng** | Bảng quyền opcode ở server, vai trò gắn với phiên, thu hồi phiên khi đổi quyền/trạng thái và bảo vệ tài khoản ADMIN | Mặc định từ chối opcode không được cấp quyền; ADMIN không tự khóa/tự hạ quyền hoặc vô hiệu hóa ADMIN cuối cùng. Phần này bổ sung chính sách ba vai trò cho kiểm tra phiên cơ bản ở STT 5. |
+| **Nguyễn Nhật Minh** | Kiểm tra sở hữu phòng và thành viên trong handler phòng/thi; quyền can thiệp phòng của ADMIN | TEACHER chỉ bắt đầu phòng mình tạo; STUDENT chỉ cập nhật/nộp bài của mình trong phòng hợp lệ; chỉ ADMIN được đóng/hủy phòng cưỡng chế. |
+| **Lê Minh Trọng** | Điều hướng giao diện theo role, lọc phạm vi kết quả/lịch sử/thống kê phía server, quyền ngân hàng câu hỏi và kiểm thử tích hợp RBAC | ADMIN, TEACHER, STUDENT chỉ thấy dữ liệu/chức năng được phép; gửi trực tiếp opcode trái quyền vẫn bị server từ chối và ghi log. |
 
-**Vì sao dùng `select()` một tiến trình?** Trạng thái phòng thi là dữ liệu chung của nhiều client. Dùng một tiến trình thì không cần mutex hay IPC như khi dùng `fork` hoặc thread, việc gửi thông báo tới cả phòng chỉ là duyệt mảng client, và bộ đếm giờ tận dụng luôn timeout của `select()`. Giới hạn: handler phải ngắn, không được chặn; số kết nối bị giới hạn bởi `FD_SETSIZE` (1024), dư cho quy mô một lớp học.
+Mỗi thành viên triển khai và kiểm thử cả phần server lẫn phần giao diện liên quan đến nghiệp vụ được giao, phối hợp tích hợp qua giao thức và schema chung. Trọng phụ trách khung giao diện GTK3; Hoàng và Minh phối hợp nối callback, dữ liệu và xử lý lỗi cho các màn hình thuộc chức năng của mình.
 
-Server giữ trạng thái (stateful): nó theo dõi phiên của từng client và trạng thái của từng phòng.
+Các yêu cầu v2.0 được gắn vào phạm vi trên: Hoàng phụ trách DB Engine, hàng đợi/nhóm luồng DB và quản lý tài khoản ADMIN; Minh phụ trách can thiệp phòng, trạng thái bài thi và dữ liệu phục hồi; Trọng phụ trách kiểm duyệt câu hỏi, danh mục môn học, nhật ký/thống kê và giao diện ADMIN. Cả ba phối hợp schema, snapshot, phục hồi khi mất CSDL và kiểm thử LAN. Các phần mở rộng này không được cộng thêm điểm ngoài bảng phân công nếu chưa có thống nhất khác với GV.
 
----
+## 3. Vai trò và phân quyền
 
-## 4. Giao thức tầng ứng dụng
+Hệ thống có ba vai trò: **ADMIN**, **TEACHER**, **STUDENT**. Người chưa đăng nhập chỉ sử dụng các thao tác xác thực phù hợp; chủ phòng là giảng viên tạo phòng, không phải một vai trò tài khoản riêng.
 
-### 4.1 Đóng khung message
-
-TCP là dòng byte, không có ranh giới message, nên mọi message được đóng khung:
-
-```
-+-------------------+----------------------------------------+
-| LEN (4 byte)      | PAYLOAD (LEN byte, text)               |
-| uint32, htonl     | OPCODE|tham số 1|tham số 2|...         |
-+-------------------+----------------------------------------+
-```
-
-- Payload là text, các trường cách nhau bởi ký tự `|`, trường đầu là mã lệnh (opcode)
-- Payload tối đa 64 KB; `LEN` vượt giới hạn thì server đóng kết nối
-- Dữ liệu người dùng không được chứa `|` và ký tự xuống dòng
-- Mỗi kết nối có một bộ đệm nhận cộng dồn dữ liệu; hàm tách khung chỉ trả message khi đã đủ `LEN` byte. Cách này xử lý đúng cả trường hợp hai message dính nhau và một message bị tách qua nhiều lần `recv`
-- Đề thi gửi thành nhiều message nhỏ: `EXAM_BEGIN`, các `QUESTION`, rồi `EXAM_READY`
-- Server không bao giờ gửi đáp án đúng xuống client trong lúc thi
-
-### 4.2 Các message chính
-
-**Client gửi lên server**
-
-| Opcode | Tham số | Trạng thái yêu cầu | Quyền |
+| Chức năng | ADMIN | TEACHER | STUDENT |
 |---|---|---|---|
-| `REGISTER` | user, pass | CONNECTED | Khách |
-| `LOGIN` | user, pass | CONNECTED | Khách |
-| `RESUME` | token | CONNECTED | Khách |
-| `LOGOUT` | | AUTH | Thí sinh |
-| `LIST_ROOMS` | | AUTH | Thí sinh |
-| `LIST_TOPICS` | | AUTH | Thí sinh |
-| `CREATE_ROOM` | name, num_q, minutes, n_easy, n_med, n_hard, topic | AUTH | Thí sinh |
-| `JOIN_ROOM` | room_id | AUTH | Thí sinh |
-| `LEAVE_ROOM` | | IN_ROOM | Thí sinh |
-| `START_ROOM` | | IN_ROOM | Chủ phòng |
-| `END_ROOM` | | IN_EXAM | Chủ phòng |
-| `ANSWER` | q_no, choice (A–D) | IN_EXAM, IN_PRACTICE | Thí sinh |
-| `SUBMIT` | | IN_EXAM, IN_PRACTICE | Thí sinh |
-| `GET_ROOM_RESULT` | room_id | AUTH | Thí sinh |
-| `PRACTICE_START` | num_q, minutes, n_easy, n_med, n_hard, topic | AUTH | Thí sinh |
-| `GET_HISTORY` | | AUTH | Thí sinh |
-| `GET_STATS` | | AUTH | Thí sinh |
-| `ADD_QUESTION` | topic, diff, text, A, B, C, D, correct | AUTH | Quản trị |
+| Đăng nhập | Có | Có | Có |
+| Tự đăng ký | Không | Không | Có, chỉ tạo STUDENT |
+| Tạo/khóa/mở khóa tài khoản, đổi vai trò, đặt lại mật khẩu | Có | Không | Không |
+| Quản lý môn học | Có | Chỉ xem | Chỉ xem |
+| Xem log và thống kê toàn hệ thống | Có | Không | Không |
+| Ngắt phiên, đóng/hủy phòng cưỡng chế | Có | Không | Không |
+| Xem ngân hàng câu hỏi | Chỉ đọc | Có | Không |
+| Thêm/sửa câu hỏi, tạo bản nháp | Không | Có | Không |
+| Phê duyệt câu hỏi | Không | Có, khác người tạo | Không |
+| Tạo phòng thi | Không | Có | Không |
+| Bắt đầu ca thi | Không | Chỉ phòng mình tạo | Không |
+| Tham gia và làm bài thi chính thức | Không | Giám sát phòng mình | Có, tham gia khi WAITING |
+| Luyện tập | Không | Có | Có |
+| Xem kết quả phòng | Tất cả phòng | Phòng mình tạo | Chỉ kết quả cá nhân, sau khi phòng kết thúc |
+| Lịch sử và đồ thị | Toàn hệ thống | Phổ điểm theo phòng | Tiến độ cá nhân |
 
-**Server trả về**
+Server kiểm tra **hai lớp**: quyền theo opcode, sau đó kiểm tra sở hữu phòng hoặc tư cách thành viên trong handler. Giao diện chỉ hiển thị chức năng theo vai trò, không thay thế kiểm tra phía server. Lệnh trái quyền trả `RES_ERROR(PERMISSION_DENIED)` và được ghi log; opcode lạ bị từ chối mặc định.
 
-| Message | Ý nghĩa |
+ADMIN không được tự khóa, tự hạ quyền, hoặc khóa/hạ quyền ADMIN cuối cùng. Mọi thao tác quản trị phải ghi nhận người thực hiện, hành động, đối tượng và kết quả.
+
+## 4. Chức năng và luồng nghiệp vụ
+
+### 4.1. Thi chính thức
+
+1. **Tạo phòng:** giảng viên cấu hình tên phòng, môn học, số câu, thời gian và số câu dễ/trung bình/khó. Tổng ba mức phải bằng số câu; ngân hàng phải đủ câu `APPROVED` theo cấu hình.
+2. **Tham gia:** sinh viên xem danh sách và tham gia phòng `WAITING`; server ghi nhận trong `room_participants`.
+3. **Bắt đầu:** chủ phòng gửi yêu cầu; server chuyển `WAITING` sang `RUNNING` bằng cập nhật có điều kiện, bốc câu hỏi đã duyệt và xáo trộn thứ tự câu cùng phương án A/B/C/D riêng cho từng thí sinh.
+4. **Phát đề:** server gửi `NOTIFY_START_EXAM` qua từng kết nối TCP. Client kiểm tra checksum, tổng số câu và chỉ số câu; nhận đủ thì gửi `ACK_EXAM_RCV`. Theo mục 2.3 của đặc tả, bộ đếm giờ của thí sinh chỉ được kích hoạt sau ACK hợp lệ.
+5. **Làm bài:** mỗi lần đổi lựa chọn, client gửi `REQ_UPDATE_ANS`; server cập nhật Session Cache trong RAM. Thời gian do server quyết định và tiếp tục chạy khi client mất mạng.
+6. **Nộp/chấm:** sinh viên nộp sớm bằng `REQ_SUBMIT_EXAM`, hoặc server tự thu bài khi hết giờ và gửi `NOTIFY_TIME_OUT`. Điểm theo thang 10: `số câu đúng / tổng số câu × 10`.
+7. **Lưu và kết thúc:** kết quả lưu vào `exam_results`, tránh ghi trùng bằng ràng buộc duy nhất theo phòng và thí sinh. Phòng chuyển `FINISHED` khi mọi thí sinh đã nộp hoặc hết giờ; quyền xem kết quả tuân theo mục 3.
+
+Trạng thái phòng:
+
+```text
+WAITING -> RUNNING -> FINISHED
+    |          |
+    +----------+----> CANCELLED (can thiệp quản trị)
+```
+
+Đề thi chính thức không gửi đáp án đúng cho thí sinh trong lúc làm bài. ADMIN có thể can thiệp đóng/hủy phòng khi có sự cố; đây không phải quyền kết thúc sớm thông thường của mọi chủ phòng.
+
+### 4.2. Luyện tập
+
+- Chọn môn, độ khó hoặc ngẫu nhiên, số câu (10, 20, 30) và thời gian.
+- Gửi `REQ_PRACTICE`, làm bài, nhận điểm, số câu đúng và giải thích từng câu sau khi nộp theo luồng nghiệp vụ ở mục 6.2 của PDF.
+- Kết quả lưu trong `exam_results` với `mode = 'PRACTICE'`, `room_id = NULL`, phục vụ lịch sử và đồ thị tiến độ.
+- STUDENT và TEACHER được luyện tập theo ma trận RBAC.
+
+### 4.3. Ngân hàng câu hỏi và kiểm duyệt
+
+Mỗi câu hỏi có môn học, chủ đề, độ khó **1: Dễ, 2: Trung bình, 3: Khó**, nội dung, bốn phương án, đáp án đúng, giải thích, người tạo và người duyệt.
+
+```text
+DRAFT -> UNDER_REVIEW -> APPROVED
+   +---------------------> APPROVED (giảng viên khác duyệt)
+```
+
+Chỉ câu `APPROVED` được dùng cho đề thi chính thức. Người duyệt phải khác người tạo; CSDL áp dụng `CHECK` cho điều kiện này và bắt buộc có người duyệt khi trạng thái là `APPROVED`.
+
+### 4.4. Lịch sử và đồ thị
+
+- Sinh viên xem lịch sử và biểu đồ đường thể hiện điểm theo thời gian.
+- Giảng viên xem phổ điểm của phòng mình; ADMIN xem thống kê theo quyền.
+- Biểu đồ cột chia phổ điểm thành các khoảng 0-2, 2-4, 4-6, 6-8, 8-10.
+- Đồ thị dùng `GtkDrawingArea` và Cairo, có trục, nhãn giá trị và chú giải.
+
+### 4.5. Quản trị hệ thống
+
+- Danh sách người dùng có lọc vai trò, trạng thái, từ khóa và phân trang.
+- Tạo tài khoản giảng viên, khóa/mở khóa, thay đổi vai trò, đặt lại mật khẩu tạm.
+- Quản lý môn học theo yêu cầu nghiệp vụ của đặc tả.
+- Giám sát số người dùng theo vai trò, số phiên online, số phòng đang thi và số bài nộp trong ngày.
+- Xem nhật ký theo thời gian, người dùng, hành động và kết quả.
+- Ngắt phiên người dùng hoặc đóng/hủy phòng cưỡng chế; ghi người can thiệp vào `closed_by`.
+- Thu hồi phiên khi thay đổi vai trò hoặc trạng thái tài khoản; thao tác nguy hiểm trên giao diện có hộp thoại xác nhận.
+
+## 5. Kiến trúc hệ thống
+
+```text
+Client GTK3 (nhiều máy trong LAN)
+  GTK Main Loop <--- g_idle_add() --- Network Worker Thread
+                                         |
+                                  TCP unicast :8888
+                                         |
+Server C: luồng sự kiện chính, select() + non-blocking
+  Network Engine -> Protocol Parser -> Auth & Session / RBAC
+                                         |
+                              Exam Manager / Admin Manager
+                                         |
+                        Hàng đợi công việc DB (mutex + cond)
+                                         |
+                     4 DB workers, mỗi worker một PGconn
+                                         |
+                          libpq + TLS -> Supabase PostgreSQL
+                                         |
+                  Hàng đợi kết quả + self-pipe -> luồng chính
+```
+
+### 5.1. Phân tách module
+
+| Module | Trách nhiệm |
 |---|---|
-| `OK` | Thành công (kèm thông tin; `LOGIN` trả thêm token và vai trò) |
-| `ERR` | Thất bại, kèm mã lỗi và mô tả |
-| `ROOM_ITEM` ... `ROOM_LIST_END` | Danh sách phòng |
-| `EXAM_BEGIN`, `QUESTION`, `EXAM_READY` | Gửi đề thi |
-| `RESULT_ITEM` ... `RESULT_END` | Bảng điểm của phòng |
-| `HISTORY_ITEM` ... `HISTORY_END` | Lịch sử bài làm |
+| `network_engine` | Socket, bind/listen/accept, `select()`, non-blocking, timeout, pipe DB |
+| `protocol_parser` | Đóng/gỡ khung, header/payload, magic, checksum, hỗ trợ đọc/ghi đủ byte |
+| `auth_session` | Tài khoản, SHA-256 + Salt, token, phiên, reconnect, kiểm tra RBAC |
+| `exam_manager` | Phòng thi, bốc/xáo đề, đáp án, thời gian, chấm bài, luyện tập |
+| `db_engine` | Kết nối libpq, hàng đợi, nhóm luồng DB và truy vấn có tham số |
+| `logger` | Console, file dự phòng, ghi theo lô vào `activity_logs` |
+| `admin_manager` | Nghiệp vụ quản trị bổ sung của phiên bản 2.0 |
 
-**Sự kiện server chủ động đẩy xuống**
+Đặc tả mô tả sáu module lõi và bổ sung `admin_manager` trong cấu trúc mã nguồn v2.0.
 
-| Sự kiện | Khi nào |
+### 5.2. Quy tắc xử lý đồng thời
+
+- Chỉ luồng chính truy cập trạng thái phòng, Session Cache và gửi dữ liệu ra socket.
+- Luồng DB chỉ xử lý truy vấn và trả dữ liệu qua hàng đợi; không sửa phiên/phòng hoặc ghi socket.
+- Hàng đợi DB được đồng bộ bằng `pthread_mutex_t` và `pthread_cond_t`; hoàn tất công việc thì báo qua self-pipe để đánh thức `select()`.
+- Không gọi truy vấn DB đồng bộ trong vòng lặp mạng. Câu trả lời đang làm được giữ trong RAM, kết quả và thay đổi trạng thái được ghi ở các mốc quan trọng.
+- Mỗi client có bộ đệm nhận và hàng đợi gửi riêng. Khi gặp `EAGAIN/EWOULDBLOCK`, lưu phần chưa xử lý và tiếp tục lúc socket sẵn sàng; không chờ chặn vòng lặp.
+- Timeout 1 giây phục vụ kiểm tra thời gian thi, dọn phiên quá hạn và heartbeat. `select()` bị giới hạn bởi `FD_SETSIZE`, nên phải kiểm soát số lượng và giá trị file descriptor.
+
+### 5.3. Luồng giao diện GTK3
+
+Client dùng một Network Worker Thread cho kết nối và nhận dữ liệu. Luồng mạng không gọi GTK trực tiếp; mọi cập nhật giao diện chuyển qua `g_idle_add()` để chạy trên GTK Main Loop.
+
+Sau `RES_LOGIN`, `ui_manager` chọn `ui_admin`, `ui_teacher` hoặc `ui_student`. Các màn hình chính gồm đăng nhập/đăng ký, quản lý phòng và câu hỏi của giảng viên, sảnh sinh viên, làm bài, lịch sử/đồ thị và bảng điều khiển quản trị.
+
+## 6. Giao thức ứng dụng
+
+### 6.1. Header nhị phân 16 byte
+
+Mỗi khung gồm **header cố định 16 byte + payload có độ dài `payload_len`**. Opcode nằm trong header; không dùng định dạng cũ chỉ có tiền tố độ dài 4 byte và opcode dạng chuỗi.
+
+| Trường | Kích thước | Ý nghĩa |
+|---|---|---|
+| `magic` | 2 byte | `0x54 0x45` (`T`, `E`) |
+| `version` | 1 byte | Phiên bản giao thức `0x01` |
+| `msg_type` | 1 byte | Opcode |
+| `seq_id` | 4 byte | Số thứ tự gói, network byte order |
+| `payload_len` | 4 byte | Độ dài payload, tối đa 65.536 byte (64 KiB), network byte order |
+| `checksum` | 2 byte | Internet Checksum (RFC 1071) trên payload |
+| `reserved` | 2 byte | `0x00 0x00` |
+
+Phiên bản tài liệu là **2.0**, còn trường phiên bản giao thức vẫn là **`0x01`**. Payload chứa các trường theo từng opcode; đặc tả có sử dụng dấu `|` trong biểu diễn đề thi.
+
+Server từ chối và đóng kết nối nếu magic sai, phiên bản không được hỗ trợ hoặc độ dài vượt giới hạn. Phải kiểm tra tính toàn vẹn trước khi sử dụng payload.
+
+TCP là dòng byte, nên phải xử lý cả một khung bị chia qua nhiều lần nhận và nhiều khung trong một lần nhận. `readn()`/`writen()` phục vụ đọc/ghi đủ byte ở ngữ cảnh phù hợp; server non-blocking sử dụng máy trạng thái tích lũy khung và hàng đợi gửi, không gọi hàm chờ chặn cho đủ khung.
+
+### 6.2. Danh mục opcode
+
+Bảng sau tóm tắt tên và giá trị theo mục 2.4 của PDF. Payload và kiểm tra quyền chi tiết cần được thống nhất khi hiện thực giao thức.
+
+| Mã | Tên | Chức năng |
+|---|---|---|
+| `0x01` / `0x02` | `REQ_REGISTER` / `RES_REGISTER` | Đăng ký username, password, fullname; chỉ tạo STUDENT |
+| `0x03` / `0x04` | `REQ_LOGIN` / `RES_LOGIN` | Đăng nhập; trả trạng thái, token, vai trò, họ tên |
+| `0x05` | `REQ_LOGOUT` | Đăng xuất |
+| `0x06` / `0x07` | `REQ_RECONNECT` / `RES_RECONNECT` | Khôi phục phiên bằng token và phòng; trả thời gian và trạng thái bài |
+| `0x10` / `0x11` | `REQ_CREATE_ROOM` / `RES_CREATE_ROOM` | Giảng viên tạo phòng |
+| `0x12` / `0x13` | `REQ_LIST_ROOMS` / `RES_LIST_ROOMS` | Danh sách phòng |
+| `0x14` / `0x15` | `REQ_JOIN_ROOM` / `RES_JOIN_ROOM` | Sinh viên tham gia phòng |
+| `0x16` | `REQ_START_ROOM` | Chủ phòng bắt đầu ca thi |
+| `0x17` | `NOTIFY_START_EXAM` | Server phát đề và thông tin ca thi |
+| `0x18` | `ACK_EXAM_RCV` | Xác nhận đã nhận đủ đề hợp lệ |
+| `0x20` / `0x21` | `REQ_UPDATE_ANS` / `RES_UPDATE_ANS` | Cập nhật lựa chọn theo chỉ số câu |
+| `0x22` / `0x23` | `REQ_SUBMIT_EXAM` / `RES_SUBMIT_EXAM` | Nộp bài; trả điểm, số đúng, tổng câu, thời gian |
+| `0x24` | `NOTIFY_TIME_OUT` | Hết giờ, server tự thu bài |
+| `0x30` / `0x31` | `REQ_PRACTICE` / `RES_PRACTICE` | Luyện tập theo môn, độ khó, số câu, thời gian |
+| `0x40` / `0x41` | `REQ_VIEW_RESULTS` / `RES_VIEW_RESULTS` | Xem kết quả theo phạm vi vai trò và sở hữu |
+| `0x42` / `0x43` | `REQ_VIEW_HISTORY` / `RES_VIEW_HISTORY` | Lịch sử bài làm |
+| `0x50` | `REQ_ADD_QUESTION` | Giảng viên thêm câu DRAFT |
+| `0x51` | `REQ_REVIEW_QUES` | Giảng viên khác phê duyệt câu hỏi |
+| `0x60` / `0x61` | `REQ_PING` / `RES_PONG` | Heartbeat |
+| `0x70` / `0x71` | `REQ_ADM_LIST_USERS` / `RES_ADM_LIST_USERS` | Danh sách người dùng có lọc và phân trang |
+| `0x72` / `0x73` | `REQ_ADM_CREATE_USER` / `RES_ADM_CREATE_USER` | ADMIN tạo tài khoản |
+| `0x74` / `0x75` | `REQ_ADM_UPDATE_USER` / `RES_ADM_UPDATE_USER` | Đổi vai trò hoặc trạng thái |
+| `0x76` / `0x77` | `REQ_ADM_RESET_PWD` / `RES_ADM_RESET_PWD` | Đặt lại mật khẩu tạm |
+| `0x78` / `0x79` | `REQ_ADM_VIEW_LOGS` / `RES_ADM_VIEW_LOGS` | Xem nhật ký |
+| `0x7A` / `0x7B` | `REQ_ADM_STATS` / `RES_ADM_STATS` | Thống kê hệ thống |
+| `0x7C` / `0x7D` | `REQ_ADM_CLOSE_ROOM` / `RES_ADM_CLOSE_ROOM` | Đóng/hủy phòng cưỡng chế |
+| `0x7E` / `0x7F` | `REQ_ADM_KICK_SESSION` / `RES_ADM_KICK_SESSION` | Ngắt phiên người dùng |
+| `0xFF` | `RES_ERROR` | Lỗi, ví dụ `PERMISSION_DENIED`, `INVALID_STATE`, `DB_ERROR` |
+
+Khi phát đề, client kiểm tra `total_questions` và các `question_index` từ 1 đến N. PDF còn nêu `REQ_RESEND_EXAM` khi sai checksum và `REQ_RETRY_QUESTION` khi thiếu câu nhưng chưa gán mã opcode cho hai lệnh này.
+
+## 7. Cơ sở dữ liệu Supabase
+
+### 7.1. Các bảng chính
+
+| Bảng | Nội dung và ràng buộc quan trọng |
 |---|---|
-| `EVT_PLAYER_JOINED`, `EVT_PLAYER_LEFT` | Có người vào hoặc rời phòng |
-| `EVT_ROOM_STARTED` | Chủ phòng bắt đầu thi |
-| `EVT_TIME_SYNC` | Định kỳ, đồng bộ thời gian còn lại (server là nguồn thời gian chuẩn) |
-| `EVT_ROOM_FINISHED` | Hết giờ hoặc chủ phòng kết thúc, kèm số câu đúng |
+| `users` | UUID, username duy nhất (3-32 ký tự chữ/số/`_`/`.`/`-`), Salt, hash, họ tên, vai trò, trạng thái, số lần đăng nhập sai, `must_change_pwd` |
+| `subjects` | Mã môn `code` là khóa chính, tên môn |
+| `questions` | Môn, chủ đề, độ khó 1-3, nội dung, A-D, đáp án, giải thích, trạng thái, người tạo/duyệt; người duyệt khác người tạo |
+| `exam_rooms` | Mã phòng duy nhất, môn, số câu, thời gian, cơ cấu độ khó, trạng thái, người tạo/đóng; tổng cơ cấu bằng số câu |
+| `room_participants` | Khóa chính ghép `(room_id, user_id)` |
+| `exam_results` | Điểm, số đúng/tổng câu, thời gian, chi tiết đáp án JSONB, thời điểm nộp, mode EXAM/PRACTICE |
+| `exam_session_snapshots` | Token là khóa chính, người dùng, phòng, danh sách câu, đáp án JSONB, hạn thi và thời điểm cập nhật |
+| `activity_logs` | Thời điểm, IP, username, hành động, kết quả, chi tiết |
 
-### 4.3 Mã lỗi
+Trạng thái tài khoản: `ACTIVE`, `PENDING`, `LOCKED`. Trạng thái phòng: `WAITING`, `RUNNING`, `FINISHED`, `CANCELLED`.
 
-| Mã | Ý nghĩa |
-|---|---|
-| 200 | Thành công |
-| 400 | Sai định dạng message |
-| 401 | Chưa đăng nhập |
-| 403 | Không đủ quyền (không phải chủ phòng, không phải quản trị) |
-| 404 | Không tìm thấy (phòng, câu hỏi) |
-| 409 | Xung đột (tên đã tồn tại, tài khoản đang đăng nhập nơi khác, phòng đã bắt đầu) |
-| 410 | Hết hạn (phòng đã kết thúc, hết giờ làm bài) |
-| 422 | Tham số không hợp lệ (ví dụ số câu vượt ngân hàng câu hỏi) |
-| 500 | Lỗi server |
+`exam_results` có unique index `(room_id, user_id)` với điều kiện `room_id IS NOT NULL`, tránh ghi hai kết quả cho một lượt thi chính thức khi nộp tay trùng với hết giờ. Lượt luyện tập có `room_id = NULL` nên được lưu nhiều lần.
 
-### 4.4 Máy trạng thái
+### 7.2. Truy cập và toàn vẹn dữ liệu
 
-**Kết nối của mỗi client:**
+- Truy vấn có tham số qua `PQexecParams()` (`$1`, `$2`, ...), không ghép dữ liệu người dùng vào SQL.
+- Dùng ràng buộc, giao dịch và cập nhật có điều kiện để kiểm soát đồng thời; bắt đầu phòng chỉ thành công khi trạng thái hiện tại là `WAITING`.
+- Bật RLS trên mọi bảng, không tạo policy cho API công khai; thu hồi quyền bảng của `anon` và `authenticated` theo schema trong PDF.
+- Server dùng kết nối PostgreSQL trực tiếp hoặc session pooler với tài khoản DB có quyền phù hợp. Máy trạm không giữ chuỗi kết nối DB.
+- Dữ liệu nghiệp vụ chuyển sang PostgreSQL; file log cục bộ chỉ là kênh ghi log/dự phòng, không phải kho dữ liệu chính.
 
+## 8. Bảo mật, phiên và chịu lỗi
+
+### 8.1. Tài khoản và mật khẩu
+
+- Sinh Salt ngẫu nhiên 8 byte từ `/dev/urandom`, biểu diễn thành 16 ký tự hex.
+- Băm `SHA-256(password + salt)`, lưu hash 64 ký tự hex; không lưu mật khẩu rõ. Đặc tả cho phép tăng số vòng băm.
+- So sánh hash bằng hàm constant-time.
+- Sai mật khẩu 5 lần thì tài khoản chuyển `LOCKED`, chỉ ADMIN mở khóa; đăng nhập thành công đặt lại bộ đếm sai.
+- Tài khoản tạo/đặt lại bằng mật khẩu tạm có `must_change_pwd = true` và phải đổi mật khẩu lần đăng nhập đầu.
+- ADMIN đầu tiên được tạo cục bộ bằng `--create-admin`, nhập mật khẩu từ terminal không hiển thị ký tự.
+
+Theo phạm vi đặc tả, kết nối client-server trên LAN chưa bọc TLS; mật khẩu đi qua TCP. TLS cho chặng LAN hoặc challenge-response là hướng mở rộng. Chặng server-Supabase bắt buộc `sslmode=require`.
+
+### 8.2. Giữ và khôi phục phiên
+
+1. Đăng nhập thành công cấp token ngẫu nhiên **32 ký tự hex**; các thông điệp sau xác thực gắn với token phiên.
+2. RAM giữ token, người dùng, vai trò, phòng, đề cá nhân, đáp án, hạn thi và thời điểm hoạt động.
+3. Khi mất kết nối, server đặt socket phiên thành `-1`, giữ phiên với thời gian ân hạn **300 giây**.
+4. Client gửi `REQ_RECONNECT` kèm token và phòng; server gắn socket mới và trả đề, đáp án đã chọn, thời gian còn lại. Mất mạng không làm dừng đồng hồ thi.
+5. Khoảng **10 giây**, các phiên có thay đổi được ghi snapshot theo lô. Sau khi server khởi động lại, phiên còn hạn được nạp từ `exam_session_snapshots` để phục hồi theo snapshot gần nhất.
+
+### 8.3. Mất kết nối cơ sở dữ liệu
+
+Luồng DB gọi `PQreset()` và thử lại tối đa 3 lần với thời gian chờ tăng dần. Nếu vẫn thất bại, thao tác cần CSDL trả `RES_ERROR(DB_ERROR)`; vòng lặp socket không bị chặn. Bài đang thi tiếp tục trong RAM; kết quả nộp được giữ trong hàng đợi để ghi khi kết nối phục hồi.
+
+Có thể chuẩn bị PostgreSQL cục bộ cùng schema để dự phòng và đổi `DATABASE_URL`. Đây là phương án vận hành cần chuẩn bị dữ liệu, không phải cơ chế chuyển đổi tự động đã được triển khai.
+
+## 9. Cấu trúc thư mục
+
+Cấu trúc theo mục 8.1 của PDF đã được tạo. Các file nghiệp vụ có khung API/helper hoặc điểm mở rộng; sự hiện diện của file không có nghĩa chức năng đã hoàn tất. Các thư mục `scripts`, `tests`, `docs`, `.github` hỗ trợ thiết lập và kiểm thử.
+
+```text
+LTM-BTL-NetQuiz/
+├── README.md
+├── Makefile
+├── .env.example
+├── .gitignore
+├── .gitattributes
+├── .editorconfig
+├── .github/workflows/build.yml
+├── db/
+│   ├── schema.sql
+│   ├── seed.sql
+│   └── sample-questions.sql
+├── server/
+│   ├── main.c
+│   ├── network_engine.c / .h
+│   ├── protocol_parser.c / .h
+│   ├── auth_session.c / .h
+│   ├── exam_manager.c / .h
+│   ├── admin_manager.c / .h
+│   ├── db_engine.c / .h
+│   └── logger.c / .h
+├── client/
+│   ├── main.c
+│   ├── client_network.c / .h
+│   ├── ui_login.c
+│   ├── ui_admin.c
+│   ├── ui_teacher.c
+│   ├── ui_student.c
+│   ├── ui_exam.c
+│   ├── ui_charts.c
+│   └── ui_manager.h
+├── common/
+│   ├── protocol.h
+│   ├── protocol.c
+│   └── sha256.c / .h
+├── scripts/              setup-ubuntu.sh, doctor.sh, run-server.sh, check.sh
+├── tests/                kiểm thử core, TCP và GTK3
+├── docs/                 development.md, protocol.md
+├── build/                sản phẩm kiểm thử, không đưa lên Git
+├── bin/
+└── logs/
+    └── server_activity.log
 ```
-CONNECTED --LOGIN--> AUTH --CREATE_ROOM/JOIN_ROOM--> IN_ROOM --START_ROOM--> IN_EXAM
-                      ^  |                              |                       |
-                      |  +--PRACTICE_START--> IN_PRACTICE                       |
-                      +-------- LEAVE_ROOM / SUBMIT / hết giờ / END_ROOM -------+
-```
 
-**Phòng thi:** `WAITING` (cho phép vào) → `RUNNING` (đang thi) → `FINISHED` (chỉ xem kết quả).
+## 10. Kế hoạch cài đặt và chạy
 
-Việc kiểm tra "lệnh này có được gọi ở trạng thái và vai trò hiện tại không" được thực hiện tại một chỗ duy nhất (bộ phân phối lệnh), nên các handler không phải tự kiểm tra quyền.
+> Có thể build và chạy chế độ kiểm tra kết nối ngay. Kết nối Supabase cần tự tạo project và điền cấu hình thật; không có thông tin truy cập mặc định. Lệnh CLI tạo ADMIN đã có, nhưng ứng dụng chưa có luồng đăng nhập/đổi mật khẩu hoặc nghiệp vụ thi. Hướng dẫn chi tiết cho Windows/WSL ở [docs/development.md](docs/development.md).
 
-### 4.5 Luồng thi tiêu biểu
-
-```
- Host              Server                        Thí sinh B
-  |--CREATE_ROOM--->|  tạo phòng WAITING             |
-  |<--OK------------|                                |
-  |                 |<----------- JOIN_ROOM ---------|
-  |<-EVT_PLAYER_JOINED--------------OK-------------->|
-  |--START_ROOM---->|  RUNNING, đặt giờ kết thúc     |
-  |<-EVT_ROOM_STARTED, EXAM_BEGIN, QUESTION x N, EXAM_READY->|
-  |--ANSWER-------->|  ghi / đổi đáp án              |
-  |                 |<------------ SUBMIT -----------|
-  |                 |  chấm bài B, lưu lịch sử       |
-  |<------------ EVT_ROOM_FINISHED (score,total) --->|  (hết giờ: chấm người còn lại)
-```
-
----
-
-## 5. Dữ liệu
-
-| File | Định dạng một dòng |
-|---|---|
-| `data/users.txt` | `username:salt:hash:role:ngày_tạo` (mật khẩu được băm, không lưu thô) |
-| `data/questions.txt` | `id\|topic\|diff(1-3)\|nội dung\|A\|B\|C\|D\|đáp án` |
-| `data/history.txt` | `username\|mode\|room_id\|thời gian\|topic\|số_câu\|số_đúng\|giây_đã_dùng` |
-| `data/rooms.txt` | thông tin các phòng đã kết thúc |
-| `data/results_room_N.txt` | bảng điểm của phòng N |
-| `logs/server.log` | log hoạt động, ví dụ: `2026-11-02 14:05:01 [INFO] fd=5 user=hoang CMD=JOIN_ROOM room=3 -> 200` |
-
-Server nạp người dùng và ngân hàng câu hỏi vào bộ nhớ khi khởi động và ghi thêm vào file khi có thay đổi. Câu hỏi không được chứa ký tự `|`.
-
-**Sinh đề:** lọc theo chủ đề và độ khó, xáo trộn (Fisher–Yates), lấy đúng số câu mỗi mức; trả lỗi 422 nếu không đủ câu.
-
----
-
-## 6. Cấu trúc thư mục (dự kiến)
-
-```
-netquiz/
-├── common/        protocol.h, protocol.c        (đóng khung, dùng chung server và client)
-├── server/        net, session, auth, room, exam, practice, history, logger
-├── client/        net_client, các file gui_* (GTK3)
-├── data/          users.txt, questions.txt, history.txt, ...
-├── logs/          server.log
-├── test/          công cụ gửi khung thô và script kiểm thử
-├── docs/          protocol.md, báo cáo, sơ đồ UML
-└── Makefile
-```
-
----
-
-## 7. Cài đặt và chạy
-
-**Yêu cầu:** Ubuntu 22.04, gcc, make, GTK3, libcrypt.
+### 10.1. Cài thư viện trên Ubuntu 22.04
 
 ```bash
 sudo apt update
-sudo apt install build-essential libgtk-3-dev valgrind
+sudo apt install build-essential pkg-config libgtk-3-dev libpq-dev libssl-dev postgresql-client python3 xvfb xauth
 ```
 
-**Biên dịch:**
+Server liên kết `libpq`, OpenSSL, pthread và libm; client liên kết GTK3, pthread và libm. Cờ biên dịch gồm `-Wall -Wextra -Wpedantic -std=c11 -O2 -D_POSIX_C_SOURCE=200809L -Icommon`. Dùng `make doctor` để kiểm tra dependency; `bash scripts/check.sh` để build với `-Werror` và chạy các kiểm thử hiện có. Trên Windows, thực hiện trong Ubuntu WSL thay vì gcc native Windows.
+
+### 10.2. Khởi tạo Supabase và cấu hình server
+
+1. Tạo project Supabase.
+2. Trong SQL Editor của project trống, chạy `db/schema.sql` một lần, sau đó `db/seed.sql`. Seed chỉ thêm môn, không tạo tài khoản/mật khẩu mặc định. Fixture câu hỏi tùy chọn và điều kiện hai TEACHER được mô tả trong `docs/development.md`.
+3. Lấy chuỗi kết nối PostgreSQL trực tiếp hoặc pooler **session mode** (theo đặc tả: cổng 5432), kèm `sslmode=require`.
+4. Đặt chuỗi kết nối trên máy chủ qua biến môi trường:
 
 ```bash
-make            # build server và client
-make clean
+# Thay các giá trị mẫu bằng thông tin dự án; không đưa thông tin thật lên Git.
+export DATABASE_URL='postgresql://postgres.<project-ref>:<db-password>@<pooler-host>:5432/postgres?sslmode=require'
 ```
 
-**Chạy server** (cổng mặc định 8888):
+Nếu dùng file `.env`, sao chép từ `.env.example`, sửa cấu hình và đặt quyền `600`. File đã được loại khỏi Git. Chạy `bash scripts/run-server.sh` để nạp cấu hình shell tin cậy này; chương trình C chỉ đọc biến môi trường, không tự parse `.env`. Chỉ commit `.env.example` chứa giá trị mẫu. Không đưa `DATABASE_URL` hoặc mật khẩu DB vào mã nguồn/client.
+
+### 10.3. Biên dịch và tạo ADMIN đầu tiên
 
 ```bash
-./server/netquiz_server 8888
+make
+./bin/exam_server --check-db
+./bin/exam_server --create-admin admin01
 ```
 
-**Chạy client** (mỗi người dùng một máy hoặc một cửa sổ):
+Lệnh tạo ADMIN chạy cục bộ trên máy chủ và yêu cầu nhập mật khẩu. Không chỉnh file `users.txt` để cấp quyền như thiết kế lưu trữ cũ.
+
+### 10.4. Chạy trong LAN
+
+Ví dụ máy chủ có IP `192.168.1.100`, dùng cổng `8888`:
 
 ```bash
-./client/netquiz_client
+# Trên máy chủ, khi cần mở cổng qua UFW:
+sudo ufw allow 8888/tcp
+
+# Khởi chạy server sau khi đã cấu hình DATABASE_URL:
+./bin/exam_server 8888
 ```
 
-Nhập địa chỉ IP và cổng của server trên màn hình đăng nhập, sau đó đăng ký tài khoản và đăng nhập.
+Trên mỗi máy trạm có môi trường GTK3:
 
-**Tạo tài khoản quản trị:** đăng ký một tài khoản bình thường, dừng server, đổi trường `role` của tài khoản đó thành `admin` trong `data/users.txt`, rồi chạy lại server.
+```bash
+./bin/exam_client 192.168.1.100 8888
+```
 
----
+Theo luồng mục tiêu sau khi triển khai nghiệp vụ: đăng nhập ADMIN để tạo giảng viên; sinh viên tự đăng ký tài khoản STUDENT. Tài khoản có mật khẩu tạm phải đổi mật khẩu lần đầu. Chuẩn bị ít nhất hai giảng viên để kiểm tra quy trình tạo và duyệt câu hỏi bởi hai người khác nhau. Hiện chỉ có màn hình thử kết nối; server mặc định bind `127.0.0.1`, đặt `SERVER_HOST=0.0.0.0` khi chủ động chạy LAN.
 
-## 8. Hướng dẫn sử dụng nhanh
+## 11. Kế hoạch kiểm thử
 
-1. **Thi:** đăng nhập → tab *Phòng thi* → *Tạo phòng* (hoặc chọn một phòng đang chờ để tham gia) → chủ phòng bấm *Bắt đầu* → chọn và đổi đáp án → *Nộp bài* hoặc đợi hết giờ → xem số câu đúng và bảng xếp hạng.
-2. **Luyện tập:** tab *Luyện tập* → chọn số câu, thời gian, độ khó, chủ đề → làm bài → nộp.
-3. **Lịch sử và thống kê:** tab *Lịch sử* xem các bài đã làm; tab *Thống kê* xem đồ thị điểm theo thời gian và theo chủ đề.
+`make test` hiện chạy kiểm thử core (wire format/checksum, SHA-256, parser, helper RBAC), TCP (phân mảnh/dính gói, payload tối đa, gói lỗi, 30 client và lỗi DB) và GTK smoke qua Xvfb. Không cần Supabase thật. Các ca dưới đây là tiêu chí nghiệm thu toàn hệ thống; những luồng nghiệp vụ chưa được triển khai chưa thể coi là đã vượt qua kiểm thử.
 
----
-
-## 9. Kiểm thử
-
-Do giao thức dùng tiền tố độ dài nên không thể thử trực tiếp bằng `netcat`; dùng công cụ trong `test/` để dựng và gửi khung.
-
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Nhóm | Kịch bản | Kết quả mong đợi |
 |---|---|---|
-| Truyền dòng | Gửi một khung từng byte một | Server ghép đúng, xử lý một lần |
-| Truyền dòng | Gửi hai khung trong một lần `send` | Server xử lý đủ hai lệnh theo thứ tự |
-| Truyền dòng | `LEN` lớn hơn 64 KB hoặc khung sai | Ghi log và đóng kết nối, server không sập |
-| Đồng thời | 30 kết nối cùng đăng nhập và vào phòng | Không treo, không lẫn dữ liệu |
-| Mất kết nối | `kill -9` client giữa lúc thi | Server vẫn chạy, đáp án giữ nguyên, hết giờ vẫn chấm |
-| Thời gian | Phòng 1 phút, không ai nộp | Đúng giờ server chấm và gửi `EVT_ROOM_FINISHED` |
-| Quyền | Người không phải chủ phòng gửi `START_ROOM` | `ERR 403` |
-| Trạng thái | `JOIN_ROOM` khi phòng đã chạy; `ANSWER` sau `SUBMIT` | `ERR 409`, `ERR 410` |
-| Chất lượng mã | `valgrind`, biên dịch với `-Wall -Wextra` | Không rò rỉ bộ nhớ, không cảnh báo |
+| Framing | Chia nhỏ header/payload qua nhiều lần gửi; ghép nhiều khung trong một lần gửi | Tái lập đúng từng khung, không thiếu hoặc xử lý lặp |
+| Kiểm tra gói | Magic/version sai, payload quá 65.536 byte, checksum sai | Từ chối gói theo giao thức; trường hợp header không hợp lệ đóng kết nối, server không sập |
+| Phát đề | Đề 50 câu bị chia nhiều TCP segment; thiếu chỉ số câu hoặc sai checksum | Client phát hiện thiếu/hỏng, yêu cầu gửi lại; chỉ ACK khi đủ đề hợp lệ |
+| LAN nhiều client | 5-10 máy trạm đồng thời hoạt động | Giao diện phản hồi, không lẫn dữ liệu hoặc trạng thái |
+| RBAC | STUDENT gửi opcode tạo phòng hoặc quản trị | `PERMISSION_DENIED` và có log |
+| Sở hữu | Giảng viên thao tác phòng người khác; sinh viên xem kết quả người khác | Bị từ chối dù có quyền theo nhóm opcode |
+| Kiểm duyệt | Người tạo tự duyệt; câu DRAFT được đưa vào đề | Bị chặn; đề chính thức chỉ dùng APPROVED |
+| Cấu hình phòng | Tổng cơ cấu sai hoặc không đủ câu đã duyệt | Từ chối tạo/bắt đầu với thông báo phù hợp |
+| Thời gian và nộp bài | Nộp sớm, hết giờ; nộp tay đồng thời tự thu | Chấm đúng thang 10, chỉ một kết quả cho mỗi thí sinh trong phòng |
+| Nộp đồng thời | 10 thí sinh nộp cùng lúc | Mỗi người một bản ghi, đúng điểm, không chặn vòng lặp mạng |
+| Mất mạng client | Rút mạng 30 giây rồi nối lại | REQ_RECONNECT khôi phục bài và thời gian còn lại; đồng hồ không dừng |
+| Phiên quá hạn | Reconnect sau TTL hoặc dùng token đã thu hồi | Không khôi phục trái chính sách phiên |
+| ADMIN | Tạo giảng viên, khóa tài khoản, đổi vai trò, reset mật khẩu, ngắt phiên, đóng phòng | Quyền và trạng thái được cập nhật, thu hồi phiên theo chính sách, đầy đủ log |
+| Bảo vệ ADMIN | Tự khóa/tự hạ quyền hoặc vô hiệu hóa ADMIN cuối cùng | Bị từ chối |
+| Mất CSDL | Ngắt Internet máy chủ khi đang thi | Bài tiếp tục trong RAM; thao tác DB trả DB_ERROR khi thất bại, kết quả được ghi lại sau phục hồi |
+| Khởi động lại server | Dừng/chạy lại giữa ca thi khi có snapshot | Nạp phiên còn hạn và phục hồi theo snapshot gần nhất |
+| Giao diện | Nhận đề/truy vấn chậm trong lúc tương tác | GTK không treo, cập nhật widget qua GTK Main Loop |
 
----
+Dùng công cụ kiểm thử có khả năng dựng header nhị phân, độ dài và checksum; không gửi lệnh văn bản thuần bằng `netcat` như thể đó là một khung hợp lệ. Wireshark hỗ trợ quan sát phân mảnh TCP.
 
-## 10. Phân công điểm theo chức năng
+## 12. Đối chiếu thang điểm trong đặc tả
 
-| Chức năng | Điểm | Người phụ trách |
+Bảng này đối chiếu riêng theo PDF v2.0. Bảng phân công của nhóm ở mục 2 là **30 điểm**, gồm 27 điểm ban đầu và 3 điểm RBAC. Riêng tiêu chí phân loại câu hỏi, nhóm giữ **2 điểm** theo bảng được cung cấp, còn PDF ghi **3 điểm**; vì vậy không cộng tổng bảng PDF để thay cho tổng phân công của nhóm. Điểm và người thực hiện của nhóm được xác định tại mục 2.
+
+| Tiêu chí | Điểm | Thành phần dự kiến |
 |---|---|---|
-| Xử lý truyền dòng | 1 | Hoàng |
-| Socket I/O trên server (select) | 2 | Hoàng |
-| Đăng ký và quản lý tài khoản | 2 | Hoàng |
-| Đăng nhập và quản lý phiên | 2 | Hoàng |
-| Kiểm soát quyền truy cập | 1 | Hoàng |
-| Ghi log hoạt động | 1 | Hoàng |
-| Tạo phòng thi | 2 | Trọng |
-| Xem danh sách phòng | 1 | Trọng |
-| Tham gia phòng | 2 | Trọng |
-| Bắt đầu bài thi | 1 | Trọng |
-| Thay đổi phương án trả lời | 1 | Trọng |
-| Nộp bài và chấm điểm | 2 | Trọng |
-| Xem kết quả phòng | 1 | Trọng |
-| Luyện tập | 1 | Minh |
-| Phân loại câu hỏi theo độ khó, chủ đề | 1–3 | Minh |
-| Lưu trữ bài thi và đồ thị | 2 | Minh |
-| Giao diện đồ họa | 3 | Cả ba |
+| Xử lý truyền dòng | 1 | Header 16 byte, readn/writen, máy trạng thái ghép khung |
+| Socket I/O server | 2 | select, non-blocking, self-pipe |
+| Đăng ký và quản lý tài khoản | 2 | auth_session, admin_manager, users |
+| Đăng nhập và quản lý phiên | 2 | Token, cache, reconnect, snapshots |
+| Kiểm soát quyền truy cập | 1 | Bảng quyền opcode và kiểm tra sở hữu |
+| Luyện tập | 1 | exam_manager, ui_student |
+| Tạo phòng thi | 2 | exam_manager, ui_teacher |
+| Danh sách phòng | 1 | exam_rooms, giao diện danh sách |
+| Tham gia phòng | 2 | room_participants |
+| Bắt đầu bài thi | 1 | Chuyển trạng thái nguyên tử, xáo đề, phát TCP unicast |
+| Thay đổi phương án trả lời | 1 | REQ_UPDATE_ANS, Session Cache |
+| Nộp bài và chấm điểm | 2 | Thang 10, exam_results, chống trùng |
+| Xem kết quả các phòng | 1 | Phạm vi kết quả theo vai trò |
+| Ghi log hoạt động | 1 | logger, activity_logs, file cục bộ |
+| Phân loại câu hỏi | 3 | Chủ đề, độ khó, kiểm duyệt hai bước |
+| Lưu trữ bài thi và đồ thị | 2 | exam_results, Cairo |
+| Giao diện đồ họa | 3 | GTK3, tách luồng mạng và giao diện |
+| Phân quyền theo vai trò | 3 | ADMIN/TEACHER/STUDENT, giao diện theo vai trò |
+| Quản trị hệ thống | Nâng cao | Người dùng, nhật ký, thống kê, can thiệp khẩn cấp |
+| Chịu lỗi CSDL và server | Nâng cao | Hàng đợi ghi lại, snapshot phiên |
 
----
+## 13. Các điểm cần chốt khi triển khai
 
-## 11. Quy ước làm việc nhóm
+PDF có một số chỗ chưa thống nhất hoặc chưa mô tả đủ. README giữ nguyên yêu cầu và ghi rõ giới hạn thay vì tự gán thêm mã lệnh:
 
-- Một repo Git, mỗi người một nhánh theo chức năng (`feature/auth`, `feature/room`, `feature/practice`), merge vào `main` khi build sạch
-- `docs/protocol.md` là hợp đồng giữa ba người: sửa giao thức phải báo cả nhóm
-- Mã C viết đơn giản, mỗi hàm một việc, đặt tên rõ ràng, bám nội dung bài giảng của môn học
+- **Tạo ADMIN bổ sung:** mục 4.3 ghi không có opcode tạo ADMIN từ xa, trong khi catalog `REQ_ADM_CREATE_USER` có trường role và mục 6.5 cho phép ADMIN tạo ADMIN khác. Cách tạo ADMIN đầu tiên bằng CLI đã rõ; chính sách tạo ADMIN bổ sung cần thống nhất.
+- **Opcode còn thiếu:** chưa gán mã cho gửi lại đề/câu, đổi mật khẩu lần đầu, một số thao tác sửa câu hỏi và quản lý môn học. Không tự dùng lại opcode cũ hoặc tự coi chức năng đã có.
+- **Payload luyện tập:** catalog mô tả `RES_PRACTICE` chứa đề kèm đáp án/giải thích, còn luồng nghiệp vụ mô tả nhận giải thích sau khi nộp. Cần chốt thời điểm gửi và giao thức nộp bài luyện tập.
+- **Thời gian thi:** đặc tả vừa có mốc thời gian phòng, vừa kích hoạt thời gian từng thí sinh sau ACK. Cần chốt quy tắc xử lý ACK muộn, không ACK và hạn kết thúc chung.
+- **Khôi phục đề cá nhân:** schema bộ khung đã bổ sung `option_order` và `disconnected_at` cho snapshot; logic ghi/đọc và khôi phục đề cá nhân còn cần triển khai.
+- **Quản lý môn học:** schema bộ khung bổ sung `subjects.is_active` để biểu diễn ẩn môn; handler/giao diện quản lý môn chưa triển khai.
+- **Chi tiết mã hóa:** header/checksum của bộ khung đã thống nhất big-endian, có vector kiểm thử tại `docs/protocol.md`. Định dạng payload nghiệp vụ, escape ký tự phân cách và cách gắn token vẫn cần chốt; chưa gán thêm opcode nghiệp vụ ngoài đặc tả.
 
----
+Khi triển khai cần xác nhận việc dùng Supabase phù hợp yêu cầu môn học, vì đề gốc được tài liệu nhắc đến sử dụng file text. Các khuyến nghị vận hành trong PDF là nội dung tham khảo cho nhóm, không phải các thao tác đã được thực hiện trong kho mã này.
 
-## 12. Tài liệu tham khảo
+## 14. Quy ước làm việc và tài liệu
 
-- Bài giảng Lập trình mạng (IT4062), SoICT, HUST
-- W. Richard Stevens, *Unix Network Programming, Vol. 1*, 3rd edition
-- Michael Donahoo, Kenneth Calvert, *TCP/IP Sockets in C: Practical Guide for Programmers*
+- Thống nhất `common/protocol.h` trước khi tích hợp; thay đổi opcode, payload hoặc schema phải được cả nhóm cập nhật đồng bộ.
+- Mỗi thành viên làm trên nhánh chức năng; tích hợp sau khi biên dịch sạch với `-Wall -Wextra` và vượt qua các ca kiểm thử liên quan.
+- Không commit thông tin DB, mật khẩu, token phiên hoặc file `.env` thật.
+- Cập nhật trạng thái README khi bổ sung mã nguồn, script SQL và kết quả kiểm thử thực tế.
+
+Tài liệu chính: **Đặc tả thiết kế hệ thống thi trực tuyến phân tán qua mạng LAN, phiên bản 2.0**, gồm kiến trúc và giao thức (chương 1-3), Supabase và bảo mật/phiên (chương 4-5), nghiệp vụ và GTK3 (chương 6-7), triển khai/kiểm thử (chương 8), đối chiếu thang điểm (chương 9).
+
+Tài liệu học tập bổ trợ từ README ban đầu: bài giảng Lập trình mạng IT4062; W. Richard Stevens, *UNIX Network Programming, Volume 1*, ấn bản 3; Michael Donahoo và Kenneth Calvert, *TCP/IP Sockets in C: Practical Guide for Programmers*.

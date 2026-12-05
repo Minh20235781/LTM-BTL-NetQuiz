@@ -1,0 +1,105 @@
+# Thiết lập và phát triển NetQuiz
+
+## Windows với Ubuntu WSL
+
+Dùng terminal **Ubuntu-22.04**, không chạy Makefile Linux bằng gcc/Make native Windows. Các lời gọi POSIX như `select`, `fcntl`, pthread và thư viện GTK3/libpq được build bên trong WSL.
+
+```bash
+cd /mnt/c/Users/DGC/LTM-BTL-NetQuiz
+bash scripts/setup-ubuntu.sh
+make doctor
+make -j2
+make test
+```
+
+Hoặc từ PowerShell:
+
+```powershell
+wsl -d Ubuntu-22.04 --cd /mnt/c/Users/DGC/LTM-BTL-NetQuiz -- make
+wsl -d Ubuntu-22.04 --cd /mnt/c/Users/DGC/LTM-BTL-NetQuiz -- bash scripts/check.sh
+```
+
+`scripts/setup-ubuntu.sh` cài gcc, make, pkg-config, GTK3, libpq, OpenSSL, psql, Python và Xvfb. OpenSSL cung cấp hàm SHA-256 và sinh số ngẫu nhiên; đây là thư viện bổ sung so với danh sách dependency ban đầu của PDF. Có thể gọi `bash scripts/check.sh` để build lại với `-Werror` và chạy toàn bộ kiểm thử.
+
+## Chạy thử khi chưa có Supabase
+
+Terminal thứ nhất:
+
+```bash
+./bin/exam_server --no-db 8888
+```
+
+Terminal thứ hai trong Ubuntu WSL:
+
+```bash
+./bin/exam_client 127.0.0.1 8888
+```
+
+Nhấn **Kiểm tra kết nối**. Client GTK3 thực hiện PING/PONG ở worker thread và báo kết quả. Chế độ này không tạo tài khoản, không tạo phòng thi và không lưu dữ liệu. Các màn hình vai trò hiện chỉ là điểm bắt đầu để nhóm phát triển tiếp; không cho chọn vai trò cục bộ để giả lập đăng nhập.
+
+WSLg cần một màn hình đồ họa hoạt động để mở client. Kiểm thử tự động dùng Xvfb, không cần hiện cửa sổ. Server mặc định chỉ bind `127.0.0.1`; khi thử LAN, đặt `SERVER_HOST=0.0.0.0` và cấu hình firewall phù hợp. WSL2 có thể cần cấu hình mạng/port forwarding riêng để máy khác trong LAN truy cập; chưa tự thay đổi firewall hoặc cấu hình mạng Windows.
+
+## Supabase: cấu hình mẫu
+
+Chưa có project hoặc thông tin truy cập thật. Không có tài khoản cloud/DB nào được tạo tự động.
+
+1. Tạo project Supabase; lấy connection string trực tiếp hoặc session pooler.
+2. Tạo cấu hình **chỉ trên máy chủ**:
+
+```bash
+cp .env.example .env
+chmod 600 .env
+# Sửa DATABASE_URL trong .env, giữ sslmode=require và connect_timeout=5.
+```
+
+Không gửi mật khẩu qua chat, không commit `.env`. `.env` được xem là cấu hình shell tin cậy khi chạy `scripts/run-server.sh`; chỉ dùng file do chính bạn quản lý. Biến môi trường được export cũng được hỗ trợ; chương trình C không tự đọc `.env`.
+
+3. Trong Supabase SQL Editor chạy `db/schema.sql`, sau đó `db/seed.sql`. Schema ban đầu chỉ chạy một lần trên project trống; không xóa bảng và không tự sửa database đang có. Hoặc dùng psql sau khi nạp `.env`:
+
+```bash
+set -a
+source .env
+set +a
+make db-init
+make db-seed
+./bin/exam_server --check-db
+./bin/exam_server --create-admin admin01
+bash scripts/run-server.sh 8888
+```
+
+`--create-admin` là chức năng thật, ghi vào DB được cấu hình và yêu cầu terminal tương tác. Tài khoản có `must_change_pwd=true`; giao diện đăng nhập/đổi mật khẩu chưa được triển khai nên chưa đăng nhập sử dụng tài khoản này được. Lệnh không có mật khẩu mặc định.
+
+RLS bật trên cả tám bảng; không có policy API công khai. Kết nối libpq phải dùng owner/role được cấu hình quyền PostgreSQL phù hợp; tạo role riêng cần cấu hình quyền và RLS tương ứng, không chỉ cấp tên đăng nhập.
+
+`db/seed.sql` chỉ thêm môn học, không tạo tài khoản demo hoặc đáp án giả được duyệt. `db/sample-questions.sql` là dữ liệu phát triển tùy chọn: sau khi có hai tài khoản TEACHER khác nhau, truyền username qua biến psql để thêm 30 câu mẫu (10/mức). Script này ghi trực tiếp câu APPROVED để tạo fixture kiểm thử, không thay cho luồng duyệt của ứng dụng và không dùng cho đề thi thật:
+
+```bash
+PGDATABASE="$DATABASE_URL" psql -X -v ON_ERROR_STOP=1 \
+  -v creator=teacher01 -v reviewer=teacher02 -f db/sample-questions.sql
+```
+
+Schema bổ sung `subjects.is_active`, `exam_session_snapshots.option_order` và `disconnected_at` để biểu diễn ẩn môn, ánh xạ phương án đã xáo và thời điểm mất kết nối. Các ràng buộc số điểm, mode/phòng và JSONB được kiểm tra tại DB. Quyền tạo/duyệt bởi TEACHER, sở hữu phòng và bảo vệ ADMIN cuối cùng vẫn phải được xử lý trong nghiệp vụ/giao dịch server.
+
+## Trạng thái hiện thực
+
+| Thành phần | Đã có | Cần làm tiếp |
+|---|---|---|
+| Build/môi trường | Makefile, setup/doctor, config mẫu, CI, gitignore | Supabase thật và cấu hình LAN khi triển khai |
+| Protocol | Mã hóa header 16 byte, checksum, parser phân mảnh/dính gói, danh mục opcode | Payload nghiệp vụ, retry đề/câu |
+| Network server | select non-blocking, bộ đệm nhận/gửi, 64 client, xử lý SIGINT/SIGTERM | Timer thi, heartbeat chủ động, session expiry |
+| DB Engine | 4 worker, hàng đợi giới hạn, self-pipe, health query, generation client | Truy vấn nghiệp vụ, retry/backoff, ghi lại kết quả/snapshot |
+| Tài khoản | SHA-256/Salt, token helper, kiểm tra username, CLI tạo ADMIN | REGISTER/LOGIN/LOGOUT, đổi mật khẩu, lockout, registry phiên/reconnect |
+| RBAC | Bảng quyền opcode, helper bảo vệ ADMIN | Áp dụng vào handler/giao dịch và kiểm tra sở hữu đầy đủ |
+| Thi/luyện tập | Helper kiểm tra cấu hình và tính điểm | Toàn bộ phòng, đề, đáp án, nộp bài và phục hồi |
+| Logging | Console và file cục bộ | Ghi activity_logs, bộ lọc và thống kê |
+| GTK3 | Cửa sổ kiểm tra kết nối, worker và g_idle_add, module giao diện vai trò | Đăng nhập, dashboard nghiệp vụ, màn hình thi và biểu đồ thật |
+
+## Kiểm thử
+
+`make test` chạy vector checksum/SHA-256, parser, helper RBAC/cấu hình/điểm; TCP phân mảnh, dính gói, payload tối đa, gói lỗi, 30 client, client gửi chậm, DB lỗi; GTK tạo widget và trao đổi TCP ở worker. Test không cần Supabase và không sửa DB thật. Đây là kiểm thử bộ khung, chưa phải nghiệm thu toàn bộ các ca thi trong README.
+
+GitHub Actions sử dụng Ubuntu 22.04, build với `-Werror` và chạy cùng bộ kiểm thử khi push/PR. `make clean` chỉ xóa các executable do build; giữ nguyên nhật ký.
+
+Đã xác minh bộ khung trong Ubuntu 22.04 WSL với GTK 3.24.33, libpq 14.24 và OpenSSL 3.0.2. Schema, seed chạy lặp và fixture 30 câu đã được kiểm tra trên PostgreSQL 18.4 tạm, độc lập với DB đang sử dụng. Test `tests/test_schema.sql` kiểm tra ràng buộc bằng fixture trong transaction và rollback; chỉ chạy trên database thử sau khi khởi tạo schema. Kết nối Supabase thật chưa được kiểm thử vì chưa có project/cấu hình truy cập.
+
+Tham chiếu cách liên kết thư viện: [GTK3 với pkg-config](https://docs.gtk.org/gtk3/compiling.html), [libpq connection parameters](https://www.postgresql.org/docs/current/libpq-connect.html).
