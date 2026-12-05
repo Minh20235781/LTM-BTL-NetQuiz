@@ -5,6 +5,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - name: Check unresolved merge conflicts
+        run: python3 scripts/check-conflicts.py
       - name: Install dependencies
         run: bash scripts/setup-ubuntu.sh
       - name: Build with warnings as errors

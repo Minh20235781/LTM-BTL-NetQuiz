@@ -25,11 +25,7 @@ CREATE TABLE public.questions (
     subject_code text NOT NULL REFERENCES public.subjects(code),
     topic text NOT NULL,
     difficulty smallint NOT NULL CHECK (difficulty BETWEEN 1 AND 3),
-<<<<<<< HEAD
     usage_type text NOT NULL CHECK (usage_type IN ('PRACTICE','EXAM')),
-=======
-    usage_type text NOT NULL CHECK (usage_type IN ('PRACTICE', 'EXAM')),
->>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
     content text NOT NULL,
     opt_a text NOT NULL, opt_b text NOT NULL, opt_c text NOT NULL, opt_d text NOT NULL,
     correct_opt char(1) NOT NULL CHECK (correct_opt IN ('A','B','C','D')),
@@ -40,38 +36,19 @@ CREATE TABLE public.questions (
     approved_by uuid REFERENCES public.users(id),
     created_at timestamptz NOT NULL DEFAULT now(),
     approved_at timestamptz,
-<<<<<<< HEAD
     CHECK (status <> 'APPROVED' OR (approved_by IS NOT NULL AND approved_at IS NOT NULL))
 );
 CREATE INDEX idx_q_pick ON public.questions(usage_type, subject_code, difficulty) WHERE status = 'APPROVED';
 CREATE FUNCTION public.enforce_question_approver() RETURNS trigger AS $$
-=======
-    -- approved_by must be ADMIN: enforced by trigger trg_question_approver below.
-    CHECK (status <> 'APPROVED' OR (approved_by IS NOT NULL AND approved_at IS NOT NULL))
-);
-CREATE INDEX idx_q_pick ON public.questions(usage_type, subject_code, difficulty) WHERE status = 'APPROVED';
-
-CREATE OR REPLACE FUNCTION public.enforce_question_approver() RETURNS trigger AS $$
->>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 BEGIN
     IF NEW.status = 'APPROVED' AND NOT EXISTS (
         SELECT 1 FROM public.users WHERE id = NEW.approved_by AND role = 'ADMIN'
     ) THEN
-<<<<<<< HEAD
         RAISE EXCEPTION 'Only ADMIN may approve questions' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_question_approver BEFORE INSERT OR UPDATE ON public.questions
-=======
-        RAISE EXCEPTION 'Chỉ ADMIN mới được duyệt câu hỏi';
-    END IF;
-    RETURN NEW;
-END $$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_question_approver
-    BEFORE INSERT OR UPDATE ON public.questions
->>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
     FOR EACH ROW EXECUTE FUNCTION public.enforce_question_approver();
 CREATE TABLE public.exam_rooms (
     id bigserial PRIMARY KEY,
@@ -95,11 +72,7 @@ CREATE TABLE public.room_participants (
     user_id uuid REFERENCES public.users(id),
     assigned_by uuid REFERENCES public.users(id),
     assigned_at timestamptz NOT NULL DEFAULT now(),
-<<<<<<< HEAD
     join_status text NOT NULL DEFAULT 'ASSIGNED' CHECK (join_status IN ('ASSIGNED','JOINED')),
-=======
-    join_status text NOT NULL DEFAULT 'ASSIGNED' CHECK (join_status IN ('ASSIGNED', 'JOINED')),
->>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
     joined_at timestamptz,
     PRIMARY KEY (room_id, user_id)
 );
@@ -127,18 +100,12 @@ CREATE TABLE public.exam_session_snapshots (
     room_id bigint NOT NULL REFERENCES public.exam_rooms(id),
     question_ids jsonb NOT NULL CHECK (jsonb_typeof(question_ids) = 'array'),
     answers jsonb NOT NULL CHECK (jsonb_typeof(answers) = 'object'),
-<<<<<<< HEAD
     -- Maps displayed A-D choices back to original choices for each question.
     option_order jsonb NOT NULL CHECK (jsonb_typeof(option_order) = 'object'),
     remaining_sec integer NOT NULL CHECK (remaining_sec >= 0),
     paused boolean NOT NULL DEFAULT true,
     disconnect_count integer NOT NULL DEFAULT 0 CHECK (disconnect_count >= 0),
     disconnected_at timestamptz,
-=======
-    remaining_sec integer NOT NULL CHECK (remaining_sec >= 0),
-    paused boolean NOT NULL DEFAULT true,
-    disconnect_count integer NOT NULL DEFAULT 0 CHECK (disconnect_count >= 0),
->>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE public.activity_logs (
