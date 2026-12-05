@@ -35,6 +35,22 @@ Sai header hoặc checksum làm server đóng kết nối. Không xác định p
 
 `readn/writen` là hàm blocking, chỉ dùng ở worker client và các ngữ cảnh phù hợp. Server sử dụng `parser_feed` để tích lũy khung và bộ đệm gửi theo `writefds`; DB worker không ghi socket. Kết quả DB mang generation của client để không gửi nhầm khi hệ điều hành tái sử dụng file descriptor.
 
-## Điểm chưa hiện thực
+## Thay đổi theo PDF mới (38 trang)
+
+Header, checksum và version `01` giữ nguyên. Bổ sung/đổi quyền các opcode:
+
+| Mã | Lệnh | Vai trò và phạm vi |
+|---|---|---|
+| `19` / `1a` | REQ/RES_ASSIGN_STUDENTS | TEACHER thêm/gỡ thí sinh trong phòng mình tạo; bộ khung giới hạn chỉnh danh sách khi WAITING |
+| `1b` / `1c` | REQ/RES_LIST_STUDENTS | TEACHER tìm STUDENT ACTIVE, chỉ username/họ tên, có phân trang |
+| `51` | REQ_REVIEW_QUES | ADMIN duyệt/từ chối câu UNDER_REVIEW; từ chối trả DRAFT kèm review_note |
+| `52` / `53` | REQ/RES_LIST_QUESTIONS | ADMIN mọi câu; TEACHER câu mình tạo và câu APPROVED |
+| `54` | REQ_SUBMIT_REVIEW | TEACHER gửi DRAFT của mình sang UNDER_REVIEW |
+
+REQ_LIST_ROOMS phải lọc theo danh tính session: STUDENT phòng được chỉ định, TEACHER phòng mình tạo, ADMIN tất cả. REQ_JOIN_ROOM chỉ chấp nhận thí sinh đã ASSIGNED trong phòng WAITING; chuyển JOINED khi vào sảnh. Không tin role/user_id từ payload.
+
+REQ_ADD_QUESTION thêm usage_type PRACTICE/EXAM; thi và luyện tập chỉ bốc câu APPROVED đúng loại. RES_RECONNECT trả remaining_sec lúc đóng băng; reconnect đặt hạn cá nhân mới bằng now + remaining_sec. Lần mất mạng thứ tư hoặc hết 300 giây ân hạn phải AUTO_SUBMIT. Registry và các handler nghiệp vụ này vẫn chưa được triển khai; helper/RBAC/schema được cập nhật để làm nền tảng, không tự coi opcode đã xử lý thành công.
+
+## Phần cần triển khai tiếp
 
 Giữ nguyên các vấn đề cần chốt tại mục 13 README về giao thức nghiệp vụ, ACK/deadline, cấp ADMIN từ xa và luyện tập. Bảng quyền opcode đã có, nhưng kiểm tra sở hữu phòng, trạng thái bài thi và dữ liệu theo người dùng cần được thêm vào các handler khi phát triển từng module.

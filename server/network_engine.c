@@ -145,7 +145,9 @@ int network_run(const char *host, unsigned short port, DbEngine *db) {
                 logger_write("CONNECT", "OK", "Client accepted");
             }
         }
-        /* TODO: session expiry, exam deadlines, dirty snapshots and heartbeat scheduling. */
+        /* TODO: freeze/resume authenticated exam sessions on disconnect/reconnect;
+         * AUTO_SUBMIT at the fourth disconnect or after 300s, skip paused timers.
+         * Integrate registry, dirty snapshots and heartbeat scheduling. */
     }
     for (int i = 0; i < MAX_CLIENTS; ++i) disconnect_client(&clients[i]);
     free(clients); close(listener); return rc;

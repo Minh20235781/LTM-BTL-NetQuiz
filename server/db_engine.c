@@ -49,8 +49,24 @@ int db_check(const char *url) {
         0, NULL, NULL, NULL, NULL, 0);
     int ok = r && PQresultStatus(r) == PGRES_TUPLES_OK && PQntuples(r) == 1;
     for (int i = 0; ok && i < 4; ++i) if (PQgetisnull(r, 0, i)) ok = 0;
-    printf("Database connection: OK; required tables: %s\n", ok ? "OK" : "MISSING (run schema.sql)");
-    PQclear(r); PQfinish(conn);
+    PQclear(r);
+    if (ok) {
+        r = PQexecParams(conn,
+            "SELECT (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' "
+            "AND (table_name,column_name) IN (( 'questions','usage_type'),('questions','review_note'),"
+            "('room_participants','assigned_by'),('room_participants','assigned_at'),('room_participants','join_status'),"
+            "('exam_session_snapshots','remaining_sec'),('exam_session_snapshots','paused'),"
+            "('exam_session_snapshots','disconnect_count'),('exam_session_snapshots','option_order'),"
+            "('exam_session_snapshots','disconnected_at'))) = 10 "
+            "AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.questions'::regclass "
+            "AND tgname='trg_question_approver' AND tgenabled <> 'D')",
+            0, NULL, NULL, NULL, NULL, 0);
+        ok = r && PQresultStatus(r) == PGRES_TUPLES_OK && PQntuples(r) == 1 &&
+            !strcmp(PQgetvalue(r, 0, 0), "t");
+        PQclear(r);
+    }
+    printf("Database connection: OK; latest (38-page) schema: %s\n", ok ? "OK" : "MISSING/OUTDATED (see db/schema.sql and migrations)");
+    PQfinish(conn);
     return ok ? 0 : 1;
 }
 int db_create_admin(const char *url, const char *username) {
