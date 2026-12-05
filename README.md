@@ -58,6 +58,7 @@ Bảng dưới đây giữ người thực hiện và điểm của nhóm, đồ
 | 1 | Xử lý truyền dòng | 1 | Võ Huy Hoàng | Đóng khung TCP bằng header nhị phân 16 byte gồm magic, version, opcode, seq_id, payload_len, checksum và reserved; payload tối đa 65.536 byte. Xử lý dính gói/phân mảnh bằng bộ đệm và máy trạng thái trên server non-blocking; dùng readn/writen ở ngữ cảnh phù hợp. | |
 | 2 | Cài đặt cơ chế vào/ra socket trên server | 2 | Võ Huy Hoàng | Xây dựng TCP server dùng select() và socket non-blocking, bộ đệm nhận/hàng đợi gửi riêng từng client. Tích hợp nhóm 4 luồng DB qua hàng đợi và self-pipe; chỉ luồng chính quản lý phiên/phòng và ghi socket, không để truy vấn Supabase chặn vòng lặp mạng. | |
 | 3 | Đăng ký và quản lý tài khoản | 2 | Võ Huy Hoàng | Tự đăng ký chỉ tạo STUDENT; kiểm tra username duy nhất và dữ liệu đầu vào. Băm SHA-256 kết hợp Salt ngẫu nhiên trước khi lưu vào users trên Supabase. Triển khai nghiệp vụ ADMIN tạo tài khoản giảng viên, khóa/mở khóa, đổi vai trò và đặt lại mật khẩu tạm theo chính sách đặc tả. | |
+<<<<<<< HEAD
 | 4 | Đăng nhập và quản lý phiên | 2 | Võ Huy Hoàng | Xác thực, cấp token 32 ký tự hex, đăng xuất/thu hồi phiên. Mất mạng thì đóng băng đồng hồ cá nhân, nối lại tiếp tục từ remaining_sec; tối đa 3 lần, ân hạn 300 giây mỗi lần, vượt giới hạn tự nộp và ghi AUTO_SUBMIT. Ghi snapshot khoảng 10 giây; xử lý lockout và đổi mật khẩu tạm. | |
 | 5 | Kiểm soát quyền truy cập | 1 | Võ Huy Hoàng | Kiểm tra token, trạng thái phiên và tính hợp lệ của yêu cầu trước khi xử lý nghiệp vụ; cho phép các lệnh xác thực/khôi phục theo trạng thái phù hợp. Từ chối truy cập trái phép bằng RES_ERROR, gồm PERMISSION_DENIED hoặc INVALID_STATE, và phối hợp ghi log. | |
 | 6 | Tham gia chế độ luyện tập | 1 | Võ Huy Hoàng | Cho phép STUDENT và TEACHER chọn môn, độ khó, số câu và thời gian; chỉ bốc câu APPROVED có usage_type PRACTICE, không dùng câu EXAM. Chấm thang 10, trả số đúng và giải thích sau nộp; lưu mode PRACTICE, room_id NULL. Chi tiết opcode nộp bài cần chốt theo mục 13. | |
@@ -70,6 +71,20 @@ Bảng dưới đây giữ người thực hiện và điểm của nhóm, đồ
 | 13 | Xem kết quả thi của các phòng thi | 1 | Lê Minh Trọng | Hiển thị điểm, số câu đúng/tổng câu và thời gian làm bài theo phạm vi: ADMIN xem mọi phòng, TEACHER xem phòng mình tạo, STUDENT chỉ xem kết quả cá nhân sau khi phòng kết thúc. Server lọc dữ liệu trước khi gửi, không phát bảng điểm chung cho mọi thí sinh. | |
 | 14 | Ghi log hoạt động | 1 | Lê Minh Trọng | Ghi kết nối, xác thực, thao tác phòng/thi, lỗi và vi phạm quyền ra console, logs/server_activity.log và bảng activity_logs qua hàng đợi DB. Ghi đầy đủ người thực hiện, đối tượng, hành động, kết quả cho thao tác ADMIN; cung cấp dữ liệu nhật ký và thống kê giám sát theo quyền. | |
 | 15 | Phân loại câu hỏi theo độ khó, chủ đề | 2 | Lê Minh Trọng | Lưu môn, chủ đề, độ khó 1-3 và usage_type PRACTICE/EXAM. TEACHER soạn DRAFT và gửi UNDER_REVIEW; chỉ ADMIN duyệt APPROVED hoặc từ chối về DRAFT kèm review_note, được cưỡng chế bởi trigger. Chỉ bốc câu APPROVED đúng mục đích; hỗ trợ danh mục môn. | |
+=======
+| 4 | Đăng nhập và quản lý phiên | 2 | Võ Huy Hoàng | Xác thực, cấp token ngẫu nhiên 32 ký tự hex, hỗ trợ đăng xuất và thu hồi phiên. Giữ phiên mất mạng tối đa 300 giây (tối đa 3 lần/ca thi), đóng băng đồng hồ thi khi mất kết nối và chạy tiếp khi khôi phục qua REQ_RECONNECT; ghi snapshot định kỳ khoảng 10 giây để hỗ trợ phục hồi sau khởi động lại. Khóa tài khoản sau 5 lần sai và xử lý yêu cầu đổi mật khẩu tạm lần đầu. | |
+| 5 | Kiểm soát quyền truy cập | 1 | Võ Huy Hoàng | Kiểm tra token, trạng thái phiên và tính hợp lệ của yêu cầu trước khi xử lý nghiệp vụ; cho phép các lệnh xác thực/khôi phục theo trạng thái phù hợp. Từ chối truy cập trái phép bằng RES_ERROR, gồm PERMISSION_DENIED hoặc INVALID_STATE, và phối hợp ghi log. | |
+| 6 | Tham gia chế độ luyện tập | 1 | Võ Huy Hoàng | Cho phép STUDENT và TEACHER chọn môn, độ khó hoặc ngẫu nhiên, số câu và thời gian; chỉ bốc câu APPROVED loại PRACTICE, sinh đề, chấm điểm thang 10, trả số câu đúng và giải thích theo luồng luyện tập. Lưu exam_results với mode PRACTICE, room_id NULL; chi tiết opcode nộp bài và thời điểm gửi giải thích cần chốt theo mục 13. | |
+| 7 | Tạo phòng thi | 2 | Nguyễn Nhật Minh | Chỉ TEACHER tạo phòng với tên, môn, số câu, thời gian và cơ cấu dễ/trung bình/khó. Kiểm tra tổng cơ cấu và số câu APPROVED loại EXAM đủ dùng; lưu exam_rooms ở trạng thái WAITING, gán giảng viên tạo phòng làm chủ phòng và chỉ định danh sách thí sinh cho phòng (REQ_LIST_STUDENTS, REQ_ASSIGN_STUDENTS). | |
+| 8 | Xem danh sách phòng thi | 1 | Nguyễn Nhật Minh | Hiển thị danh sách phòng lọc theo vai trò (STUDENT chỉ thấy phòng được chỉ định, TEACHER chỉ thấy phòng mình tạo, ADMIN thấy tất cả), cùng thông tin cấu hình, giảng viên tạo phòng, số người tham gia và trạng thái WAITING/RUNNING/FINISHED/CANCELLED. | |
+| 9 | Tham gia vào phòng thi | 2 | Nguyễn Nhật Minh | Chỉ STUDENT được chỉ định mới được tham gia phòng WAITING; kiểm tra phiên, trạng thái và tư cách thành viên, cập nhật room_participants (ASSIGNED sang JOINED) và danh sách phòng chờ. Không cho phép tham gia mới khi phòng đã bắt đầu hoặc kết thúc. | |
+| 10 | Bắt đầu bài thi | 1 | Nguyễn Nhật Minh | Chỉ giảng viên sở hữu phòng được bắt đầu; cập nhật WAITING sang RUNNING có điều kiện. Bốc câu APPROVED loại EXAM đúng cơ cấu, xáo thứ tự câu và phương án riêng từng thí sinh đã vào sảnh, phát bằng TCP unicast; kiểm tra ACK_EXAM_RCV trước khi kích hoạt thời gian thí sinh theo đặc tả. | |
+| 11 | Thay đổi phương án trả lời trước đó | 1 | Nguyễn Nhật Minh | Xử lý REQ_UPDATE_ANS cho thí sinh thuộc phòng, còn thời gian và chưa nộp; cập nhật lựa chọn mới nhất trong Session Cache. Giữ nhất quán ánh xạ câu/phương án cá nhân và phối hợp snapshot để phục hồi bài thi. | |
+| 12 | Nộp bài và chấm điểm | 2 | Nguyễn Nhật Minh | Server tự chấm khi thí sinh nộp sớm, hết giờ hoặc quá ân hạn/số lần mất kết nối, tính số đúng/tổng câu × 10 theo đề cá nhân. Ghi exam_results chống trùng bằng unique index theo phòng/người dùng; trả kết quả qua TCP theo quyền. Chuyển phòng FINISHED khi mọi người đã nộp hoặc bị tự nộp; triển khai xử lý đóng/hủy phòng cưỡng chế cho ADMIN. | |
+| 13 | Xem kết quả thi của các phòng thi | 1 | Lê Minh Trọng | Hiển thị điểm, số câu đúng/tổng câu và thời gian làm bài theo phạm vi: ADMIN xem mọi phòng, TEACHER xem phòng mình tạo, STUDENT chỉ xem kết quả cá nhân sau khi phòng kết thúc. Server lọc dữ liệu trước khi gửi, không phát bảng điểm chung cho mọi thí sinh. | |
+| 14 | Ghi log hoạt động | 1 | Lê Minh Trọng | Ghi kết nối, xác thực, thao tác phòng/thi, lỗi và vi phạm quyền ra console, logs/server_activity.log và bảng activity_logs qua hàng đợi DB. Ghi đầy đủ người thực hiện, đối tượng, hành động, kết quả cho thao tác ADMIN; cung cấp dữ liệu nhật ký và thống kê giám sát theo quyền. | |
+| 15 | Phân loại câu hỏi theo độ khó, chủ đề | 2 | Lê Minh Trọng | Lưu questions theo môn, chủ đề, độ khó 1-3 và mục đích sử dụng (PRACTICE/EXAM); hỗ trợ bốc đề đúng cơ cấu. Triển khai quy trình DRAFT/UNDER_REVIEW/APPROVED: giảng viên soạn và gửi duyệt, ADMIN duyệt (hoặc từ chối kèm ghi chú trả về DRAFT), cưỡng chế bằng trigger CSDL. Phối hợp quản lý danh mục subjects theo quyền ADMIN. | |
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 | 16 | Lưu trữ thông tin bài thi + đồ thị | 2 | Lê Minh Trọng | Lưu kết quả EXAM/PRACTICE, thời điểm nộp, điểm, số đúng/tổng câu, thời gian và đáp án chi tiết trong Supabase. Dùng Cairo vẽ đường tiến độ cá nhân và cột phổ điểm theo phòng; cung cấp thống kê toàn hệ thống cho ADMIN đúng phạm vi quyền. | |
 | 17 | Giao diện đồ họa | 3 | Lê Minh Trọng | Xây dựng GTK3 theo ba vai trò: đăng nhập/đăng ký, bảng giảng viên, sảnh sinh viên, phòng chờ, làm bài, kết quả/đồ thị và bảng ADMIN. Tách Network Worker Thread khỏi GTK Main Loop, cập nhật qua g_idle_add(); thao tác quản trị nguy hiểm có xác nhận. | |
 | 18 | Phân quyền theo vai trò (RBAC) | 3 | Võ Huy Hoàng: 1 điểm; Nguyễn Nhật Minh: 1 điểm; Lê Minh Trọng: 1 điểm | Phối hợp hiện thực ba vai trò ADMIN/TEACHER/STUDENT, bảng quyền opcode, kiểm tra sở hữu/tư cách thành viên, giao diện và phạm vi dữ liệu tương ứng; kiểm thử yêu cầu trái quyền và bảo vệ ADMIN cuối cùng. Phạm vi từng người tại mục 2.3. | |
@@ -99,6 +114,7 @@ Hệ thống có ba vai trò: **ADMIN**, **TEACHER**, **STUDENT**. Người chư
 | Quản lý môn học | Có | Chỉ xem | Chỉ xem |
 | Xem log và thống kê toàn hệ thống | Có | Không | Không |
 | Ngắt phiên, đóng/hủy phòng cưỡng chế | Có | Không | Không |
+<<<<<<< HEAD
 | Xem ngân hàng câu hỏi | Tất cả câu, mọi trạng thái | Câu mình tạo và câu APPROVED | Không |
 | Thêm/sửa câu DRAFT, chọn PRACTICE/EXAM | Không | Có | Không |
 | Gửi câu DRAFT đi duyệt | Không | Chỉ câu mình tạo | Không |
@@ -108,6 +124,17 @@ Hệ thống có ba vai trò: **ADMIN**, **TEACHER**, **STUDENT**. Người chư
 | Xem danh sách phòng | Tất cả | Phòng mình tạo | Phòng được chỉ định |
 | Vào sảnh và làm bài thi chính thức | Xem trạng thái | Giám sát phòng mình | Chỉ phòng được chỉ định, vào sảnh khi WAITING |
 | Luyện tập (chỉ câu PRACTICE) | Không | Có | Có |
+=======
+| Xem ngân hàng câu hỏi | Tất cả câu hỏi, mọi trạng thái (chỉ đọc) | Câu do mình tạo (mọi trạng thái) và câu APPROVED | Không |
+| Thêm và sửa câu hỏi (DRAFT), chọn loại PRACTICE hoặc EXAM | Không | Có | Không |
+| Gửi câu hỏi đi duyệt (DRAFT → UNDER_REVIEW) | Không | Có (câu của mình) | Không |
+| Phê duyệt câu hỏi (APPROVED, hoặc từ chối kèm ghi chú) | Có (duy nhất) | Không | Không |
+| Tạo phòng thi và chỉ định thí sinh | Không | Có | Không |
+| Bắt đầu ca thi | Không | Chỉ phòng mình tạo | Không |
+| Xem danh sách phòng thi | Tất cả phòng | Chỉ phòng do mình tạo | Chỉ phòng được chỉ định cho mình |
+| Vào sảnh, làm bài thi chính thức | Xem trạng thái | Giám sát phòng mình | Có (phòng được chỉ định, trạng thái WAITING) |
+| Luyện tập tự do (chỉ câu PRACTICE) | Không | Có | Có |
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 | Xem kết quả phòng | Tất cả phòng | Phòng mình tạo | Chỉ kết quả cá nhân, sau khi phòng kết thúc |
 | Lịch sử và đồ thị | Toàn hệ thống | Phổ điểm theo phòng | Tiến độ cá nhân |
 
@@ -119,6 +146,7 @@ ADMIN không được tự khóa, tự hạ quyền, hoặc khóa/hạ quyền A
 
 ### 4.1. Thi chính thức
 
+<<<<<<< HEAD
 1. **Tạo phòng và chỉ định:** giảng viên cấu hình tên, môn, số câu, thời gian và cơ cấu độ khó; ngân hàng phải đủ câu `APPROVED` loại `EXAM`. Giảng viên tìm STUDENT đang ACTIVE và thêm/gỡ danh sách phòng của mình; server lưu `assigned_by`, `assigned_at`, `join_status = ASSIGNED`.
 2. **Tham gia:** STUDENT chỉ thấy phòng được chỉ định; TEACHER chỉ thấy phòng mình tạo; ADMIN thấy tất cả. Sinh viên được chỉ định vào phòng `WAITING` thì server cập nhật `join_status = JOINED` và `joined_at`. Sinh viên ngoài danh sách bị từ chối dù biết ID phòng.
 3. **Bắt đầu:** chủ phòng chuyển `WAITING` sang `RUNNING` bằng cập nhật có điều kiện, bốc câu `APPROVED` loại `EXAM`, xáo câu và phương án riêng cho từng thí sinh đã vào sảnh.
@@ -126,6 +154,15 @@ ADMIN không được tự khóa, tự hạ quyền, hoặc khóa/hạ quyền A
 5. **Làm bài:** `REQ_UPDATE_ANS` cập nhật Session Cache. Server giữ đồng hồ riêng; khi mất mạng, đồng hồ cá nhân đóng băng và tiếp tục từ `remaining_sec` khi nối lại. Vượt 300 giây ân hạn hoặc quá 3 lần mất kết nối thì tự nộp và ghi `AUTO_SUBMIT`.
 6. **Nộp/chấm:** sinh viên nộp sớm bằng `REQ_SUBMIT_EXAM`, hoặc server tự thu bài khi hết giờ và gửi `NOTIFY_TIME_OUT`. Điểm theo thang 10: `số câu đúng / tổng số câu × 10`.
 7. **Lưu và kết thúc:** kết quả lưu vào `exam_results`, tránh ghi trùng theo phòng/thí sinh. Phòng chỉ chuyển `FINISHED` khi mọi phiên đã nộp hoặc bị tự nộp; kiểm tra hết giờ bỏ qua phiên đang đóng băng. Quyền xem kết quả tuân theo mục 3.
+=======
+1. **Tạo phòng và chỉ định thí sinh:** giảng viên cấu hình tên phòng, môn học, số câu, thời gian và số câu dễ/trung bình/khó. Tổng ba mức phải bằng số câu; ngân hàng phải đủ câu `APPROVED` loại `EXAM` theo cấu hình. Giảng viên chọn danh sách thí sinh (`REQ_LIST_STUDENTS`, `REQ_ASSIGN_STUDENTS`); server ghi `room_participants` với `join_status = 'ASSIGNED'`.
+2. **Tham gia:** sinh viên chỉ thấy các phòng được chỉ định cho mình; nhấn tham gia phòng `WAITING` để vào sảnh (`join_status = 'JOINED'`). Server từ chối `REQ_JOIN_ROOM` nếu thí sinh không nằm trong danh sách phòng.
+3. **Bắt đầu:** chủ phòng gửi yêu cầu; server chuyển `WAITING` sang `RUNNING` bằng cập nhật có điều kiện, bốc câu hỏi `APPROVED` loại `EXAM` và xáo trộn thứ tự câu cùng phương án A/B/C/D riêng cho từng thí sinh đã vào sảnh.
+4. **Phát đề:** server gửi `NOTIFY_START_EXAM` qua từng kết nối TCP. Client kiểm tra checksum, tổng số câu và chỉ số câu; nhận đủ thì gửi `ACK_EXAM_RCV`. Theo mục 2.3 của đặc tả, bộ đếm giờ của thí sinh chỉ được kích hoạt sau ACK hợp lệ.
+5. **Làm bài:** mỗi lần đổi lựa chọn, client gửi `REQ_UPDATE_ANS`; server cập nhật Session Cache trong RAM. Đồng hồ đếm ngược do server giữ; khi thí sinh mất kết nối, đồng hồ của riêng thí sinh đó **đóng băng** và chạy tiếp từ số giây còn lại sau khi kết nối lại (tối đa 3 lần mất kết nối và 300 giây ân hạn mỗi lần).
+6. **Nộp/chấm:** sinh viên nộp sớm bằng `REQ_SUBMIT_EXAM`, hoặc server tự thu bài khi hết giờ (`NOTIFY_TIME_OUT`) hoặc khi quá ân hạn/số lần mất kết nối (`AUTO_SUBMIT`). Điểm theo thang 10: `số câu đúng / tổng số câu × 10`.
+7. **Lưu và kết thúc:** kết quả lưu vào `exam_results`, tránh ghi trùng bằng ràng buộc duy nhất theo phòng và thí sinh. Phòng chuyển `FINISHED` khi mọi thí sinh đã nộp hoặc bị tự nộp; quyền xem kết quả tuân theo mục 3.
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 
 Trạng thái phòng:
 
@@ -140,13 +177,18 @@ WAITING -> RUNNING -> FINISHED
 ### 4.2. Luyện tập
 
 - Chọn môn, độ khó hoặc ngẫu nhiên, số câu (10, 20, 30) và thời gian.
+<<<<<<< HEAD
 - Chỉ bốc câu `APPROVED` có `usage_type = 'PRACTICE'`; câu `EXAM` không xuất hiện trong luyện tập.
 - Gửi `REQ_PRACTICE`, làm bài, nhận điểm, số câu đúng và giải thích từng câu sau khi nộp theo luồng nghiệp vụ ở mục 6.2 của PDF.
+=======
+- Gửi `REQ_PRACTICE`; server chỉ bốc câu `APPROVED` loại `PRACTICE` (câu `EXAM` không bao giờ xuất hiện ở chế độ luyện tập), chấm điểm, trả số câu đúng và giải thích từng câu sau khi nộp theo luồng nghiệp vụ ở mục 6.2 của đặc tả.
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 - Kết quả lưu trong `exam_results` với `mode = 'PRACTICE'`, `room_id = NULL`, phục vụ lịch sử và đồ thị tiến độ.
 - STUDENT và TEACHER được luyện tập theo ma trận RBAC.
 
 ### 4.3. Ngân hàng câu hỏi và kiểm duyệt
 
+<<<<<<< HEAD
 Mỗi câu hỏi có môn, chủ đề, độ khó **1: Dễ, 2: Trung bình, 3: Khó**, `usage_type` **PRACTICE hoặc EXAM**, nội dung, bốn phương án, đáp án, giải thích, người tạo/duyệt và `review_note`.
 
 ```text
@@ -158,6 +200,17 @@ ADMIN:                       UNDER_REVIEW --Phê duyệt--> APPROVED
 Giảng viên không được duyệt bất kỳ câu hỏi nào. Chỉ ADMIN xử lý câu `UNDER_REVIEW`; từ chối trả về `DRAFT` kèm ghi chú, không tạo trạng thái lưu trữ `REJECTED`. Trigger CSDL từ chối bản ghi `APPROVED` có người duyệt không phải ADMIN.
 
 Chỉ câu `APPROVED` được dùng, đúng mục đích: thi dùng `EXAM`, luyện tập dùng `PRACTICE`. Muốn dùng ở cả hai chế độ thì soạn hai câu riêng. ADMIN xem mọi câu; TEACHER xem câu mình tạo ở mọi trạng thái và câu đã duyệt.
+=======
+Mỗi câu hỏi có môn học, chủ đề, độ khó **1: Dễ, 2: Trung bình, 3: Khó**, mục đích sử dụng (`PRACTICE` hoặc `EXAM`), nội dung, bốn phương án, đáp án đúng, giải thích, ghi chú duyệt (`review_note`), người tạo và người duyệt.
+
+```text
+DRAFT --(TEACHER gửi duyệt)--> UNDER_REVIEW --(ADMIN phê duyệt)--> APPROVED
+  ^                                  |
+  +-----(ADMIN từ chối + ghi chú)----+
+```
+
+Chỉ câu `APPROVED` mới được sử dụng: phòng thi chỉ bốc câu `EXAM`, chế độ luyện tập chỉ bốc câu `PRACTICE`. Giảng viên soạn và gửi duyệt, **ADMIN là vai trò duy nhất được duyệt câu hỏi**; trigger `trg_question_approver` trong CSDL từ chối mọi bản ghi `APPROVED` có người duyệt không phải `ADMIN`.
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 
 ### 4.4. Lịch sử và đồ thị
 
@@ -170,7 +223,11 @@ Chỉ câu `APPROVED` được dùng, đúng mục đích: thi dùng `EXAM`, luy
 
 - Danh sách người dùng có lọc vai trò, trạng thái, từ khóa và phân trang.
 - Tạo tài khoản giảng viên, khóa/mở khóa, thay đổi vai trò, đặt lại mật khẩu tạm.
+<<<<<<< HEAD
 - Duyệt hoặc từ chối câu `UNDER_REVIEW` kèm ghi chú; ADMIN không soạn câu hỏi, không tạo/bắt đầu phòng và không làm bài.
+=======
+- Kiểm duyệt ngân hàng câu hỏi: xem hàng đợi câu `UNDER_REVIEW`, phê duyệt (`APPROVED`) hoặc từ chối kèm ghi chú (trả về `DRAFT`).
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 - Quản lý môn học theo yêu cầu nghiệp vụ của đặc tả.
 - Giám sát số người dùng theo vai trò, số phiên online, số phòng đang thi và số bài nộp trong ngày.
 - Xem nhật ký theo thời gian, người dùng, hành động và kết quả.
@@ -261,6 +318,7 @@ Bảng sau tóm tắt tên và giá trị theo mục 2.4 của PDF. Payload và 
 | `0x05` | `REQ_LOGOUT` | Đăng xuất |
 | `0x06` / `0x07` | `REQ_RECONNECT` / `RES_RECONNECT` | Khôi phục phiên bằng token và phòng; trả thời gian và trạng thái bài |
 | `0x10` / `0x11` | `REQ_CREATE_ROOM` / `RES_CREATE_ROOM` | Giảng viên tạo phòng |
+<<<<<<< HEAD
 | `0x12` / `0x13` | `REQ_LIST_ROOMS` / `RES_LIST_ROOMS` | Lọc theo session: phòng được chỉ định/phòng mình tạo/tất cả |
 | `0x14` / `0x15` | `REQ_JOIN_ROOM` / `RES_JOIN_ROOM` | Sinh viên đã được chỉ định vào phòng WAITING |
 | `0x16` | `REQ_START_ROOM` | Chủ phòng bắt đầu ca thi |
@@ -278,6 +336,25 @@ Bảng sau tóm tắt tên và giá trị theo mục 2.4 của PDF. Payload và 
 | `0x51` | `REQ_REVIEW_QUES` | Chỉ ADMIN duyệt/từ chối câu UNDER_REVIEW kèm ghi chú |
 | `0x52` / `0x53` | `REQ_LIST_QUESTIONS` / `RES_LIST_QUESTIONS` | Lọc môn/chủ đề/độ khó/usage_type/status, áp dụng phạm vi ADMIN/TEACHER |
 | `0x54` | `REQ_SUBMIT_REVIEW` | TEACHER gửi câu DRAFT của mình sang UNDER_REVIEW |
+=======
+| `0x12` / `0x13` | `REQ_LIST_ROOMS` / `RES_LIST_ROOMS` | Danh sách phòng (server lọc theo vai trò) |
+| `0x14` / `0x15` | `REQ_JOIN_ROOM` / `RES_JOIN_ROOM` | Sinh viên tham gia phòng được chỉ định khi WAITING |
+| `0x16` | `REQ_START_ROOM` | Chủ phòng bắt đầu ca thi |
+| `0x17` | `NOTIFY_START_EXAM` | Server phát đề và thông tin ca thi |
+| `0x18` | `ACK_EXAM_RCV` | Xác nhận đã nhận đủ đề hợp lệ |
+| `0x19` / `0x1A` | `REQ_ASSIGN_STUDENTS` / `RES_ASSIGN_STUDENTS` | Giảng viên chỉ định/gỡ danh sách thí sinh cho phòng mình tạo |
+| `0x1B` / `0x1C` | `REQ_LIST_STUDENTS` / `RES_LIST_STUDENTS` | Giảng viên tìm kiếm danh sách STUDENT đang ACTIVE để chỉ định |
+| `0x20` / `0x21` | `REQ_UPDATE_ANS` / `RES_UPDATE_ANS` | Cập nhật lựa chọn theo chỉ số câu |
+| `0x22` / `0x23` | `REQ_SUBMIT_EXAM` / `RES_SUBMIT_EXAM` | Nộp bài; trả điểm, số đúng, tổng câu, thời gian |
+| `0x24` | `NOTIFY_TIME_OUT` | Hết giờ, server tự thu bài |
+| `0x30` / `0x31` | `REQ_PRACTICE` / `RES_PRACTICE` | Luyện tập theo môn, độ khó, số câu, thời gian (chỉ câu APPROVED loại PRACTICE) |
+| `0x40` / `0x41` | `REQ_VIEW_RESULTS` / `RES_VIEW_RESULTS` | Xem kết quả theo phạm vi vai trò và sở hữu |
+| `0x42` / `0x43` | `REQ_VIEW_HISTORY` / `RES_VIEW_HISTORY` | Lịch sử bài làm |
+| `0x50` | `REQ_ADD_QUESTION` | Giảng viên thêm câu DRAFT (có `usage_type` PRACTICE/EXAM) |
+| `0x51` | `REQ_REVIEW_QUES` | ADMIN phê duyệt (`APPROVED`) hoặc từ chối kèm ghi chú (trả về `DRAFT`) câu `UNDER_REVIEW` |
+| `0x52` / `0x53` | `REQ_LIST_QUESTIONS` / `RES_LIST_QUESTIONS` | Giảng viên/ADMIN xem danh sách câu hỏi có bộ lọc |
+| `0x54` | `REQ_SUBMIT_REVIEW` | Giảng viên gửi câu hỏi của mình đi duyệt (`DRAFT` → `UNDER_REVIEW`) |
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 | `0x60` / `0x61` | `REQ_PING` / `RES_PONG` | Heartbeat |
 | `0x70` / `0x71` | `REQ_ADM_LIST_USERS` / `RES_ADM_LIST_USERS` | Danh sách người dùng có lọc và phân trang |
 | `0x72` / `0x73` | `REQ_ADM_CREATE_USER` / `RES_ADM_CREATE_USER` | ADMIN tạo tài khoản |
@@ -299,11 +376,19 @@ Khi phát đề, client kiểm tra `total_questions` và các `question_index` t
 |---|---|
 | `users` | UUID, username duy nhất (3-32 ký tự chữ/số/`_`/`.`/`-`), Salt, hash, họ tên, vai trò, trạng thái, số lần đăng nhập sai, `must_change_pwd` |
 | `subjects` | Mã môn `code` là khóa chính, tên môn |
+<<<<<<< HEAD
 | `questions` | Môn, chủ đề, độ khó, usage_type PRACTICE/EXAM, A-D, đáp án/giải thích, trạng thái, review_note; trigger bắt buộc người duyệt APPROVED là ADMIN |
 | `exam_rooms` | Mã phòng duy nhất, môn, số câu, thời gian, cơ cấu độ khó, trạng thái, người tạo/đóng; tổng cơ cấu bằng số câu |
 | `room_participants` | Khóa `(room_id, user_id)`; assigned_by, assigned_at, join_status ASSIGNED/JOINED, joined_at có thể NULL |
 | `exam_results` | Điểm, số đúng/tổng câu, thời gian, chi tiết đáp án JSONB, thời điểm nộp, mode EXAM/PRACTICE |
 | `exam_session_snapshots` | Token, người dùng/phòng, câu/đáp án/option_order JSONB, remaining_sec, paused, disconnect_count, disconnected_at và updated_at |
+=======
+| `questions` | Môn, chủ đề, độ khó 1-3, `usage_type` (`PRACTICE`/`EXAM`), nội dung, A-D, đáp án, giải thích, `review_note`, trạng thái, người tạo/duyệt; trigger `trg_question_approver` bắt buộc người duyệt là `ADMIN` |
+| `exam_rooms` | Mã phòng duy nhất, môn, số câu, thời gian, cơ cấu độ khó, trạng thái, người tạo/đóng; tổng cơ cấu bằng số câu |
+| `room_participants` | Khóa chính ghép `(room_id, user_id)`, người chỉ định (`assigned_by`), thời điểm chỉ định/vào phòng và `join_status` (`ASSIGNED`/`JOINED`) |
+| `exam_results` | Điểm, số đúng/tổng câu, thời gian, chi tiết đáp án JSONB, thời điểm nộp, mode EXAM/PRACTICE |
+| `exam_session_snapshots` | Token là khóa chính, người dùng, phòng, danh sách câu, đáp án JSONB, `remaining_sec`, `paused`, `disconnect_count` và thời điểm cập nhật |
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 | `activity_logs` | Thời điểm, IP, username, hành động, kết quả, chi tiết |
 
 Trạng thái tài khoản: `ACTIVE`, `PENDING`, `LOCKED`. Trạng thái phòng: `WAITING`, `RUNNING`, `FINISHED`, `CANCELLED`.
@@ -334,6 +419,7 @@ Theo phạm vi đặc tả, kết nối client-server trên LAN chưa bọc TLS;
 ### 8.2. Giữ và khôi phục phiên
 
 1. Đăng nhập thành công cấp token ngẫu nhiên **32 ký tự hex**; các thông điệp sau xác thực gắn với token phiên.
+<<<<<<< HEAD
 2. RAM giữ token, vai trò, phòng, đề/đáp án cá nhân, `exam_end_at`, `remaining_sec`, `paused`, `disconnect_count` và thời điểm mất kết nối.
 3. Mất mạng khi đang thi: tính `remaining_sec = max(0, exam_end_at - now)`, đặt `paused = 1`, socket `-1`, tăng số lần mất kết nối và bắt đầu ân hạn **300 giây**. Đồng hồ cá nhân dừng; thời gian offline không bị trừ.
 4. `REQ_RECONNECT` hợp lệ trong giới hạn gắn socket mới, đặt `exam_end_at = now + remaining_sec`, `paused = 0`, trả đề, đáp án đã chọn và số giây như lúc đóng băng.
@@ -341,6 +427,12 @@ Theo phạm vi đặc tả, kết nối client-server trên LAN chưa bọc TLS;
 6. Khoảng **10 giây**, ghi snapshot phiên thay đổi theo lô, gồm `remaining_sec`, `paused`, `disconnect_count`. Server khởi động lại nạp phiên còn hạn ở trạng thái đóng băng, chờ reconnect; cần giữ mốc ân hạn, không tự cấp lại thời gian không giới hạn.
 
 Bộ khung đã có helper đóng băng/tiếp tục và kiểm tra giới hạn với kiểm thử thời gian. Registry phiên, handler reconnect, tự nộp thực tế và đọc/ghi snapshot vẫn cần được nối vào luồng mạng/DB.
+=======
+2. RAM giữ token, người dùng, vai trò, phòng, đề cá nhân, đáp án, `remaining_sec`, cờ đóng băng `paused`, `disconnect_count`, `exam_end_time` và thời điểm hoạt động.
+3. Khi mất kết nối, server không hủy phiên mà **đóng băng đồng hồ thi** của riêng thí sinh (`remaining_sec = exam_end_time - now`, `paused = 1`, `socket_fd = -1`, tăng `disconnect_count`), giữ phiên với thời gian ân hạn **300 giây**; thời gian mất kết nối không bị trừ.
+4. Client gửi `REQ_RECONNECT` kèm token và phòng; server gắn socket mới, cho đồng hồ chạy tiếp (`exam_end_time = now + remaining_sec`, `paused = 0`) và trả đề, đáp án đã chọn cùng `remaining_sec`. Mỗi ca thi cho phép tối đa **3 lần** mất kết nối; vượt ân hạn 300 giây hoặc vượt số lần sẽ tự nộp bài (`AUTO_SUBMIT`).
+5. Khoảng **10 giây**, các phiên có thay đổi được ghi snapshot theo lô vào `exam_session_snapshots`. Sau khi server khởi động lại, phiên còn hạn được nạp ở trạng thái đóng băng chờ `REQ_RECONNECT`.
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 
 ### 8.3. Mất kết nối cơ sở dữ liệu
 
@@ -414,7 +506,11 @@ Server liên kết `libpq`, OpenSSL, pthread và libm; client liên kết GTK3, 
 ### 10.2. Khởi tạo Supabase và cấu hình server
 
 1. Tạo project Supabase.
+<<<<<<< HEAD
 2. Trong SQL Editor của project trống, chạy `db/schema.sql` một lần, sau đó `db/seed.sql`. Seed chỉ thêm môn, không tạo tài khoản/mật khẩu mặc định. Fixture tùy chọn cần một TEACHER và một ADMIN, tạo 60 câu chia EXAM/PRACTICE. Nếu đã có schema cũ, xem hướng dẫn migration tại `docs/development.md`, không chạy đè schema khởi tạo.
+=======
+2. Trong SQL Editor của project trống, chạy `db/schema.sql` một lần, sau đó `db/seed.sql`. Seed chỉ thêm môn, không tạo tài khoản/mật khẩu mặc định. Fixture câu hỏi tùy chọn và điều kiện tài khoản TEACHER + ADMIN được mô tả trong `docs/development.md`.
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 3. Lấy chuỗi kết nối PostgreSQL trực tiếp hoặc pooler **session mode** (theo đặc tả: cổng 5432), kèm `sslmode=require`.
 4. Đặt chuỗi kết nối trên máy chủ qua biến môi trường:
 
@@ -453,7 +549,11 @@ Trên mỗi máy trạm có môi trường GTK3:
 ./bin/exam_client 192.168.1.100 8888
 ```
 
+<<<<<<< HEAD
 Theo luồng mục tiêu sau khi triển khai: ADMIN tạo giảng viên; sinh viên tự đăng ký STUDENT. TEACHER soạn câu PRACTICE/EXAM và gửi duyệt, ADMIN duyệt; giảng viên tạo phòng rồi chỉ định thí sinh. Tài khoản mật khẩu tạm phải đổi lần đầu. Hiện chỉ có màn hình thử kết nối; server mặc định bind `127.0.0.1`, đặt `SERVER_HOST=0.0.0.0` khi chủ động chạy LAN.
+=======
+Theo luồng mục tiêu sau khi triển khai nghiệp vụ: đăng nhập ADMIN để tạo giảng viên và duyệt câu hỏi; sinh viên tự đăng ký tài khoản STUDENT. Tài khoản có mật khẩu tạm phải đổi mật khẩu lần đầu. Hiện chỉ có màn hình thử kết nối; server mặc định bind `127.0.0.1`, đặt `SERVER_HOST=0.0.0.0` khi chủ động chạy LAN.
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 
 ## 11. Kế hoạch kiểm thử
 
@@ -465,6 +565,7 @@ Theo luồng mục tiêu sau khi triển khai: ADMIN tạo giảng viên; sinh v
 | Kiểm tra gói | Magic/version sai, payload quá 65.536 byte, checksum sai | Từ chối gói theo giao thức; trường hợp header không hợp lệ đóng kết nối, server không sập |
 | Phát đề | Đề 50 câu bị chia nhiều TCP segment; thiếu chỉ số câu hoặc sai checksum | Client phát hiện thiếu/hỏng, yêu cầu gửi lại; chỉ ACK khi đủ đề hợp lệ |
 | LAN nhiều client | 5-10 máy trạm đồng thời hoạt động | Giao diện phản hồi, không lẫn dữ liệu hoặc trạng thái |
+<<<<<<< HEAD
 | RBAC | STUDENT gửi opcode tạo phòng hoặc quản trị | `PERMISSION_DENIED` và có log |
 | Sở hữu | Giảng viên thao tác phòng người khác; sinh viên xem kết quả người khác | Bị từ chối dù có quyền theo nhóm opcode |
 | Kiểm duyệt | TEACHER duyệt câu bất kỳ hoặc bốc câu DRAFT/UNDER_REVIEW | Bị chặn; chỉ ADMIN duyệt, chỉ câu APPROVED được dùng |
@@ -476,6 +577,16 @@ Theo luồng mục tiêu sau khi triển khai: ADMIN tạo giảng viên; sinh v
 | Mất mạng client | Rút mạng 30 giây rồi nối lại | Đồng hồ đứng yên lúc mất mạng, nối lại tiếp tục từ số giây cũ; đáp án giữ nguyên |
 | Giới hạn mất mạng | Hết 300 giây ân hạn hoặc mất mạng lần thứ tư | Tự nộp đáp án đã chọn, ghi AUTO_SUBMIT; không kéo dài bài thi vô hạn |
 | Phiên quá hạn | Reconnect sau TTL hoặc dùng token đã thu hồi | Từ chối khôi phục; phiên thi quá hạn đã được tự nộp |
+=======
+| RBAC | STUDENT gửi opcode tạo phòng/quản trị; TEACHER gửi `REQ_REVIEW_QUES` | `PERMISSION_DENIED` và có log |
+| Sở hữu | Giảng viên thao tác/xem phòng người khác; sinh viên vào phòng không được chỉ định hoặc xem kết quả người khác | Bị từ chối dù có quyền theo nhóm opcode |
+| Kiểm duyệt | TEACHER cố duyệt câu hỏi; câu DRAFT/UNDER_REVIEW hoặc sai `usage_type` đưa vào đề | Bị chặn bởi RBAC và trigger `trg_question_approver`; thi chỉ dùng `EXAM`, luyện tập chỉ dùng `PRACTICE` đều ở trạng thái `APPROVED` |
+| Cấu hình phòng | Tổng cơ cấu sai hoặc không đủ câu `APPROVED` loại `EXAM` | Từ chối tạo/bắt đầu với thông báo phù hợp |
+| Thời gian và nộp bài | Nộp sớm, hết giờ; nộp tay đồng thời tự thu | Chấm đúng thang 10, chỉ một kết quả cho mỗi thí sinh trong phòng |
+| Nộp đồng thời | 10 thí sinh nộp cùng lúc | Mỗi người một bản ghi, đúng điểm, không chặn vòng lặp mạng |
+| Mất mạng client | Rút mạng 30 giây rồi nối lại; mất mạng quá 300 giây hoặc quá 3 lần | `REQ_RECONNECT` khôi phục bài và đóng băng đồng hồ (chạy tiếp từ `remaining_sec`); quá giới hạn thì tự nộp bài (`AUTO_SUBMIT`) |
+| Phiên quá hạn | Reconnect sau TTL hoặc dùng token đã thu hồi | Không khôi phục trái chính sách phiên |
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 | ADMIN | Tạo giảng viên, khóa tài khoản, đổi vai trò, reset mật khẩu, ngắt phiên, đóng phòng | Quyền và trạng thái được cập nhật, thu hồi phiên theo chính sách, đầy đủ log |
 | Bảo vệ ADMIN | Tự khóa/tự hạ quyền hoặc vô hiệu hóa ADMIN cuối cùng | Bị từ chối |
 | Mất CSDL | Ngắt Internet máy chủ khi đang thi | Bài tiếp tục trong RAM; thao tác DB trả DB_ERROR khi thất bại, kết quả được ghi lại sau phục hồi |
@@ -518,9 +629,15 @@ PDF có một số chỗ chưa thống nhất hoặc chưa mô tả đủ. READM
 - **Tạo ADMIN bổ sung:** mục 4.3 ghi không có opcode tạo ADMIN từ xa, trong khi catalog `REQ_ADM_CREATE_USER` có trường role và mục 6.5 cho phép ADMIN tạo ADMIN khác. Cách tạo ADMIN đầu tiên bằng CLI đã rõ; chính sách tạo ADMIN bổ sung cần thống nhất.
 - **Opcode còn thiếu:** chưa gán mã cho gửi lại đề/câu, đổi mật khẩu lần đầu, một số thao tác sửa câu hỏi và quản lý môn học. Không tự dùng lại opcode cũ hoặc tự coi chức năng đã có.
 - **Payload luyện tập:** catalog mô tả `RES_PRACTICE` chứa đề kèm đáp án/giải thích, còn luồng nghiệp vụ mô tả nhận giải thích sau khi nộp. Cần chốt thời điểm gửi và giao thức nộp bài luyện tập.
+<<<<<<< HEAD
 - **Thời gian thi:** giờ cá nhân bắt đầu sau ACK và đóng băng khi mất mạng theo bản mới. Còn cần chốt thời hạn ACK muộn/không ACK và cách khởi tạo ân hạn cho snapshot đang hoạt động khi server khởi động lại; không dùng mốc end_time phòng để thu phiên đang đóng băng.
 - **Khôi phục đề cá nhân:** schema bộ khung đã bổ sung `option_order` và `disconnected_at` cho snapshot; logic ghi/đọc và khôi phục đề cá nhân còn cần triển khai.
 - **Quản lý môn học:** schema bộ khung bổ sung `subjects.is_active` để biểu diễn ẩn môn; handler/giao diện quản lý môn chưa triển khai.
+=======
+- **Thời gian thi:** đặc tả vừa có mốc thời gian phòng, vừa kích hoạt thời gian từng thí sinh sau ACK. Cần chốt quy tắc xử lý ACK muộn, không ACK và hạn kết thúc chung.
+- **Khôi phục đề cá nhân:** bảng `exam_session_snapshots` khớp đúng đặc tả (`question_ids`, `answers`, `remaining_sec`, `paused`, `disconnect_count`); nếu cần giữ nguyên thứ tự phương án A-D đã xáo sau khi server khởi động lại thì lưu kèm trong JSON hoặc bổ sung cột `option_order`.
+- **Quản lý môn học:** bảng `subjects` hiện gồm `(code, name)` khớp đặc tả; nếu triển khai tính năng ẩn môn thay vì xóa thì cân nhắc thêm cột `is_active`.
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 - **Chi tiết mã hóa:** header/checksum của bộ khung đã thống nhất big-endian, có vector kiểm thử tại `docs/protocol.md`. Định dạng payload nghiệp vụ, escape ký tự phân cách và cách gắn token vẫn cần chốt; chưa gán thêm opcode nghiệp vụ ngoài đặc tả.
 
 Khi triển khai cần xác nhận việc dùng Supabase phù hợp yêu cầu môn học, vì đề gốc được tài liệu nhắc đến sử dụng file text. Các khuyến nghị vận hành trong PDF là nội dung tham khảo cho nhóm, không phải các thao tác đã được thực hiện trong kho mã này.

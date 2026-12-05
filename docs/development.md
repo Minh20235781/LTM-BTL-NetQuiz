@@ -71,6 +71,7 @@ bash scripts/run-server.sh 8888
 
 RLS bật trên cả tám bảng; không có policy API công khai. Kết nối libpq phải dùng owner/role được cấu hình quyền PostgreSQL phù hợp; tạo role riêng cần cấu hình quyền và RLS tương ứng, không chỉ cấp tên đăng nhập.
 
+<<<<<<< HEAD
 `db/seed.sql` chỉ thêm môn học, không tạo tài khoản demo hoặc đáp án giả được duyệt. `db/sample-questions.sql` theo bản đặc tả mới cần một TEACHER tạo câu và một ADMIN duyệt; thêm 60 câu mẫu, gồm 30 EXAM và 30 PRACTICE (10/mức cho mỗi loại). Script ghi trực tiếp APPROVED để tạo fixture, không thay luồng gửi duyệt/phê duyệt của ứng dụng và không dùng cho đề thi thật:
 
 ```bash
@@ -92,6 +93,16 @@ PGDATABASE="$DATABASE_URL" psql -X -v ON_ERROR_STOP=1 -f db/migrations/001_spec_
 ```
 
 Lệnh `--check-db` kiểm tra cả các cột và trigger mới để phát hiện schema cũ, không chỉ kiểm tra tên bảng.
+=======
+`db/seed.sql` chỉ thêm môn học, không tạo tài khoản demo hoặc đáp án giả được duyệt. `db/sample-questions.sql` là dữ liệu phát triển tùy chọn: sau khi có một tài khoản `TEACHER` và một tài khoản `ADMIN` đang hoạt động, truyền username qua biến psql để thêm 60 câu mẫu (10/mức cho cả hai loại `EXAM` và `PRACTICE`). Script này ghi trực tiếp câu APPROVED để tạo fixture kiểm thử, không thay cho luồng duyệt của ứng dụng và không dùng cho đề thi thật:
+
+```bash
+PGDATABASE="$DATABASE_URL" psql -X -v ON_ERROR_STOP=1 \
+  -v creator=teacher01 -v approver=admin01 -f db/sample-questions.sql
+```
+
+Schema trong `db/schema.sql` khớp đúng 8 bảng và các cột theo đặc tả v2.0 (gồm `usage_type`, `review_note`, trigger `trg_question_approver`, `room_participants.join_status` và `remaining_sec`/`paused`/`disconnect_count`). Các ràng buộc số điểm, mode/phòng và JSONB được kiểm tra tại DB. Quyền sở hữu phòng, chỉ định thí sinh và bảo vệ ADMIN cuối cùng vẫn phải được xử lý trong nghiệp vụ/giao dịch server.
+>>>>>>> 544f309eac9b4ca0d323492bb21597eddf3aee3e
 
 ## Trạng thái hiện thực
 
