@@ -14,6 +14,7 @@
 #define SNAPSHOT_INTERVAL_SEC 10
 
 typedef enum { ROLE_NONE = 0, ROLE_TEACHER = 1, ROLE_STUDENT = 2, ROLE_ADMIN = 3 } UserRole;
+typedef enum { ROOM_WAITING, ROOM_RUNNING, ROOM_FINISHED, ROOM_CANCELLED } RoomState;
 
 typedef enum {
     REQ_REGISTER = 0x01, RES_REGISTER = 0x02,
