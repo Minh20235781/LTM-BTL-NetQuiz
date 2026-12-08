@@ -1,7 +1,6 @@
 #ifndef NETQUIZ_EXAM_MANAGER_H
 #define NETQUIZ_EXAM_MANAGER_H
 #include "protocol.h"
-typedef enum { ROOM_WAITING, ROOM_RUNNING, ROOM_FINISHED, ROOM_CANCELLED } RoomState;
 typedef enum { QUESTION_PRACTICE, QUESTION_EXAM } QuestionUsage;
 int exam_config_valid(int total, int minutes, int easy, int medium, int hard);
 double exam_score(int correct, int total);

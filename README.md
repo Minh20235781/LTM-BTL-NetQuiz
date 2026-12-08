@@ -18,7 +18,7 @@ make test
 ./bin/exam_client 127.0.0.1 8888
 ```
 
-Client hiện có nút kiểm tra kết nối TCP, chưa có đăng nhập/làm bài. Chưa cần Supabase để chạy thử này; cấu hình cloud được chuẩn bị trong `.env.example`.
+Client có nút kiểm tra kết nối TCP. Để thử giao diện đăng nhập, các dashboard và luồng làm bài bằng dữ liệu mẫu, chạy `./bin/exam_client --preview-auth`. Luồng dùng tài khoản và đề thi thật vẫn cần server nghiệp vụ. [Các chế độ xem trước](docs/development.md#xem-trước-các-luồng-giao-diện)
 
 ## 1. Công nghệ và phạm vi
 

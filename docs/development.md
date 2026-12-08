@@ -35,7 +35,41 @@ Terminal thứ hai trong Ubuntu WSL:
 ./bin/exam_client 127.0.0.1 8888
 ```
 
-Nhấn **Kiểm tra kết nối**. Client GTK3 thực hiện PING/PONG ở worker thread và báo kết quả. Chế độ này không tạo tài khoản, không tạo phòng thi và không lưu dữ liệu. Các màn hình vai trò hiện chỉ là điểm bắt đầu để nhóm phát triển tiếp; không cho chọn vai trò cục bộ để giả lập đăng nhập.
+Nhấn **Kiểm tra kết nối**. Client GTK3 thực hiện PING/PONG ở worker thread và báo kết quả. Các lệnh xác thực và thi thật hiện vẫn chờ triển khai trên server.
+
+## Xem trước các luồng giao diện
+
+Biên dịch client và mở luồng đăng nhập/đăng ký mẫu trong Ubuntu WSL.
+
+```bash
+make client
+./bin/exam_client --preview-auth
+```
+
+Dùng `student01`, `teacher01` hoặc `admin01` với mật khẩu mẫu `NetQuiz123!`. Tài khoản `admin01` mở hộp thoại đổi mật khẩu tạm trước khi vào màn hình quản trị. Tài khoản tự đăng ký có vai trò sinh viên. Dữ liệu đăng nhập mẫu chỉ tồn tại trong lần chạy đó.
+
+Để thử riêng danh sách phòng, sảnh chờ, làm bài, luyện tập và lịch sử điểm, mở dashboard sinh viên hoặc mở trực tiếp màn hình thi.
+
+```bash
+./bin/exam_client --preview-student
+./bin/exam_client --preview-exam
+```
+
+Trong sảnh chờ, chọn **Mô phỏng giảng viên bắt đầu** để nhận đề mẫu. Màn hình thi có nút mô phỏng mất kết nối và kết nối lại. Kết quả thi chính thức được công bố sau bước mô phỏng phòng kết thúc. Với bài luyện tập, đáp án và giải thích xuất hiện ngay sau khi nộp.
+
+Giảng viên có thể thử tạo phòng, chỉ định thí sinh, bắt đầu ca thi, sửa bản nháp và gửi câu hỏi đi duyệt bằng lệnh sau.
+
+```bash
+./bin/exam_client --preview-teacher
+```
+
+Mở dashboard quản trị viên bằng lệnh sau.
+
+```bash
+./bin/exam_client --preview-admin
+```
+
+Trong bản xem trước quản trị, chọn tài khoản hoặc phòng trong bảng trước khi thao tác. Giao diện ghi các thay đổi mẫu vào tab **Nhật ký** và cập nhật thống kê. Các dashboard dùng dữ liệu mẫu riêng trong bộ nhớ, chạy độc lập với server và Supabase.
 
 WSLg cần một màn hình đồ họa hoạt động để mở client. Kiểm thử tự động dùng Xvfb, không cần hiện cửa sổ. Server mặc định chỉ bind `127.0.0.1`; khi thử LAN, đặt `SERVER_HOST=0.0.0.0` và cấu hình firewall phù hợp. WSL2 có thể cần cấu hình mạng/port forwarding riêng để máy khác trong LAN truy cập; chưa tự thay đổi firewall hoặc cấu hình mạng Windows.
 
@@ -105,7 +139,7 @@ Lệnh `--check-db` kiểm tra cả các cột và trigger mới để phát hi�
 | RBAC | Bảng opcode mới: ADMIN duyệt, TEACHER chỉ định/gửi duyệt; helper phạm vi phòng/câu và bảo vệ ADMIN | Áp dụng vào handler/giao dịch và lọc truy vấn theo danh tính phiên |
 | Thi/luyện tập | Helper cấu hình/điểm, tách usage EXAM/PRACTICE, kiểm tra chỉ định/vào sảnh | Phòng, bốc đề, đáp án, nộp bài và phục hồi hoàn chỉnh |
 | Logging | Console và file cục bộ | Ghi activity_logs, bộ lọc và thống kê |
-| GTK3 | Cửa sổ kiểm tra kết nối, worker và g_idle_add, module giao diện vai trò | Đăng nhập, dashboard nghiệp vụ, màn hình thi và biểu đồ thật |
+| GTK3 | Kiểm tra kết nối qua worker, xem trước luồng tài khoản, ba dashboard, thi và luyện tập | Tích hợp xác thực, dữ liệu dashboard, đề thi, đồng bộ phiên và kết quả từ server |
 
 ## Kiểm thử
 
