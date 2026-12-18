@@ -3,6 +3,7 @@
 #include "ui_forms.h"
 #include <arpa/inet.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char login_css[] =
@@ -39,6 +40,10 @@ typedef struct {
     GtkWidget *port;
     GtkWidget *status;
     GtkWidget *button;
+    GtkStack *flow;
+    GtkWidget *login_page;
+    GtkWidget *session_page;
+    ClientSession *client_sess;
     gint refs;
     gboolean closed;
 } LoginUi;
@@ -51,7 +56,14 @@ typedef struct {
 } PingJob;
 
 static void release_ui(LoginUi *ui) {
-    if (g_atomic_int_dec_and_test(&ui->refs)) g_free(ui);
+    if (g_atomic_int_dec_and_test(&ui->refs)) {
+        if (ui->client_sess) {
+            client_session_logout(ui->client_sess);
+            pthread_mutex_destroy(&ui->client_sess->io_lock);
+            g_free(ui->client_sess);
+        }
+        g_free(ui);
+    }
 }
 
 static void on_destroy(GtkWidget *widget, gpointer data) {
@@ -221,9 +233,10 @@ typedef struct {
 } AuthPreview;
 
 typedef struct {
-    GtkWidget *form, *password, *confirm, *username, *full_name, *status;
+    GtkWidget *form, *password, *confirm, *username, *full_name, *status, *submit;
     gboolean registration;
     AuthPreview *preview;
+    LoginUi *login_ui;
 } AuthForm;
 
 static void free_account(gpointer data) {
@@ -320,6 +333,308 @@ static void auth_status(AuthForm *form, const char *status) {
     gtk_label_set_text(GTK_LABEL(form->status), status);
 }
 
+static void on_live_logout_clicked(GtkButton *button, gpointer data) {
+    (void)button;
+    LoginUi *ui = data;
+    if (!ui || ui->closed) return;
+    /* Ngắt kết nối phiên hiện tại trên worker riêng để không chặn GTK Main Loop. */
+    client_session_disconnect(ui->client_sess);
+    gtk_stack_set_visible_child(ui->flow, ui->login_page);
+    if (ui->session_page) {
+        gtk_widget_destroy(ui->session_page);
+        ui->session_page = NULL;
+    }
+}
+
+static void show_live_session_with_logout(LoginUi *ui) {
+    if (!ui || !ui->client_sess || !ui->flow) return;
+    if (ui->session_page) {
+        gtk_widget_destroy(ui->session_page);
+        ui->session_page = NULL;
+    }
+    GtkWidget *dashboard = NULL;
+    switch (ui->client_sess->role) {
+    case ROLE_ADMIN:
+        dashboard = ui_admin_live_create(ui->client_sess);
+        break;
+    case ROLE_TEACHER:
+        dashboard = ui_teacher_create();
+        break;
+    case ROLE_STUDENT:
+        dashboard = ui_student_create(NULL, 0, NULL, 0);
+        break;
+    default:
+        return;
+    }
+
+    ui->session_page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_container_set_border_width(GTK_CONTAINER(bar), 8);
+    char *banner = g_strdup_printf("%s · %s", ui->client_sess->full_name, ui->client_sess->username);
+    gtk_box_pack_start(GTK_BOX(bar), gtk_label_new(banner), FALSE, FALSE, 4);
+    g_free(banner);
+    GtkWidget *logout = gtk_button_new_with_label("Đăng xuất");
+    gtk_widget_set_name(logout, "live-logout");
+    g_signal_connect(logout, "clicked", G_CALLBACK(on_live_logout_clicked), ui);
+    gtk_box_pack_end(GTK_BOX(bar), logout, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ui->session_page), bar, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ui->session_page), dashboard, TRUE, TRUE, 0);
+    gtk_container_add(GTK_CONTAINER(ui->flow), ui->session_page);
+    gtk_widget_show_all(ui->session_page);
+    gtk_stack_set_visible_child(ui->flow, ui->session_page);
+}
+
+typedef struct {
+    LoginUi *ui;
+    GtkWidget *dialog;
+    GtkLabel *status;
+    GtkWidget *accept_btn;
+    gboolean *in_flight;
+    gboolean *dialog_closed;
+    char *old_pwd;
+    char *new_pwd;
+    uint8_t res_opcode;
+    char res_payload[512];
+    size_t res_len;
+    int net_rc;
+} LiveChangePwdJob;
+
+static void free_live_change_pwd_job(gpointer data) {
+    LiveChangePwdJob *job = data;
+    release_ui(job->ui);
+    if (job->old_pwd) {
+        memset(job->old_pwd, 0, strlen(job->old_pwd));
+        g_free(job->old_pwd);
+    }
+    if (job->new_pwd) {
+        memset(job->new_pwd, 0, strlen(job->new_pwd));
+        g_free(job->new_pwd);
+    }
+    g_free(job);
+}
+
+static gboolean finish_live_change_pwd(gpointer data) {
+    LiveChangePwdJob *job = data;
+    if (job->ui->closed || *job->dialog_closed) return G_SOURCE_REMOVE;
+    *job->in_flight = FALSE;
+    gtk_widget_set_sensitive(job->accept_btn, TRUE);
+    if (job->net_rc != 0) {
+        gtk_label_set_text(job->status, "Mất kết nối máy chủ khi đổi mật khẩu.");
+        return G_SOURCE_REMOVE;
+    }
+    char scratch[256];
+    const char *f[2];
+    size_t n = 0;
+    if (job->res_opcode == RES_CHANGE_PWD &&
+        protocol_unpack_fields((const uint8_t *)job->res_payload, job->res_len,
+                               scratch, sizeof(scratch), f, 2, &n) == 0 &&
+        n >= 2 && !g_strcmp0(f[0], "0")) {
+        job->ui->client_sess->must_change_pwd = 0;
+        gtk_dialog_response(GTK_DIALOG(job->dialog), GTK_RESPONSE_ACCEPT);
+    } else if (job->res_opcode == RES_CHANGE_PWD && n >= 2 && !g_strcmp0(f[1], "PASSWORD_UNCHANGED")) {
+        gtk_label_set_text(job->status, "Hãy chọn mật khẩu mới khác mật khẩu tạm.");
+    } else {
+        gtk_label_set_text(job->status, "Không đổi được mật khẩu tạm. Kiểm tra lại dữ liệu.");
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void *live_change_pwd_worker(void *data) {
+    LiveChangePwdJob *job = data;
+    const char *fields[] = {job->ui->client_sess->token, job->old_pwd, job->new_pwd};
+    job->net_rc = client_session_request(job->ui->client_sess, REQ_CHANGE_PWD, fields, 3,
+                                         &job->res_opcode, job->res_payload,
+                                         sizeof(job->res_payload), &job->res_len);
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, finish_live_change_pwd, job, free_live_change_pwd_job);
+    return NULL;
+}
+
+static gboolean prompt_live_change_password(GtkWidget *parent, LoginUi *ui, const char *old_password) {
+    UiForm form = ui_form_create(parent, "Đổi mật khẩu tạm", "Đổi mật khẩu");
+    GtkEntry *password = ui_form_entry(&form, "Mật khẩu mới", NULL, 128);
+    GtkEntry *confirm = ui_form_entry(&form, "Nhập lại mật khẩu", NULL, 128);
+    mark_password_field(password);
+    mark_password_field(confirm);
+    gtk_label_set_text(form.status, "Tài khoản sử dụng mật khẩu tạm cần đổi mật khẩu mới để tiếp tục.");
+    gtk_widget_show_all(gtk_dialog_get_content_area(GTK_DIALOG(form.dialog)));
+
+    GtkWidget *accept_btn = gtk_dialog_get_widget_for_response(GTK_DIALOG(form.dialog), GTK_RESPONSE_ACCEPT);
+    gboolean changed = FALSE;
+    gboolean in_flight = FALSE;
+    gboolean dialog_closed = FALSE;
+    while (gtk_dialog_run(GTK_DIALOG(form.dialog)) == GTK_RESPONSE_ACCEPT) {
+        if (ui->client_sess->must_change_pwd == 0) {
+            changed = TRUE;
+            break;
+        }
+        if (in_flight) continue;
+        const char *val = gtk_entry_get_text(password);
+        if (strlen(val) < 8 || strlen(val) > 128) {
+            gtk_label_set_text(form.status, "Mật khẩu mới phải dài 8–128 byte.");
+            continue;
+        }
+        if (strcmp(val, gtk_entry_get_text(confirm)) != 0) {
+            gtk_label_set_text(form.status, "Hai mật khẩu chưa khớp.");
+            continue;
+        }
+        if (strcmp(val, old_password) == 0) {
+            gtk_label_set_text(form.status, "Hãy chọn mật khẩu khác mật khẩu tạm.");
+            continue;
+        }
+        LiveChangePwdJob *job = g_new0(LiveChangePwdJob, 1);
+        job->ui = ui;
+        job->dialog = form.dialog;
+        job->status = form.status;
+        job->accept_btn = accept_btn;
+        job->in_flight = &in_flight;
+        job->dialog_closed = &dialog_closed;
+        job->old_pwd = g_strdup(old_password);
+        job->new_pwd = g_strdup(val);
+        g_atomic_int_inc(&ui->refs);
+        in_flight = TRUE;
+        gtk_widget_set_sensitive(accept_btn, FALSE);
+        gtk_label_set_text(form.status, "Đang cập nhật mật khẩu mới...");
+        pthread_t worker;
+        if (pthread_create(&worker, NULL, live_change_pwd_worker, job) != 0) {
+            in_flight = FALSE;
+            gtk_widget_set_sensitive(accept_btn, TRUE);
+            gtk_label_set_text(form.status, "Không tạo được luồng mạng.");
+            free_live_change_pwd_job(job);
+            continue;
+        }
+        pthread_detach(worker);
+    }
+    dialog_closed = TRUE;
+    gtk_widget_destroy(form.dialog);
+    return changed;
+}
+
+typedef struct {
+    AuthForm *form;
+    LoginUi *ui;
+    gboolean registration;
+    char *host;
+    unsigned short port;
+    char *username;
+    char *password;
+    char *full_name;
+    uint8_t res_opcode;
+    char res_payload[2048];
+    size_t res_len;
+    int net_rc;
+} LiveAuthJob;
+
+static void free_live_auth_job(gpointer data) {
+    LiveAuthJob *job = data;
+    release_ui(job->ui);
+    g_free(job->host);
+    g_free(job->username);
+    if (job->password) {
+        memset(job->password, 0, strlen(job->password));
+        g_free(job->password);
+    }
+    g_free(job->full_name);
+    g_free(job);
+}
+
+static gboolean finish_live_auth_job(gpointer data) {
+    LiveAuthJob *job = data;
+    LoginUi *ui = job->ui;
+    AuthForm *form = job->form;
+    if (ui->closed) return G_SOURCE_REMOVE;
+    gtk_widget_set_sensitive(form->submit, TRUE);
+
+    if (job->net_rc != 0) {
+        auth_status(form, "Không kết nối được máy chủ. Kiểm tra IPv4, cổng TCP và server.");
+        return G_SOURCE_REMOVE;
+    }
+    if (job->res_opcode == RES_ERROR) {
+        if (!g_strcmp0(job->res_payload, "DB_DISABLED"))
+            auth_status(form, "Máy chủ đang chạy chế độ --no-db (chưa bật Supabase).");
+        else if (!g_strcmp0(job->res_payload, "INVALID_PAYLOAD"))
+            auth_status(form, "Dữ liệu gửi lên không hợp lệ.");
+        else
+            auth_status(form, job->res_payload[0] ? job->res_payload : "Lỗi máy chủ.");
+        return G_SOURCE_REMOVE;
+    }
+
+    char scratch[1024];
+    const char *f[6];
+    size_t n = 0;
+    if (protocol_unpack_fields((const uint8_t *)job->res_payload, job->res_len,
+                               scratch, sizeof(scratch), f, 6, &n) != 0 || n < 2) {
+        auth_status(form, "Phản hồi máy chủ không đúng định dạng.");
+        return G_SOURCE_REMOVE;
+    }
+
+    if (job->registration) {
+        if (job->res_opcode == RES_REGISTER && !g_strcmp0(f[0], "0")) {
+            GtkStack *pages = GTK_STACK(gtk_widget_get_ancestor(form->form, GTK_TYPE_STACK));
+            AuthForm *login = g_object_get_data(G_OBJECT(gtk_stack_get_child_by_name(pages, "login")), "auth-form");
+            gtk_entry_set_text(GTK_ENTRY(login->username), job->username);
+            gtk_entry_set_text(GTK_ENTRY(form->password), "");
+            gtk_entry_set_text(GTK_ENTRY(form->confirm), "");
+            auth_status(login, "Đăng ký tài khoản sinh viên thành công! Nhập mật khẩu để đăng nhập.");
+            gtk_stack_set_visible_child_name(pages, "login");
+        } else if (!g_strcmp0(f[0], "1")) {
+            auth_status(form, "Tên đăng nhập đã tồn tại. Vui lòng chọn tên khác.");
+        } else {
+            auth_status(form, "Đăng ký thất bại. Kiểm tra lại dữ liệu đầu vào.");
+        }
+        return G_SOURCE_REMOVE;
+    }
+
+    /* Kết quả đăng nhập (RES_LOGIN): 0 | token | role | must_change_pwd | full_name */
+    if (job->res_opcode == RES_LOGIN && !g_strcmp0(f[0], "0") && n == 5) {
+        snprintf(ui->client_sess->token, sizeof(ui->client_sess->token), "%s", f[1]);
+        snprintf(ui->client_sess->username, sizeof(ui->client_sess->username), "%s", job->username);
+        snprintf(ui->client_sess->full_name, sizeof(ui->client_sess->full_name), "%s", f[4]);
+        ui->client_sess->role = (UserRole)atoi(f[2]);
+        ui->client_sess->must_change_pwd = atoi(f[3]) ? 1 : 0;
+        gtk_entry_set_text(GTK_ENTRY(form->password), "");
+
+        if (ui->client_sess->must_change_pwd &&
+            !prompt_live_change_password(form->form, ui, job->password)) {
+            client_session_logout(ui->client_sess);
+            auth_status(form, "Cần đổi mật khẩu tạm để tiếp tục.");
+            return G_SOURCE_REMOVE;
+        }
+        auth_status(form, "");
+        show_live_session_with_logout(ui);
+    } else if (!g_strcmp0(f[0], "2")) {
+        gtk_entry_set_text(GTK_ENTRY(form->password), "");
+        auth_status(form, "Tài khoản đang bị khóa hoặc chờ duyệt. Liên hệ quản trị viên.");
+    } else {
+        gtk_entry_set_text(GTK_ENTRY(form->password), "");
+        auth_status(form, "Tên đăng nhập hoặc mật khẩu không đúng.");
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void *live_auth_worker(void *data) {
+    LiveAuthJob *job = data;
+    LoginUi *ui = job->ui;
+    client_session_disconnect(ui->client_sess);
+    snprintf(ui->client_sess->host, sizeof(ui->client_sess->host), "%s", job->host);
+    ui->client_sess->port = job->port;
+
+    if (job->registration) {
+        const char *fields[] = {job->username, job->password, job->full_name};
+        job->net_rc = client_session_request(ui->client_sess, REQ_REGISTER, fields, 3,
+                                             &job->res_opcode, job->res_payload,
+                                             sizeof(job->res_payload), &job->res_len);
+        /* Sau đăng ký chỉ giữ kết nối sạch để người dùng đăng nhập. */
+        client_session_disconnect(ui->client_sess);
+    } else {
+        const char *fields[] = {job->username, job->password};
+        job->net_rc = client_session_request(ui->client_sess, REQ_LOGIN, fields, 2,
+                                             &job->res_opcode, job->res_payload,
+                                             sizeof(job->res_payload), &job->res_len);
+    }
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, finish_live_auth_job, job, free_live_auth_job);
+    return NULL;
+}
+
 static void on_auth_submit(GtkWidget *widget, gpointer data) {
     (void)widget;
     AuthForm *form = data;
@@ -360,7 +675,41 @@ static void on_auth_submit(GtkWidget *widget, gpointer data) {
         }
     }
     if (!form->preview) {
-        auth_status(form, "Máy chủ chưa hỗ trợ xác thực. Bạn có thể thử các biểu mẫu trong chế độ xem trước.");
+        LoginUi *ui = form->login_ui;
+        unsigned short port = 0;
+        if (protocol_parse_port(gtk_entry_get_text(GTK_ENTRY(ui->port)), &port)) {
+            auth_status(form, "Cổng TCP máy chủ phải nằm trong khoảng 1–65535.");
+            return;
+        }
+        const char *host = gtk_entry_get_text(GTK_ENTRY(ui->host));
+        struct in_addr address;
+        if (inet_pton(AF_INET, host, &address) != 1) {
+            auth_status(form, "Nhập địa chỉ IPv4 máy chủ hợp lệ.");
+            return;
+        }
+        LiveAuthJob *job = g_new0(LiveAuthJob, 1);
+        job->form = form;
+        job->ui = ui;
+        job->registration = form->registration;
+        job->host = g_strdup(host);
+        job->port = port;
+        job->username = g_strdup(username);
+        job->password = g_strdup(password);
+        if (form->registration) {
+            job->full_name = g_strdup(gtk_entry_get_text(GTK_ENTRY(form->full_name)));
+            g_strstrip(job->full_name);
+        }
+        g_atomic_int_inc(&ui->refs);
+        gtk_widget_set_sensitive(form->submit, FALSE);
+        auth_status(form, form->registration ? "Đang gửi đăng ký tới máy chủ..." : "Đang xác thực...");
+        pthread_t worker;
+        if (pthread_create(&worker, NULL, live_auth_worker, job) != 0) {
+            gtk_widget_set_sensitive(form->submit, TRUE);
+            auth_status(form, "Không thể khởi tạo luồng mạng.");
+            free_live_auth_job(job);
+        } else {
+            pthread_detach(worker);
+        }
         return;
     }
     PreviewAccount *account = g_hash_table_lookup(form->preview->accounts, username);
@@ -380,12 +729,13 @@ static void on_auth_submit(GtkWidget *widget, gpointer data) {
     show_preview_session(form->preview, account);
 }
 
-static GtkWidget *create_auth_form(gboolean registration, AuthPreview *preview) {
+static GtkWidget *create_auth_form(gboolean registration, AuthPreview *preview, LoginUi *login_ui) {
     GtkWidget *form = gtk_box_new(GTK_ORIENTATION_VERTICAL, 13);
     AuthForm *auth = g_new0(AuthForm, 1);
     auth->form = form;
     auth->registration = registration;
     auth->preview = preview;
+    auth->login_ui = login_ui;
     GtkWidget *first_field = NULL;
     if (registration) {
         first_field = add_field(GTK_BOX(form), "register-full-name", "Họ và tên");
@@ -418,12 +768,13 @@ static GtkWidget *create_auth_form(gboolean registration, AuthPreview *preview) 
     gtk_box_pack_start(GTK_BOX(form), show_password, FALSE, FALSE, 0);
 
     GtkWidget *submit = gtk_button_new_with_label(registration ? "Tạo tài khoản sinh viên" : "Đăng nhập");
+    auth->submit = submit;
     gtk_style_context_add_class(gtk_widget_get_style_context(submit), "auth-action");
     gtk_style_context_add_class(gtk_widget_get_style_context(submit), GTK_STYLE_CLASS_SUGGESTED_ACTION);
     gtk_widget_set_name(submit, registration ? "auth-register-submit" : "auth-login-submit");
     g_signal_connect(submit, "clicked", G_CALLBACK(on_auth_submit), auth);
     gtk_box_pack_start(GTK_BOX(form), submit, FALSE, FALSE, 0);
-    GtkWidget *status = styled_label(preview ? "" : "Xác thực máy chủ đang được tích hợp.", "muted");
+    GtkWidget *status = styled_label("", "muted");
     gtk_widget_set_name(status, registration ? "register-status" : "login-status");
     gtk_label_set_line_wrap(GTK_LABEL(status), TRUE);
     auth->status = status;
@@ -432,15 +783,15 @@ static GtkWidget *create_auth_form(gboolean registration, AuthPreview *preview) 
     return form;
 }
 
-static GtkWidget *create_auth_panel(AuthPreview *preview) {
+static GtkWidget *create_auth_panel(AuthPreview *preview, LoginUi *login_ui) {
     GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 20);
     gtk_widget_set_size_request(panel, 310, -1);
     gtk_style_context_add_class(gtk_widget_get_style_context(panel), "auth-card");
 
     GtkWidget *stack = gtk_stack_new();
     gtk_widget_set_name(stack, "auth-pages");
-    gtk_stack_add_titled(GTK_STACK(stack), create_auth_form(FALSE, preview), "login", "Đăng nhập");
-    gtk_stack_add_titled(GTK_STACK(stack), create_auth_form(TRUE, preview), "register", "Đăng ký");
+    gtk_stack_add_titled(GTK_STACK(stack), create_auth_form(FALSE, preview, login_ui), "login", "Đăng nhập");
+    gtk_stack_add_titled(GTK_STACK(stack), create_auth_form(TRUE, preview, login_ui), "register", "Đăng ký");
 
     GtkWidget *switcher = gtk_stack_switcher_new();
     gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(stack));
@@ -454,6 +805,10 @@ static GtkWidget *create_auth_panel(AuthPreview *preview) {
 static GtkWidget *create_login(const char *host, unsigned short port, AuthPreview *preview) {
     LoginUi *ui = g_new0(LoginUi, 1);
     ui->refs = 1;
+    if (!preview) {
+        ui->client_sess = g_new0(ClientSession, 1);
+        client_session_init(ui->client_sess, host, port);
+    }
 
     GtkWidget *layout = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_name(layout, "netquiz-login");
@@ -475,7 +830,7 @@ static GtkWidget *create_login(const char *host, unsigned short port, AuthPrevie
     gtk_box_pack_start(GTK_BOX(layout), side, FALSE, FALSE, 0);
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_container_set_border_width(GTK_CONTAINER(content), 32);
-    GtkWidget *auth_panel = create_auth_panel(preview);
+    GtkWidget *auth_panel = create_auth_panel(preview, ui);
     gtk_widget_set_valign(auth_panel, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(content), auth_panel, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(layout), content, TRUE, TRUE, 0);
@@ -491,7 +846,12 @@ static GtkWidget *create_login(const char *host, unsigned short port, AuthPrevie
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     gtk_container_add(GTK_CONTAINER(scroll), layout);
-    return scroll;
+    if (preview) return scroll;
+
+    ui->flow = GTK_STACK(gtk_stack_new());
+    ui->login_page = scroll;
+    gtk_stack_add_named(ui->flow, scroll, "login");
+    return GTK_WIDGET(ui->flow);
 }
 
 GtkWidget *ui_login_create(const char *host, unsigned short port) {

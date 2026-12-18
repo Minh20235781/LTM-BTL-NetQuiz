@@ -1,6 +1,8 @@
 #include "ui_manager.h"
 #include "ui_dashboard.h"
 #include "ui_forms.h"
+#include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { ADMIN_COLUMNS = 6, ADMIN_GROUP = ADMIN_COLUMNS, ADMIN_SEARCH, ADMIN_MODEL_COLUMNS };
@@ -308,7 +310,204 @@ typedef struct {
     GtkListStore *store;
     GtkLabel *notice;
     ReviewBoard *board;
+    ClientSession *session;
+    GtkWidget *toolbar;
+    gint refs;
+    gboolean closed;
+    gboolean busy;
 } AdminActions;
+
+static void release_admin_actions(AdminActions *ui) {
+    if (g_atomic_int_dec_and_test(&ui->refs)) g_free(ui);
+}
+
+static void on_admin_actions_destroy(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    AdminActions *ui = data;
+    ui->closed = TRUE;
+    release_admin_actions(ui);
+}
+
+typedef struct {
+    AdminActions *ui;
+    uint8_t opcode;
+    char *fields[6];
+    size_t field_count;
+    char *success_notice;
+    uint8_t res_opcode;
+    char *res_payload;
+    size_t res_len;
+    int net_rc;
+} AdminNetJob;
+
+static void free_admin_net_job(gpointer data) {
+    AdminNetJob *job = data;
+    release_admin_actions(job->ui);
+    for (size_t i = 0; i < 6; ++i) g_free(job->fields[i]);
+    g_free(job->success_notice);
+    g_free(job->res_payload);
+    g_free(job);
+}
+
+static const char *role_label_from_code(const char *role_code, int *out_group) {
+    if (!g_strcmp0(role_code, "ADMIN")) {
+        if (out_group) *out_group = 1;
+        return "Quản trị viên";
+    }
+    if (!g_strcmp0(role_code, "TEACHER")) {
+        if (out_group) *out_group = 2;
+        return "Giảng viên";
+    }
+    if (out_group) *out_group = 3;
+    return "Sinh viên";
+}
+
+static const char *status_label_from_code(const char *status_code) {
+    if (!g_strcmp0(status_code, "LOCKED")) return "Đã khóa";
+    if (!g_strcmp0(status_code, "PENDING")) return "Chờ duyệt";
+    return "Hoạt động";
+}
+
+static const char *role_code_from_group(int group) {
+    switch (group) {
+    case 1: return "ADMIN";
+    case 2: return "TEACHER";
+    default: return "STUDENT";
+    }
+}
+
+static void set_admin_toolbar_busy(AdminActions *ui, gboolean busy) {
+    ui->busy = busy;
+    if (ui->toolbar) gtk_widget_set_sensitive(ui->toolbar, !busy);
+}
+
+static void start_live_reload_users(AdminActions *ui);
+
+static gboolean finish_admin_net_job(gpointer data) {
+    AdminNetJob *job = data;
+    AdminActions *ui = job->ui;
+    if (ui->closed) return G_SOURCE_REMOVE;
+    set_admin_toolbar_busy(ui, FALSE);
+
+    if (job->net_rc != 0) {
+        gtk_label_set_text(ui->notice, "Không thể kết nối máy chủ hoặc phiên đã bị ngắt.");
+        return G_SOURCE_REMOVE;
+    }
+    if (job->res_opcode == RES_ERROR) {
+        if (!g_strcmp0(job->res_payload, "PERMISSION_DENIED"))
+            gtk_label_set_text(ui->notice, "Không có quyền thực hiện thao tác quản trị.");
+        else if (!g_strcmp0(job->res_payload, "MUST_CHANGE_PWD"))
+            gtk_label_set_text(ui->notice, "Cần đổi mật khẩu tạm trước khi thao tác.");
+        else if (!g_strcmp0(job->res_payload, "DB_DISABLED"))
+            gtk_label_set_text(ui->notice, "Máy chủ đang chạy chế độ --no-db (chưa kết nối Supabase).");
+        else
+            gtk_label_set_text(ui->notice, job->res_payload && *job->res_payload ? job->res_payload : "Lỗi máy chủ.");
+        return G_SOURCE_REMOVE;
+    }
+
+    if (job->opcode == REQ_ADM_LIST_USERS && job->res_opcode == RES_ADM_LIST_USERS) {
+        enum { HEADER_F = 3, ROW_F = 8, MAX_ROWS = 100 };
+        char *scratch = g_malloc0(MAX_PAYLOAD_SIZE + 1);
+        const char **fields = g_new0(const char *, HEADER_F + MAX_ROWS * ROW_F);
+        size_t count = 0;
+        if (protocol_unpack_fields((const uint8_t *)job->res_payload, job->res_len,
+                                   scratch, MAX_PAYLOAD_SIZE + 1, fields,
+                                   HEADER_F + MAX_ROWS * ROW_F, &count) == 0 &&
+            count >= HEADER_F && !g_strcmp0(fields[0], "0")) {
+            gtk_list_store_clear(ui->store);
+            int nrows = atoi(fields[2]);
+            if (nrows < 0) nrows = 0;
+            if ((size_t)(HEADER_F + nrows * ROW_F) > count)
+                nrows = (int)((count - HEADER_F) / ROW_F);
+            for (int i = 0; i < nrows; ++i) {
+                const char **r = &fields[HEADER_F + i * ROW_F];
+                int group = 3;
+                const char *role_label = role_label_from_code(r[2], &group);
+                const char *status_label = status_label_from_code(r[3]);
+                const char *online_label = !g_strcmp0(r[4], "1") ? "Đang kết nối" : "Ngoại tuyến";
+                const char *temp_label = !g_strcmp0(r[5], "1") ? "Cần đổi" : "";
+                AdminRow row = {group, {r[0], r[1], role_label, status_label, online_label, temp_label}};
+                insert_admin_row(ui->store, &row, -1);
+            }
+            char *msg = g_strdup_printf("Đã tải %d / %s tài khoản từ Supabase.", nrows, fields[1]);
+            gtk_label_set_text(ui->notice, msg);
+            g_free(msg);
+        } else {
+            gtk_label_set_text(ui->notice, "Không đọc được danh sách tài khoản từ máy chủ.");
+        }
+        g_free(fields);
+        g_free(scratch);
+        return G_SOURCE_REMOVE;
+    }
+
+    char scratch[512];
+    const char *f[3];
+    size_t n = 0;
+    if (protocol_unpack_fields((const uint8_t *)job->res_payload, job->res_len,
+                               scratch, sizeof(scratch), f, 3, &n) != 0 || n < 2) {
+        gtk_label_set_text(ui->notice, "Phản hồi máy chủ không hợp lệ.");
+        return G_SOURCE_REMOVE;
+    }
+    if (!g_strcmp0(f[0], "0")) {
+        gtk_label_set_text(ui->notice, job->success_notice ? job->success_notice : "Thao tác thành công.");
+        start_live_reload_users(ui);
+    } else if (!g_strcmp0(f[1], "USERNAME_EXISTS")) {
+        gtk_label_set_text(ui->notice, "Tên đăng nhập đã tồn tại trong hệ thống.");
+    } else if (!g_strcmp0(f[1], "ADMIN_GUARD_REJECTED")) {
+        gtk_label_set_text(ui->notice, "Bị từ chối: không thể tự khóa, tự hạ quyền hoặc vô hiệu hóa ADMIN cuối cùng.");
+    } else if (!g_strcmp0(f[1], "USER_NOT_FOUND")) {
+        gtk_label_set_text(ui->notice, "Không tìm thấy tài khoản trên hệ thống.");
+    } else {
+        gtk_label_set_text(ui->notice, f[1] && *f[1] ? f[1] : "Thao tác thất bại.");
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void *admin_net_worker(void *data) {
+    AdminNetJob *job = data;
+    const char *req_fields[6];
+    for (size_t i = 0; i < job->field_count; ++i) req_fields[i] = job->fields[i];
+    job->res_payload = g_malloc0(MAX_PAYLOAD_SIZE + 1);
+    job->net_rc = client_session_request(job->ui->session, job->opcode,
+                                         req_fields, job->field_count,
+                                         &job->res_opcode, job->res_payload,
+                                         MAX_PAYLOAD_SIZE + 1, &job->res_len);
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, finish_admin_net_job, job, free_admin_net_job);
+    return NULL;
+}
+
+static void submit_admin_net_job(AdminActions *ui, uint8_t opcode, const char *const *fields,
+                                 size_t count, const char *loading_msg, const char *success_msg) {
+    if (!ui || !ui->session || ui->busy || count > 6) return;
+    AdminNetJob *job = g_new0(AdminNetJob, 1);
+    job->ui = ui;
+    job->opcode = opcode;
+    job->field_count = count;
+    for (size_t i = 0; i < count; ++i) job->fields[i] = g_strdup(fields[i] ? fields[i] : "");
+    job->success_notice = g_strdup(success_msg);
+    g_atomic_int_inc(&ui->refs);
+    set_admin_toolbar_busy(ui, TRUE);
+    gtk_label_set_text(ui->notice, loading_msg);
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, admin_net_worker, job) != 0) {
+        set_admin_toolbar_busy(ui, FALSE);
+        gtk_label_set_text(ui->notice, "Không thể khởi tạo luồng mạng.");
+        free_admin_net_job(job);
+    } else {
+        pthread_detach(worker);
+    }
+}
+
+static void start_live_reload_users(AdminActions *ui) {
+    const char *fields[] = {ui->session->token, "ALL", "ALL", "", "100", "0"};
+    submit_admin_net_job(ui, REQ_ADM_LIST_USERS, fields, 6,
+                         "Đang tải danh sách tài khoản...", NULL);
+}
+
+static void on_live_refresh_users(GtkButton *button, gpointer data) {
+    (void)button;
+    start_live_reload_users(data);
+}
 
 static gboolean has_account(GtkListStore *store, const char *username) {
     GtkTreeModel *model = GTK_TREE_MODEL(store);
@@ -472,6 +671,94 @@ static void on_admin_action(GtkButton *button, gpointer data) {
     AdminActions *ui = data;
     AdminAction action = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "admin-action"));
     GtkWidget *widget = GTK_WIDGET(button);
+    if (ui->session) {
+        if (ui->busy) return;
+        if (action == ADD_USER) {
+            UiForm form = ui_form_create(widget, "Tạo tài khoản mới", "Tạo tài khoản");
+            GtkEntry *username = ui_form_entry(&form, "Tên đăng nhập", NULL, 32);
+            GtkEntry *name = ui_form_entry(&form, "Họ và tên", NULL, 100);
+            GtkComboBoxText *role = ui_form_combo(&form, "Vai trò", roles, G_N_ELEMENTS(roles));
+            gtk_combo_box_set_active(GTK_COMBO_BOX(role), 1); /* Mặc định chọn Giảng viên */
+            GtkEntry *password = admin_temporary_password(&form);
+            gtk_label_set_text(form.status, "Mật khẩu tạm phải dài 8–128 byte và đổi ở lần đăng nhập đầu.");
+            gtk_widget_show_all(gtk_dialog_get_content_area(GTK_DIALOG(form.dialog)));
+            while (gtk_dialog_run(GTK_DIALOG(form.dialog)) == GTK_RESPONSE_ACCEPT) {
+                const char *login = gtk_entry_get_text(username);
+                char *display_name = g_strdup(gtk_entry_get_text(name));
+                g_strstrip(display_name);
+                if (!ui_username_valid(login) || !*display_name || !admin_password_valid(password)) {
+                    gtk_label_set_text(form.status,
+                        "Nhập tên đăng nhập hợp lệ (3–32 ký tự), họ tên và mật khẩu tạm 8–128 byte.");
+                    g_free(display_name);
+                    continue;
+                }
+                int group = gtk_combo_box_get_active(GTK_COMBO_BOX(role)) + 1;
+                const char *fields[] = {
+                    ui->session->token, login, gtk_entry_get_text(password),
+                    display_name, role_code_from_group(group)
+                };
+                char *msg = g_strdup_printf("Đã tạo tài khoản %s (%s).", login, roles[group - 1]);
+                submit_admin_net_job(ui, REQ_ADM_CREATE_USER, fields, 5,
+                                     "Đang tạo tài khoản...", msg);
+                g_free(msg);
+                g_free(display_name);
+                break;
+            }
+            gtk_widget_destroy(form.dialog);
+            return;
+        }
+        GtkTreeModel *model;
+        GtkTreeIter selected, underlying;
+        if (!gtk_tree_selection_get_selected(gtk_tree_view_get_selection(ui->table), &model, &selected)) {
+            gtk_label_set_text(ui->notice, "Chọn một tài khoản trong bảng trước.");
+            return;
+        }
+        gtk_tree_model_filter_convert_iter_to_child_iter(GTK_TREE_MODEL_FILTER(model), &underlying, &selected);
+        GtkTreeModel *store = GTK_TREE_MODEL(ui->store);
+        int group = 3;
+        char *uname = NULL, *status_label = NULL;
+        gtk_tree_model_get(store, &underlying, ADMIN_GROUP, &group, 0, &uname, 3, &status_label, -1);
+        if (action == TOGGLE_LOCK) {
+            gboolean locked = !g_strcmp0(status_label, "Đã khóa");
+            const char *title = locked ? "Mở khóa tài khoản" : "Khóa tài khoản và thu hồi phiên";
+            if (ui_confirm(widget, title, uname, locked ? "Mở khóa" : "Khóa")) {
+                const char *fields[] = {ui->session->token, uname, "SET_STATUS", locked ? "ACTIVE" : "LOCKED"};
+                char *msg = g_strdup_printf("%s · %s", locked ? "Đã mở khóa" : "Đã khóa", uname);
+                submit_admin_net_job(ui, REQ_ADM_UPDATE_USER, fields, 4, "Đang cập nhật trạng thái...", msg);
+                g_free(msg);
+            }
+        } else if (action == CHANGE_ROLE) {
+            int new_group = select_new_role(widget, group);
+            if (new_group) {
+                const char *fields[] = {ui->session->token, uname, "SET_ROLE", role_code_from_group(new_group)};
+                char *msg = g_strdup_printf("Đã đổi vai trò %s -> %s.", uname, roles[new_group - 1]);
+                submit_admin_net_job(ui, REQ_ADM_UPDATE_USER, fields, 4, "Đang cập nhật vai trò...", msg);
+                g_free(msg);
+            }
+        } else if (action == RESET_PASSWORD) {
+            UiForm form = ui_form_create(widget, "Đặt lại mật khẩu tạm và thu hồi phiên", "Đặt lại");
+            GtkEntry *password = admin_temporary_password(&form);
+            gtk_label_set_text(form.status, "Phiên đang hoạt động của tài khoản này sẽ bị ngắt ngay lập tức.");
+            gtk_widget_show_all(gtk_dialog_get_content_area(GTK_DIALOG(form.dialog)));
+            while (gtk_dialog_run(GTK_DIALOG(form.dialog)) == GTK_RESPONSE_ACCEPT) {
+                if (admin_password_valid(password)) {
+                    const char *fields[] = {ui->session->token, uname, gtk_entry_get_text(password)};
+                    char *msg = g_strdup_printf("Đã đặt lại mật khẩu tạm cho %s.", uname);
+                    submit_admin_net_job(ui, REQ_ADM_RESET_PWD, fields, 3, "Đang đặt lại mật khẩu...", msg);
+                    g_free(msg);
+                    break;
+                }
+                gtk_label_set_text(form.status, "Mật khẩu tạm phải dài 8–128 byte.");
+            }
+            gtk_widget_destroy(form.dialog);
+        } else if (action == KICK_SESSION) {
+            gtk_label_set_text(ui->notice, "Ngắt phiên trực tiếp sẽ tích hợp cùng quản lý phiên nâng cao.");
+        }
+        g_free(uname);
+        g_free(status_label);
+        return;
+    }
+
     if (action == ADD_USER) {
         add_preview_user(widget, ui);
         return;
@@ -504,7 +791,8 @@ static void on_admin_action(GtkButton *button, gpointer data) {
     for (size_t i = 0; i < G_N_ELEMENTS(cells); ++i) g_free(cells[i]);
 }
 
-static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard *board, gboolean rooms) {
+static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard *board,
+                              gboolean rooms, ClientSession *session) {
     static const char *const titles[] = {
         "Tạo tài khoản", "Khóa / Mở khóa", "Đổi vai trò", "Đặt lại mật khẩu", "Ngắt phiên", "Đóng cưỡng chế", "Hủy phòng"
     };
@@ -512,11 +800,14 @@ static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard 
         "admin-add-user", "admin-lock", "admin-role", "admin-reset", "admin-kick", "admin-close-room", "admin-cancel-room"
     };
     AdminActions *ui = g_new0(AdminActions, 1);
+    ui->refs = 1;
     ui->table = g_object_get_data(G_OBJECT(page), "admin-table-widget");
     ui->store = store;
     ui->board = board;
+    ui->session = session;
     gtk_tree_selection_set_mode(gtk_tree_view_get_selection(ui->table), GTK_SELECTION_SINGLE);
     GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    ui->toolbar = toolbar;
     for (int action = rooms ? CLOSE_ROOM : ADD_USER; action <= (rooms ? CANCEL_ROOM : KICK_SESSION); ++action) {
         GtkWidget *button = gtk_button_new_with_label(titles[action]);
         gtk_widget_set_name(button, names[action]);
@@ -524,12 +815,19 @@ static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard 
         g_signal_connect(button, "clicked", G_CALLBACK(on_admin_action), ui);
         gtk_box_pack_start(GTK_BOX(toolbar), button, FALSE, FALSE, 0);
     }
+    if (session && !rooms) {
+        GtkWidget *refresh = gtk_button_new_with_label("Làm mới");
+        gtk_widget_set_name(refresh, "admin-refresh-users");
+        g_signal_connect(refresh, "clicked", G_CALLBACK(on_live_refresh_users), ui);
+        gtk_box_pack_start(GTK_BOX(toolbar), refresh, FALSE, FALSE, 0);
+    }
     gtk_box_pack_start(GTK_BOX(page), toolbar, FALSE, FALSE, 0);
     gtk_box_reorder_child(GTK_BOX(page), toolbar, 2);
     ui->notice = GTK_LABEL(ui_dashboard_label("", "muted"));
     gtk_widget_set_name(GTK_WIDGET(ui->notice), "admin-action-notice");
     gtk_box_pack_start(GTK_BOX(page), GTK_WIDGET(ui->notice), FALSE, FALSE, 0);
-    g_object_set_data_full(G_OBJECT(page), "admin-actions", ui, g_free);
+    g_signal_connect(page, "destroy", G_CALLBACK(on_admin_actions_destroy), ui);
+    if (session && !rooms) start_live_reload_users(ui);
 }
 
 static GtkWidget *stat_card(const char *title, GtkWidget *value) {
@@ -572,7 +870,7 @@ static GtkWidget *create_stats_page(ReviewBoard *board, size_t users, size_t run
     return page;
 }
 
-static GtkWidget *create_admin_dashboard(gboolean preview) {
+static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *session) {
     static const char *const user_groups[] = {"Tất cả vai trò", "Quản trị viên", "Giảng viên", "Sinh viên", NULL};
     static const char *const room_groups[] = {"Tất cả trạng thái", "Chưa bắt đầu", "Đang thi", "Đã kết thúc", "Đã hủy", NULL};
     static const char *const log_groups[] = {"Tất cả hoạt động", "Tài khoản", "Phòng thi", "Duyệt câu hỏi", NULL};
@@ -635,8 +933,10 @@ static GtkWidget *create_admin_dashboard(gboolean preview) {
     GtkWidget *exam_rooms = admin_table_page("admin-rooms", "Phòng thi toàn hệ thống", "Tìm phòng thi hoặc môn học", room_groups, room_columns, room_store);
     GtkWidget *logs = admin_table_page("admin-logs", "Nhật ký hoạt động", "Tìm hoạt động, tài khoản hoặc đối tượng", log_groups, log_columns, log_store);
     if (preview) {
-        add_admin_actions(people, user_store, board, FALSE);
-        add_admin_actions(exam_rooms, room_store, board, TRUE);
+        add_admin_actions(people, user_store, board, FALSE, NULL);
+        add_admin_actions(exam_rooms, room_store, board, TRUE, NULL);
+    } else if (session) {
+        add_admin_actions(people, user_store, board, FALSE, session);
     }
     ui_dashboard_add_page(stack, people, "users", "Người dùng");
     ui_dashboard_add_page(stack, exam_rooms, "rooms", "Phòng thi");
@@ -648,10 +948,14 @@ static GtkWidget *create_admin_dashboard(gboolean preview) {
     return dashboard;
 }
 
+GtkWidget *ui_admin_live_create(ClientSession *session) {
+    return create_admin_dashboard(FALSE, session);
+}
+
 GtkWidget *ui_admin_create(void) {
-    return create_admin_dashboard(FALSE);
+    return create_admin_dashboard(FALSE, NULL);
 }
 
 GtkWidget *ui_admin_preview_create(void) {
-    return create_admin_dashboard(TRUE);
+    return create_admin_dashboard(TRUE, NULL);
 }

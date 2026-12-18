@@ -8,11 +8,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 static int packet_count;
+static int zero_count;
 static int count_packet(void *ctx, const PacketHeader *header, const uint8_t *payload) {
     (void)ctx;
     assert(header->opcode == REQ_PING);
+    if (header->payload_len == 0) {
+        ++zero_count;
+        return 0;
+    }
     assert(header->payload_len == 3 && !memcmp(payload, "abc", 3));
     ++packet_count; return 0;
 }
@@ -35,10 +42,32 @@ int main(void) {
     uint8_t joined[sizeof(expected) * 2];
     memcpy(joined, expected, sizeof(expected)); memcpy(joined + sizeof(expected), expected, sizeof(expected));
     assert(parser_feed(parser, joined, sizeof(joined), count_packet, NULL) == 0);
-    assert(packet_count == 3 && parser->used == 0);
+    assert(packet_count == 3 && parser->used == 0 && parser->state == PARSER_STATE_HEADER);
+    uint8_t empty_and_abc[PROTOCOL_HEADER_SIZE + sizeof(expected)];
+    assert(protocol_encode(empty_and_abc, PROTOCOL_HEADER_SIZE, REQ_PING, 9, NULL, 0) == PROTOCOL_HEADER_SIZE);
+    memcpy(empty_and_abc + PROTOCOL_HEADER_SIZE, expected, sizeof(expected));
+    assert(parser_feed(parser, empty_and_abc, sizeof(empty_and_abc), count_packet, NULL) == 0);
+    assert(zero_count == 1 && packet_count == 4 && parser->used == 0 && parser->state == PARSER_STATE_HEADER);
+    assert(parser_feed(parser, expected, 10, count_packet, NULL) == 0 && parser->used == 10);
+    parser_reset(parser);
+    assert(parser->used == 0 && parser->state == PARSER_STATE_HEADER);
     joined[sizeof(expected) - 1] ^= 1;
     assert(parser_feed(parser, joined, sizeof(expected), count_packet, NULL) == -1);
     free(parser);
+    int sp[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
+    assert(protocol_send_frame(sp[0], REQ_PING, 42, "abc", 3) == 0);
+    assert(protocol_send_frame(sp[0], REQ_PING, 43, NULL, 0) == 0);
+    char rx_buf[16];
+    PacketHeader rx_hdr;
+    assert(protocol_recv_frame(sp[1], &rx_hdr, rx_buf, sizeof(rx_buf)) == 1);
+    assert(rx_hdr.opcode == REQ_PING && rx_hdr.seq_id == 42 && rx_hdr.payload_len == 3);
+    assert(!memcmp(rx_buf, "abc", 3));
+    assert(protocol_recv_frame(sp[1], &rx_hdr, rx_buf, sizeof(rx_buf)) == 1);
+    assert(rx_hdr.opcode == REQ_PING && rx_hdr.seq_id == 43 && rx_hdr.payload_len == 0);
+    close(sp[0]);
+    assert(protocol_recv_frame(sp[1], &rx_hdr, rx_buf, sizeof(rx_buf)) == 0);
+    close(sp[1]);
     char hash[65], salt[17], token[33];
     assert(sha256_hex("abc", 3, hash) == 0);
     assert(!strcmp(hash, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
@@ -137,6 +166,48 @@ int main(void) {
     unsigned short port;
     assert(!protocol_parse_port("8888", &port) && port == 8888);
     assert(protocol_parse_port("65536", &port) && protocol_parse_port("0", &port));
+
+    /* Test pack/unpack fields with escaping and edge cases. */
+    const char *raw_fields[] = {"user|01", "a\\b\nc\rd", ""};
+    char packed[256];
+    size_t packed_len = 0;
+    assert(protocol_pack_fields(packed, sizeof(packed), raw_fields, 3, &packed_len) == 0);
+    char scratch[256];
+    const char *unpacked[4];
+    size_t out_n = 0;
+    assert(protocol_unpack_fields((const uint8_t *)packed, packed_len, scratch, sizeof(scratch), unpacked, 4, &out_n) == 0);
+    assert(out_n == 3 && !strcmp(unpacked[0], "user|01") && !strcmp(unpacked[1], "a\\b\nc\rd") && !strcmp(unpacked[2], ""));
+    assert(protocol_unpack_fields((const uint8_t *)"abc\\", 4, scratch, sizeof(scratch), unpacked, 4, &out_n) == -1);
+
+    /* Test password/fullname validation, role helpers and SessionRegistry. */
+    assert(auth_password_valid("12345678") && !auth_password_valid("1234567"));
+    char trimmed[101];
+    assert(auth_fullname_valid("  Nguyen Van A \n", trimmed, sizeof(trimmed)) && !strcmp(trimmed, "Nguyen Van A"));
+    assert(!auth_fullname_valid("   \t\n ", trimmed, sizeof(trimmed)));
+    assert(auth_can_execute(REQ_CHANGE_PWD, ROLE_STUDENT) && !auth_can_execute(REQ_CHANGE_PWD, ROLE_NONE));
+    assert(admin_role_from_str("ADMIN") == ROLE_ADMIN && admin_role_from_str("TEACHER") == ROLE_TEACHER &&
+           admin_role_from_str("STUDENT") == ROLE_STUDENT && admin_role_from_str("OTHER") == ROLE_NONE);
+    assert(!strcmp(admin_role_to_str(ROLE_TEACHER), "TEACHER"));
+    assert(admin_may_change_account(0, ROLE_STUDENT, ROLE_STUDENT, 1, 1));
+    assert(admin_may_change_account(0, ROLE_TEACHER, ROLE_ADMIN, 0, 1));
+
+    SessionRegistry reg;
+    session_registry_init(&reg);
+    char tok1[33], tok2[33];
+    UserSession *s1 = session_registry_create(&reg, "uid-1", "student01", "Student One",
+                                              ROLE_STUDENT, 0, 10, 1, 100, tok1);
+    UserSession *s2 = session_registry_create(&reg, "uid-1", "student01", "Student One",
+                                              ROLE_STUDENT, 0, 11, 2, 100, tok2);
+    assert(s1 && s2 && strlen(tok1) == 32 && strcmp(tok1, tok2) != 0);
+    assert(session_registry_find_by_fd(&reg, 10, 1) == s1);
+    assert(session_registry_find_by_token(&reg, tok2) == s2);
+    assert(session_registry_is_user_online(&reg, "uid-1") == 1);
+    int rev_fds[4];
+    uint64_t rev_gens[4];
+    assert(session_registry_revoke_user(&reg, "uid-1", rev_fds, rev_gens, 4) == 2);
+    assert(!session_registry_is_user_online(&reg, "uid-1"));
+    assert(!session_registry_find_by_token(&reg, tok1));
+
     puts("Core tests passed: protocol/SHA-256, ADMIN review/RBAC, assigned rooms, question usage, paused timer/TTL/disconnect limits, scoring.");
     return 0;
 }

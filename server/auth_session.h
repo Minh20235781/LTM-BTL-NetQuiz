@@ -1,14 +1,23 @@
 #ifndef NETQUIZ_AUTH_SESSION_H
 #define NETQUIZ_AUTH_SESSION_H
 #include "protocol.h"
+#include <stddef.h>
 #include <time.h>
+
+#define MAX_SESSIONS 256
+
 typedef enum { EXAM_IDLE, EXAM_ACTIVE, EXAM_SUBMITTED } ExamStatus;
+
 typedef struct {
+    int active;
     char token[33];
     char user_id[37];
     char username[33];
+    char full_name[101];
     UserRole role;
+    int must_change_pwd;
     int socket_fd;
+    uint64_t socket_gen;
     long room_id;
     time_t last_active_time;
     time_t disconnected_at;
@@ -22,8 +31,33 @@ typedef struct {
     char answers[100];
     int dirty;
 } UserSession;
+
+/* Bảng quản lý phiên hoạt động trong RAM (chỉ luồng chính truy cập nên không cần mutex). */
+typedef struct {
+    UserSession items[MAX_SESSIONS];
+} SessionRegistry;
+
 int auth_can_execute(uint8_t opcode, UserRole role);
 int auth_username_valid(const char *username);
+int auth_password_valid(const char *password);
+int auth_fullname_valid(const char *fullname, char *trimmed_out, size_t capacity);
+
+/* Quản lý danh sách phiên trên luồng chính: cấp token, tra cứu và thu hồi phiên. */
+void session_registry_init(SessionRegistry *reg);
+UserSession *session_registry_create(SessionRegistry *reg, const char *user_id,
+                                     const char *username, const char *full_name,
+                                     UserRole role, int must_change_pwd,
+                                     int fd, uint64_t gen, time_t now,
+                                     char token_out[33]);
+UserSession *session_registry_find_by_fd(SessionRegistry *reg, int fd, uint64_t gen);
+UserSession *session_registry_find_by_token(SessionRegistry *reg, const char *token);
+int session_registry_is_user_online(const SessionRegistry *reg, const char *user_id);
+/* Thu hồi mọi phiên của user_id; trả về số kết nối đang mở cần đóng qua fds_out/gens_out. */
+size_t session_registry_revoke_user(SessionRegistry *reg, const char *user_id,
+                                    int *fds_out, uint64_t *gens_out, size_t max_out);
+void session_registry_remove(SessionRegistry *reg, UserSession *session);
+void session_registry_remove_by_fd(SessionRegistry *reg, int fd, uint64_t gen);
+
 /* Main-thread helpers; timestamps are supplied by the caller for deterministic behavior. */
 int session_remaining(const UserSession *session, time_t now);
 int session_autosubmit_due(const UserSession *session, time_t now);
@@ -31,5 +65,4 @@ int session_autosubmit_due(const UserSession *session, time_t now);
 int session_freeze(UserSession *session, time_t now);
 /* resume returns remaining seconds, or -1 for expired/invalid sessions. */
 int session_resume(UserSession *session, int new_fd, time_t now);
-/* TODO (Hoang): registration/login, session registry, reconnect and snapshots. */
 #endif
