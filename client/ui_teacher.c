@@ -1,6 +1,7 @@
 #include "ui_manager.h"
 #include "ui_dashboard.h"
 #include "ui_forms.h"
+#include "ui_room_rpc.h"
 #include <string.h>
 
 typedef struct {
@@ -13,6 +14,8 @@ typedef struct {
     const double *scores;
     size_t score_count;
     unsigned roster, easy, medium, hard;
+    char *server_id;
+    GHashTable *selected;
 } TeacherRoom;
 
 typedef struct {
@@ -20,6 +23,9 @@ typedef struct {
     GtkListBox *list;
     GtkComboBoxText *report;
     GtkComboBox *filter;
+    ClientSession *session;
+    gboolean live;
+    GString *subjects;
 } TeacherRooms;
 
 typedef enum { QUESTION_DRAFT, QUESTION_UNDER_REVIEW, QUESTION_APPROVED } ReviewState;
@@ -93,11 +99,14 @@ static void free_room(gpointer data) {
     TeacherRoom *room = data;
     g_free((gpointer)room->name);
     g_free((gpointer)room->subject);
+    g_free(room->server_id);
+    if (room->selected) g_hash_table_unref(room->selected);
     g_free(room);
 }
 
 static void free_teacher_rooms(gpointer data) {
     TeacherRooms *board = data;
+    if (board->subjects) g_string_free(board->subjects, TRUE);
     g_ptr_array_unref(board->rooms);
     g_free(board);
 }
@@ -112,10 +121,102 @@ static TeacherRoom *copy_room(const TeacherRoom *room) {
 
 static void show_teacher_room(TeacherRooms *board, GtkListBoxRow *row, TeacherRoom *room);
 
+static const char *read_field(const char **next, const char *end) {
+    const char *value = *next;
+    const char *zero = memchr(value, 0, (size_t)(end - value));
+    if (!zero) return NULL;
+    *next = zero + 1;
+    return value;
+}
+
+static void assign_live_students(GtkButton *button, TeacherRooms *board, TeacherRoom *room) {
+    UiForm form = ui_form_create(GTK_WIDGET(button), "Chỉ định thí sinh", "Lưu danh sách");
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_widget_set_size_request(scroll, -1, 270);
+    GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_container_add(GTK_CONTAINER(scroll), list);
+    gtk_grid_attach(form.grid, scroll, 0, 0, 2, 1);
+    gboolean loaded = TRUE;
+    /* Lấy từng trang, rồi hiển thị danh sách cuộn với checkbox có sẵn của GTK. */
+    for (int offset = 0; loaded; offset += 50) {
+        GString *request = g_string_new(NULL);
+        GString *reply = g_string_new(NULL);
+        char page[16];
+        g_snprintf(page, sizeof(page), "%d", offset);
+        ui_room_field(request, "");
+        ui_room_field(request, page);
+        const char *error = ui_room_rpc(form.dialog, board->session,
+            REQ_LIST_STUDENTS, RES_LIST_STUDENTS, request, reply);
+        g_string_free(request, TRUE);
+        int rows = 0;
+        if (!error) {
+            const char *next = reply->str;
+            const char *end = next + reply->len;
+            while (next < end) {
+                const char *username = read_field(&next, end);
+                const char *name = read_field(&next, end);
+                if (!username || !name || !ui_username_valid(username)) {
+                    error = "Danh sách từ máy chủ không hợp lệ.";
+                    break;
+                }
+                char *label = g_strdup_printf("%s · %s", username, name);
+                GtkWidget *check = gtk_check_button_new_with_label(label);
+                g_free(label);
+                gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), g_hash_table_contains(room->selected, username));
+                g_object_set_data_full(G_OBJECT(check), "username", g_strdup(username), g_free);
+                gtk_box_pack_start(GTK_BOX(list), check, FALSE, FALSE, 0);
+                ++rows;
+            }
+        }
+        g_string_free(reply, TRUE);
+        if (error) {
+            gtk_label_set_text(form.status, error);
+            gtk_dialog_set_response_sensitive(GTK_DIALOG(form.dialog), GTK_RESPONSE_ACCEPT, FALSE);
+            loaded = FALSE;
+        }
+        if (rows < 50) break;
+    }
+    gtk_widget_show_all(gtk_dialog_get_content_area(GTK_DIALOG(form.dialog)));
+    while (gtk_dialog_run(GTK_DIALOG(form.dialog)) == GTK_RESPONSE_ACCEPT) {
+        GString *request = g_string_new(NULL);
+        ui_room_field(request, room->server_id);
+        GHashTable *selected = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+        GList *checks = gtk_container_get_children(GTK_CONTAINER(list));
+        for (GList *item = checks; item; item = item->next) {
+            if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(item->data))) {
+                const char *username = g_object_get_data(G_OBJECT(item->data), "username");
+                ui_room_field(request, username);
+                g_hash_table_add(selected, g_strdup(username));
+            }
+        }
+        g_list_free(checks);
+        const char *error = ui_room_rpc(form.dialog, board->session,
+            REQ_ASSIGN_STUDENTS, RES_ASSIGN_STUDENTS, request, NULL);
+        g_string_free(request, TRUE);
+        if (!error) {
+            g_hash_table_unref(room->selected);
+            room->selected = selected;
+            room->assigned = g_hash_table_size(selected);
+            break;
+        }
+        g_hash_table_unref(selected);
+        gtk_label_set_text(form.status, error);
+        if (board->session->sockfd < 0) {
+            gtk_dialog_set_response_sensitive(GTK_DIALOG(form.dialog), GTK_RESPONSE_ACCEPT, FALSE);
+        }
+    }
+    gtk_widget_destroy(form.dialog);
+}
+
 static void on_assign_students(GtkButton *button, gpointer data) {
     TeacherRooms *board = data;
     GtkListBoxRow *row = GTK_LIST_BOX_ROW(gtk_widget_get_ancestor(GTK_WIDGET(button), GTK_TYPE_LIST_BOX_ROW));
     TeacherRoom *room = g_object_get_data(G_OBJECT(row), "teacher-room");
+    if (board->live) {
+        assign_live_students(button, board, room);
+        show_teacher_room(board, row, room);
+        return;
+    }
     UiForm form = ui_form_create(GTK_WIDGET(button), "Chỉ định thí sinh", "Lưu danh sách");
     GtkWidget *checks[G_N_ELEMENTS(students)];
     for (size_t i = 0; i < G_N_ELEMENTS(students); ++i) {
@@ -167,15 +268,17 @@ static void show_teacher_room(TeacherRooms *board, GtkListBoxRow *row, TeacherRo
     if (room->state == ROOM_WAITING) {
         GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         GtkWidget *assign = gtk_button_new_with_label("Chỉ định thí sinh");
-        GtkWidget *start = gtk_button_new_with_label("Bắt đầu ca thi");
         gtk_widget_set_name(assign, "teacher-assign");
-        gtk_widget_set_name(start, "teacher-start");
-        gtk_widget_set_sensitive(start, room->assigned > 0);
-        gtk_widget_set_tooltip_text(start, "Chọn ít nhất một thí sinh trước khi bắt đầu.");
         g_signal_connect(assign, "clicked", G_CALLBACK(on_assign_students), board);
-        g_signal_connect(start, "clicked", G_CALLBACK(on_start_room), board);
         gtk_box_pack_start(GTK_BOX(actions), assign, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(actions), start, FALSE, FALSE, 0);
+        if (!board->live) {
+            GtkWidget *start = gtk_button_new_with_label("Bắt đầu ca thi");
+            gtk_widget_set_name(start, "teacher-start");
+            gtk_widget_set_sensitive(start, room->assigned > 0);
+            gtk_widget_set_tooltip_text(start, "Chọn ít nhất một thí sinh trước khi bắt đầu.");
+            g_signal_connect(start, "clicked", G_CALLBACK(on_start_room), board);
+            gtk_box_pack_start(GTK_BOX(actions), start, FALSE, FALSE, 0);
+        }
         gtk_box_pack_start(GTK_BOX(card), actions, FALSE, FALSE, 0);
     }
     if (!row) {
@@ -188,15 +291,31 @@ static void show_teacher_room(TeacherRooms *board, GtkListBoxRow *row, TeacherRo
 
 static void on_create_room(GtkButton *button, gpointer data) {
     TeacherRooms *board = data;
-    UiForm form = ui_form_create(GTK_WIDGET(button), "Tạo phòng thi mẫu", "Tạo phòng");
+    UiForm form = ui_form_create(GTK_WIDGET(button), board->live ? "Tạo phòng thi" : "Tạo phòng thi mẫu", "Tạo phòng");
     const char *subjects[] = {"Lập trình mạng", "Mạng máy tính"};
     GtkEntry *name = ui_form_entry(&form, "Tên phòng", NULL, 100);
-    GtkComboBoxText *subject = ui_form_combo(&form, "Môn học", subjects, G_N_ELEMENTS(subjects));
-    GtkSpinButton *questions = ui_form_spin(&form, "Tổng số câu", 1, 100, 20);
+    GtkComboBoxText *subject = ui_form_combo(&form, "Môn học", subjects,
+                                             board->live ? 0 : G_N_ELEMENTS(subjects));
+    if (board->live) {
+        const char *next = board->subjects->str;
+        const char *end = next + board->subjects->len;
+        while (next < end) {
+            const char *code = read_field(&next, end);
+            const char *label = read_field(&next, end);
+            if (!code || !label) break;
+            gtk_combo_box_text_append(subject, code, label);
+        }
+        gtk_combo_box_set_active(GTK_COMBO_BOX(subject), 0);
+        if (gtk_combo_box_get_active(GTK_COMBO_BOX(subject)) < 0) {
+            gtk_label_set_text(form.status, "Cơ sở dữ liệu chưa có môn học.");
+            gtk_dialog_set_response_sensitive(GTK_DIALOG(form.dialog), GTK_RESPONSE_ACCEPT, FALSE);
+        }
+    }
+    GtkSpinButton *questions = ui_form_spin(&form, "Tổng số câu", 1, 100, board->live ? 3 : 20);
     GtkSpinButton *minutes = ui_form_spin(&form, "Thời gian (phút)", 1, 180, 30);
-    GtkSpinButton *easy = ui_form_spin(&form, "Số câu dễ", 0, 100, 10);
-    GtkSpinButton *medium = ui_form_spin(&form, "Số câu trung bình", 0, 100, 7);
-    GtkSpinButton *hard = ui_form_spin(&form, "Số câu khó", 0, 100, 3);
+    GtkSpinButton *easy = ui_form_spin(&form, "Số câu dễ", 0, 100, board->live ? 1 : 10);
+    GtkSpinButton *medium = ui_form_spin(&form, "Số câu trung bình", 0, 100, board->live ? 1 : 7);
+    GtkSpinButton *hard = ui_form_spin(&form, "Số câu khó", 0, 100, board->live ? 1 : 3);
     gtk_widget_show_all(gtk_dialog_get_content_area(GTK_DIALOG(form.dialog)));
     while (gtk_dialog_run(GTK_DIALOG(form.dialog)) == GTK_RESPONSE_ACCEPT) {
         char *title = g_strdup(gtk_entry_get_text(name));
@@ -219,6 +338,33 @@ static void on_create_room(GtkButton *button, gpointer data) {
         room->easy = (unsigned)e;
         room->medium = (unsigned)m;
         room->hard = (unsigned)h;
+        if (board->live) {
+            GString *request = g_string_new(NULL);
+            GString *reply = g_string_new(NULL);
+            ui_room_field(request, room->name);
+            ui_room_field(request, gtk_combo_box_get_active_id(GTK_COMBO_BOX(subject)));
+            int values[] = {n, (int)room->minutes, e, m, h};
+            for (size_t i = 0; i < G_N_ELEMENTS(values); ++i) {
+                char value[16];
+                g_snprintf(value, sizeof(value), "%d", values[i]);
+                ui_room_field(request, value);
+            }
+            const char *error = ui_room_rpc(form.dialog, board->session,
+                REQ_CREATE_ROOM, RES_CREATE_ROOM, request, reply);
+            g_string_free(request, TRUE);
+            if (!error && reply->len && memchr(reply->str, 0, reply->len)) {
+                room->server_id = g_strdup(reply->str);
+                room->selected = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+            }
+            g_string_free(reply, TRUE);
+            if (!room->server_id) {
+                free_room(room);
+                gtk_label_set_text(form.status, error ? error : "Phản hồi tạo phòng không hợp lệ.");
+                if (board->session->sockfd < 0)
+                    gtk_dialog_set_response_sensitive(GTK_DIALOG(form.dialog), GTK_RESPONSE_ACCEPT, FALSE);
+                continue;
+            }
+        }
         g_ptr_array_add(board->rooms, room);
         gtk_combo_box_text_append_text(board->report, room->name);
         gtk_combo_box_set_active(board->filter, 0);
@@ -238,7 +384,7 @@ static GtkWidget *create_rooms_page(TeacherRooms *board, gboolean preview) {
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(filter), options[i]);
     GtkWidget *controls = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_box_pack_start(GTK_BOX(controls), filter, FALSE, FALSE, 0);
-    if (preview) {
+    if (preview || board->live) {
         GtkWidget *create = gtk_button_new_with_label("Tạo phòng");
         gtk_widget_set_name(create, "teacher-create-room");
         gtk_style_context_add_class(gtk_widget_get_style_context(create), GTK_STYLE_CLASS_SUGGESTED_ACTION);
@@ -522,10 +668,13 @@ static GtkWidget *create_report_page(TeacherRooms *board) {
 }
 
 static GtkWidget *create_teacher_dashboard(const TeacherRoom *rooms, size_t room_count,
-                                           const TeacherQuestion *questions, size_t question_count, gboolean preview) {
+                                           const TeacherQuestion *questions, size_t question_count,
+                                           gboolean preview, ClientSession *session) {
     GtkStack *stack;
     GtkWidget *dashboard = ui_dashboard_create("Giảng viên", preview, &stack);
     TeacherRooms *board = g_new0(TeacherRooms, 1);
+    board->session = session;
+    board->live = session != NULL;
     board->rooms = g_ptr_array_new_with_free_func(free_room);
     for (size_t i = 0; i < room_count; ++i)
         g_ptr_array_add(board->rooms, copy_room(&rooms[i]));
@@ -538,17 +687,45 @@ static GtkWidget *create_teacher_dashboard(const TeacherRoom *rooms, size_t room
 }
 
 GtkWidget *ui_teacher_create(void) {
-    return create_teacher_dashboard(NULL, 0, NULL, 0, FALSE);
+    return create_teacher_dashboard(NULL, 0, NULL, 0, FALSE, NULL);
+}
+
+GtkWidget *ui_teacher_live_create(ClientSession *session, GString *subjects, const GPtrArray *rooms) {
+    GtkWidget *dashboard = create_teacher_dashboard(NULL, 0, NULL, 0, FALSE, session);
+    TeacherRooms *board = g_object_get_data(G_OBJECT(dashboard), "teacher-rooms");
+    board->subjects = subjects;
+    for (guint i = 0; i < rooms->len; ++i) {
+        const UiLiveRoom *source = g_ptr_array_index(rooms, i);
+        TeacherRoom *room = g_new0(TeacherRoom, 1);
+        room->server_id = g_strdup(source->id);
+        room->name = g_strdup(source->name);
+        room->subject = g_strdup(source->subject);
+        room->questions = source->questions;
+        room->minutes = source->minutes;
+        room->easy = source->easy;
+        room->medium = source->medium;
+        room->hard = source->hard;
+        room->state = source->state;
+        room->selected = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+        char **names = g_strsplit(source->roster, ",", -1);
+        for (char **name = names; *name; ++name) g_hash_table_add(room->selected, g_strdup(*name));
+        g_strfreev(names);
+        room->assigned = g_hash_table_size(room->selected);
+        g_ptr_array_add(board->rooms, room);
+        gtk_combo_box_text_append_text(board->report, room->name);
+        show_teacher_room(board, NULL, room);
+    }
+    return dashboard;
 }
 
 GtkWidget *ui_teacher_preview_create(void) {
     static const double chapter2[] = {3.5, 5, 5.5, 6, 6.5, 7, 7, 7.5, 8, 8, 8.5, 9, 9.5, 10};
     static const double chapter3[] = {5.5, 6, 6.5, 6.5, 7, 8, 9};
     static const TeacherRoom rooms[] = {
-        {"Kiểm tra giữa kỳ", "Lập trình mạng", ROOM_WAITING, 30, 45, 2, NULL, 0, 3, 12, 12, 6},
-        {"Kiểm tra chương 3", "Mạng máy tính", ROOM_RUNNING, 20, 30, 20, chapter3, G_N_ELEMENTS(chapter3), 0, 10, 7, 3},
-        {"Kiểm tra chương 2", "Mạng máy tính", ROOM_FINISHED, 20, 30, 14, chapter2, G_N_ELEMENTS(chapter2), 0, 10, 7, 3},
-        {"Kiểm tra bổ sung", "Lập trình mạng", ROOM_CANCELLED, 15, 25, 6, NULL, 0, 0, 8, 5, 2},
+        {"Kiểm tra giữa kỳ", "Lập trình mạng", ROOM_WAITING, 30, 45, 2, NULL, 0, 3, 12, 12, 6, NULL, NULL},
+        {"Kiểm tra chương 3", "Mạng máy tính", ROOM_RUNNING, 20, 30, 20, chapter3, G_N_ELEMENTS(chapter3), 0, 10, 7, 3, NULL, NULL},
+        {"Kiểm tra chương 2", "Mạng máy tính", ROOM_FINISHED, 20, 30, 14, chapter2, G_N_ELEMENTS(chapter2), 0, 10, 7, 3, NULL, NULL},
+        {"Kiểm tra bổ sung", "Lập trình mạng", ROOM_CANCELLED, 15, 25, 6, NULL, 0, 0, 8, 5, 2, NULL, NULL},
     };
     static const TeacherQuestion questions[] = {
         {"Trường nào dùng để xác định độ dài dữ liệu sau header?", "Lập trình mạng", FALSE, "Trung bình",
@@ -561,5 +738,5 @@ GtkWidget *ui_teacher_preview_create(void) {
          {"Khi đã dùng xong kết nối", "Ngay sau socket()", "Trước khi gửi dữ liệu", "Chỉ khi hết cổng"},
          0, QUESTION_DRAFT, "Bổ sung bối cảnh kết thúc phiên trước khi gửi duyệt lại.", NULL},
     };
-    return create_teacher_dashboard(rooms, G_N_ELEMENTS(rooms), questions, G_N_ELEMENTS(questions), TRUE);
+    return create_teacher_dashboard(rooms, G_N_ELEMENTS(rooms), questions, G_N_ELEMENTS(questions), TRUE, NULL);
 }

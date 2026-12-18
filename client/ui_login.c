@@ -1,6 +1,7 @@
 #include "ui_manager.h"
 #include "client_network.h"
 #include "ui_forms.h"
+#include "ui_room_rpc.h"
 #include <arpa/inet.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -352,20 +353,42 @@ static void show_live_session_with_logout(LoginUi *ui) {
         gtk_widget_destroy(ui->session_page);
         ui->session_page = NULL;
     }
+    const char *error = NULL;
+    GPtrArray *rooms = ui_room_list(GTK_WIDGET(ui->flow), ui->client_sess, &error);
+    if (!rooms) rooms = g_ptr_array_new();
+    if (ui->closed) {
+        g_ptr_array_unref(rooms);
+        return;
+    }
     GtkWidget *dashboard = NULL;
     switch (ui->client_sess->role) {
     case ROLE_ADMIN:
-        dashboard = ui_admin_live_create(ui->client_sess);
+        dashboard = ui_admin_live_create(ui->client_sess, rooms);
         break;
-    case ROLE_TEACHER:
-        dashboard = ui_teacher_create();
+    case ROLE_TEACHER: {
+        GString *subjects = g_string_new(NULL);
+        GString *request = g_string_new(NULL);
+        ui_room_field(request, "SUBJECTS");
+        const char *subject_error = ui_room_rpc(GTK_WIDGET(ui->flow), ui->client_sess,
+            REQ_LIST_ROOMS, RES_LIST_ROOMS, request, subjects);
+        g_string_free(request, TRUE);
+        if (ui->closed) {
+            g_string_free(subjects, TRUE);
+            g_ptr_array_unref(rooms);
+            return;
+        }
+        if (!error) error = subject_error;
+        dashboard = ui_teacher_live_create(ui->client_sess, subjects, rooms);
         break;
+    }
     case ROLE_STUDENT:
-        dashboard = ui_student_create(NULL, 0, NULL, 0);
+        dashboard = ui_student_live_create(rooms);
         break;
     default:
+        g_ptr_array_unref(rooms);
         return;
     }
+    g_ptr_array_unref(rooms);
 
     ui->session_page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
@@ -373,6 +396,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
     char *banner = g_strdup_printf("%s · %s", ui->client_sess->full_name, ui->client_sess->username);
     gtk_box_pack_start(GTK_BOX(bar), gtk_label_new(banner), FALSE, FALSE, 4);
     g_free(banner);
+    if (error) gtk_box_pack_start(GTK_BOX(bar), gtk_label_new(error), TRUE, TRUE, 4);
     GtkWidget *logout = gtk_button_new_with_label("Đăng xuất");
     gtk_widget_set_name(logout, "live-logout");
     g_signal_connect(logout, "clicked", G_CALLBACK(on_live_logout_clicked), ui);

@@ -870,7 +870,7 @@ static GtkWidget *create_stats_page(ReviewBoard *board, size_t users, size_t run
     return page;
 }
 
-static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *session) {
+static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *session, const GPtrArray *live_rooms) {
     static const char *const user_groups[] = {"Tất cả vai trò", "Quản trị viên", "Giảng viên", "Sinh viên", NULL};
     static const char *const room_groups[] = {"Tất cả trạng thái", "Chưa bắt đầu", "Đang thi", "Đã kết thúc", "Đã hủy", NULL};
     static const char *const log_groups[] = {"Tất cả hoạt động", "Tài khoản", "Phòng thi", "Duyệt câu hỏi", NULL};
@@ -921,6 +921,19 @@ static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *sessio
             insert_admin_row(log_store, &activity[i], -1);
     }
 
+    if (live_rooms) {
+        for (guint i = 0; i < live_rooms->len; ++i) {
+            const UiLiveRoom *room = g_ptr_array_index(live_rooms, i);
+            char **roster = g_strsplit(room->roster, ",", -1);
+            char *progress = g_strdup_printf("%s/%u", room->submitted, g_strv_length(roster));
+            int group = room->state + 1;
+            AdminRow row = {group, {room->name, room->subject, room->owner, room_groups[group], progress}};
+            insert_admin_row(room_store, &row, -1);
+            g_strfreev(roster);
+            g_free(progress);
+            running += room->state == ROOM_RUNNING;
+        }
+    }
     GtkStack *stack;
     GtkWidget *dashboard = ui_dashboard_create("Quản trị viên", preview, &stack);
     gtk_widget_set_name(GTK_WIDGET(stack), "admin-pages");
@@ -948,14 +961,14 @@ static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *sessio
     return dashboard;
 }
 
-GtkWidget *ui_admin_live_create(ClientSession *session) {
-    return create_admin_dashboard(FALSE, session);
+GtkWidget *ui_admin_live_create(ClientSession *session, const GPtrArray *rooms) {
+    return create_admin_dashboard(FALSE, session, rooms);
 }
 
 GtkWidget *ui_admin_create(void) {
-    return create_admin_dashboard(FALSE, NULL);
+    return create_admin_dashboard(FALSE, NULL, NULL);
 }
 
 GtkWidget *ui_admin_preview_create(void) {
-    return create_admin_dashboard(TRUE, NULL);
+    return create_admin_dashboard(TRUE, NULL, NULL);
 }

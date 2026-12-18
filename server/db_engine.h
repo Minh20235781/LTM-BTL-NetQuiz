@@ -3,6 +3,7 @@
 #include <libpq-fe.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "protocol.h"
 
 typedef struct DbEngine DbEngine;
 
@@ -16,7 +17,8 @@ typedef enum {
     DB_JOB_ADM_LIST_USERS = 5,  /* ADMIN liệt kê danh sách tài khoản có lọc/phân trang */
     DB_JOB_ADM_CREATE_USER = 6, /* ADMIN tạo tài khoản mới (TEACHER/STUDENT/ADMIN) */
     DB_JOB_ADM_UPDATE_USER = 7, /* ADMIN khóa/mở khóa hoặc đổi vai trò trong transaction */
-    DB_JOB_ADM_RESET_PWD = 8    /* ADMIN đặt lại mật khẩu tạm */
+    DB_JOB_ADM_RESET_PWD = 8,   /* ADMIN đặt lại mật khẩu tạm */
+    DB_JOB_ROOM = 9            /* Tạo phòng, liệt kê phòng và chỉ định sinh viên */
 } DbJobType;
 
 /* Công việc đẩy vào hàng đợi để luồng DB xử lý; mang kèm client_fd + generation để đối chiếu khi trả kết quả. */
@@ -28,6 +30,8 @@ typedef struct {
     uint8_t opcode;
     char *payload;
     size_t payload_len;
+    char room_user_id[37];
+    UserRole room_role;
 } DbJob;
 
 /* Kết quả luồng DB trả về luồng chính qua hàng đợi + self-pipe; luồng DB không bao giờ ghi trực tiếp ra socket. */

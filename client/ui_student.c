@@ -52,6 +52,17 @@ static GtkWidget *create_rooms_page(const UiStudentRoom *rooms, size_t count, St
     return page;
 }
 
+GtkWidget *ui_student_live_create(const GPtrArray *rooms) {
+    UiStudentRoom *items = g_new(UiStudentRoom, rooms->len);
+    for (guint i = 0; i < rooms->len; ++i) {
+        const UiLiveRoom *room = g_ptr_array_index(rooms, i);
+        items[i] = (UiStudentRoom){room->name, room->subject, room->minutes, room->state};
+    }
+    GtkWidget *dashboard = ui_student_create(items, rooms->len, NULL, 0);
+    g_free(items);
+    return dashboard;
+}
+
 static GtkWidget *result_table(const UiStudentResult *results, size_t count) {
     enum { RESULT_NAME, RESULT_MODE, RESULT_DATE, RESULT_CORRECT, RESULT_SCORE, COLUMN_COUNT };
     const char *titles[] = {"Bài làm", "Chế độ", "Ngày nộp", "Số câu đúng", "Điểm / 10"};

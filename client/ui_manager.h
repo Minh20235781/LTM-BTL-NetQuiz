@@ -5,6 +5,12 @@
 #include "protocol.h"
 
 typedef struct {
+    char *id, *name, *subject, *roster, *owner, *submitted;
+    unsigned questions, minutes, easy, medium, hard;
+    RoomState state;
+} UiLiveRoom;
+
+typedef struct {
     const char *name;
     const char *subject;
     unsigned int minutes;
@@ -28,15 +34,17 @@ typedef struct {
 GtkWidget *ui_login_create(const char *host, unsigned short port);
 GtkWidget *ui_auth_preview_create(void);
 GtkWidget *ui_admin_create(void);
-GtkWidget *ui_admin_live_create(ClientSession *session);
+GtkWidget *ui_admin_live_create(ClientSession *session, const GPtrArray *rooms);
 GtkWidget *ui_admin_preview_create(void);
 GtkWidget *ui_teacher_create(void);
+GtkWidget *ui_teacher_live_create(ClientSession *session, GString *subjects, const GPtrArray *rooms);
 GtkWidget *ui_teacher_preview_create(void);
 /* Results are ordered by submission time, from oldest to newest. */
 GtkWidget *ui_student_create(const UiStudentRoom *rooms, size_t room_count,
                              const UiStudentResult *results, size_t result_count);
 GtkWidget *ui_student_preview_create(void);
 GtkWidget *ui_student_preview_for(const char *student);
+GtkWidget *ui_student_live_create(const GPtrArray *rooms);
 GtkWidget *ui_exam_create(void);
 typedef void (*UiExamResultFunc)(const char *title, gboolean practice, unsigned correct, unsigned total, gpointer data);
 typedef void (*UiExamBackFunc)(gpointer data);

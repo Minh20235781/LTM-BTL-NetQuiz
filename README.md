@@ -20,6 +20,8 @@ make test
 
 Client có nút kiểm tra kết nối TCP. Để thử giao diện đăng nhập, các dashboard và luồng làm bài bằng dữ liệu mẫu, chạy `./bin/exam_client --preview-auth`. Luồng dùng tài khoản và đề thi thật vẫn cần server nghiệp vụ. [Các chế độ xem trước](docs/development.md#xem-trước-các-luồng-giao-diện)
 
+**Phòng thi với PostgreSQL:** chạy `bash scripts/run-server.sh 8888` để server nạp `DATABASE_URL` từ `.env`. Mở `./bin/exam_client 127.0.0.1 8888` ở terminal khác rồi đăng nhập. Giảng viên có thể tạo phòng, xem phòng của mình và chỉ định sinh viên. Sinh viên thấy phòng được chỉ định. ADMIN xem tất cả phòng trong tab **Phòng thi**. Chức năng vào sảnh và bắt đầu thi chính thức đang được tích hợp.
+
 ## 1. Công nghệ và phạm vi
 
 | Thành phần | Thiết kế theo đặc tả |
