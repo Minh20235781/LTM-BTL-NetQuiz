@@ -1,4 +1,5 @@
 #include "db_engine.h"
+#include "room_rpc.h"
 #include "admin_manager.h"
 #include "auth_session.h"
 #include "protocol.h"
@@ -730,6 +731,8 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
             rc = run_adm_update_user_job(conn, job, result);
         } else if (job->type == DB_JOB_ADM_RESET_PWD) {
             rc = run_adm_reset_pwd_job(conn, job, result);
+        } else if (job->type == DB_JOB_ROOM) {
+            room_rpc_run(conn, job, result);
         }
         /* Nếu thành công (rc == 0) hoặc kết nối vẫn khỏe (lỗi do dữ liệu/SQL chứ không phải rớt mạng) thì dừng. */
         if (rc == 0 && (job->type > DB_JOB_LOG_EVENT || result->ok || PQstatus(conn) == CONNECTION_OK)) break;

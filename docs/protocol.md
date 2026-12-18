@@ -52,6 +52,20 @@ REQ_LIST_ROOMS phải lọc theo danh tính session: STUDENT phòng được ch�
 
 REQ_ADD_QUESTION thêm usage_type PRACTICE/EXAM; thi và luyện tập chỉ bốc câu APPROVED đúng loại. RES_RECONNECT trả remaining_sec lúc đóng băng; reconnect đặt hạn cá nhân mới bằng now + remaining_sec. Lần mất mạng thứ tư hoặc hết 300 giây ân hạn phải AUTO_SUBMIT. Registry và các handler nghiệp vụ này vẫn chưa được triển khai; helper/RBAC/schema được cập nhật để làm nền tảng, không tự coi opcode đã xử lý thành công.
 
+## Danh sách và cấu hình phòng thi
+
+Các yêu cầu dùng định dạng trường có escape của `protocol_pack_fields`. Trường đầu tiên là token của kết nối hiện tại. Server lấy ID và vai trò từ phiên đã xác thực.
+
+| Yêu cầu | Các trường sau token | Phản hồi thành công |
+|---|---|---|
+| `REQ_LIST_ROOMS` | Offset từ 0 | Tối đa 50 phòng. Mỗi phòng có ID, tên, tên môn, tổng số câu, thời gian, số câu dễ, trung bình, khó, trạng thái, danh sách username phân cách bằng dấu phẩy, họ tên chủ phòng và số bài đã nộp |
+| `REQ_LIST_ROOMS` | `SUBJECTS`, dành cho giảng viên | Các cặp mã môn và tên môn dùng trong hộp tạo phòng |
+| `REQ_CREATE_ROOM` | Tên, mã môn, số câu, số phút, câu dễ, trung bình, khó | ID và mã phòng |
+| `REQ_LIST_STUDENTS` | Từ khóa, offset từ 0 | Tối đa 50 cặp username và họ tên của sinh viên `ACTIVE` |
+| `REQ_ASSIGN_STUDENTS` | ID phòng, sau đó là toàn bộ username được chọn | Payload rỗng |
+
+Giảng viên chỉ nhận phòng mình tạo. Sinh viên chỉ nhận phòng có tên mình trong `room_participants`, với trường danh sách thí sinh để trống. ADMIN nhận tất cả phòng và số bài đã nộp. Số bài đã nộp trả về 0 cho các vai trò khác.
+
 ## Phần cần triển khai tiếp
 
 Giữ nguyên các vấn đề cần chốt tại mục 13 README về giao thức nghiệp vụ, ACK/deadline, cấp ADMIN từ xa và luyện tập. Bảng quyền opcode đã có, nhưng kiểm tra sở hữu phòng, trạng thái bài thi và dữ liệu theo người dùng cần được thêm vào các handler khi phát triển từng module.
