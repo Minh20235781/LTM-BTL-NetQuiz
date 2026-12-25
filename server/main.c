@@ -275,6 +275,22 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     if (!app->db) return send_error(srv, fd, gen, h->seq_id, "DB_DISABLED");
 
     switch (h->opcode) {
+    case REQ_LIST_ROOMS:
+    case REQ_CREATE_ROOM:
+    case REQ_LIST_STUDENTS:
+    case REQ_ASSIGN_STUDENTS: {
+        size_t token_size = strlen(sess->token);
+        if (h->payload_len <= token_size || payload[token_size] != '|' ||
+            memcmp(payload, sess->token, token_size)) {
+            return send_error(srv, fd, gen, h->seq_id, "INVALID_TOKEN");
+        }
+        DbJob job = {.type = DB_JOB_ROOM, .client_fd = fd, .client_generation = gen,
+            .seq_id = h->seq_id, .opcode = h->opcode, .room_role = sess->role,
+            .payload = (char *)payload + token_size + 1, .payload_len = h->payload_len - token_size - 1};
+        memcpy(job.room_user_id, sess->user_id, sizeof(job.room_user_id));
+        if (db_engine_submit(app->db, &job)) return send_error(srv, fd, gen, h->seq_id, "SERVER_BUSY");
+        return 0;
+    }
     case REQ_REGISTER:
         return handle_register(app, srv, fd, gen, ip, h->seq_id, payload, h->payload_len);
     case REQ_LOGIN:
@@ -304,6 +320,13 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
     }
     if (!res->ok || !res->payload) {
         send_error(srv, res->client_fd, res->client_generation, res->seq_id, "DB_ERROR");
+        return;
+    }
+    if (res->type == DB_JOB_ROOM) {
+        if (session_registry_find_by_fd(&app->sessions, res->client_fd, res->client_generation)) {
+            network_send_packet(srv, res->client_fd, res->client_generation,
+                                res->opcode, res->seq_id, res->payload, res->payload_len);
+        }
         return;
     }
 
