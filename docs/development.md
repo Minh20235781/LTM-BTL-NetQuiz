@@ -141,6 +141,32 @@ Lệnh `--check-db` kiểm tra cả các cột và trigger mới để phát hi�
 | Logging | Console và file cục bộ | Ghi activity_logs, bộ lọc và thống kê |
 | GTK3 | Đăng nhập, phòng theo vai trò, chỉ định, sảnh, đề thật, đổi đáp án, nối lại, kết quả và lịch sử, đóng/hủy phòng | Luyện tập và các màn hình quản trị khác |
 
+## Nhật ký phòng thi và RBAC
+
+`server/room_audit.c` ghi các thao tác task 7–12 ra terminal, `logs/server_activity.log` và bảng `public.activity_logs`. Vai trò lấy từ phiên đã xác thực và lưu trong `detail`. Các yêu cầu sai quyền có kết quả `DENIED`. Lỗi dữ liệu hoặc trạng thái có kết quả `FAIL`. `room_id=0` nghĩa là thao tác không có phòng cụ thể hoặc chưa xác định được phòng.
+
+| Task | Hành động |
+|---|---|
+| 7 | `LIST_SUBJECTS`, `CREATE_ROOM`, `LIST_STUDENTS`, `ASSIGN_STUDENTS` |
+| 8 | `LIST_ROOMS` với phạm vi `OWNED`, `ASSIGNED` hoặc `ALL` |
+| 9 | `JOIN_ROOM` |
+| 10 | `START_ROOM`, `NOTIFY_START_EXAM`, `ACK_EXAM_RCV` |
+| 11 | `UPDATE_ANS` với chỉ số câu và loại thay đổi |
+| 12 | `SUBMIT_EXAM`, `AUTO_SUBMIT`, `FINISH_ROOM`, `ADM_CLOSE_ROOM`, `ADM_CANCEL_ROOM` |
+
+Log phát đề xác nhận khung đã vào hàng đợi gửi TCP. Log ACK xác nhận client đã nhận đề hợp lệ. Log chấm điểm được ghi sau khi giao dịch thành công. Lượt nộp lặp trả kết quả đã lưu và ghi `duplicate=true`. Hàng đợi DB chạy bất đồng bộ. Khi ghi DB thất bại, terminal và file có dòng `ROOM_AUDIT` báo lỗi.
+
+Tra cứu theo phòng bằng cách thay `42` bằng ID phòng cần xem.
+
+```sql
+SELECT ts, username, ip, action, result, detail
+FROM public.activity_logs
+WHERE detail LIKE 'role=%' AND detail LIKE '% room_id=42 %'
+ORDER BY ts, id;
+```
+
+Để đối chiếu với Wireshark, dùng tài khoản thử trên mạng thử nghiệm. Chọn giao diện mạng mà kết nối đi qua, lọc `tcp.port == 8888` theo cổng server và chọn **Follow TCP Stream** ở chế độ **Hex Dump**. Header 16 byte bắt đầu bằng `54 45 01`, tiếp theo là opcode, 4 byte `seq_id` và 4 byte độ dài payload theo thứ tự network byte order. Ví dụ `0x17` là phát đề, `0x18` là ACK, `0x20` là sửa đáp án và `0x22` là nộp bài. Ghép theo kết nối và `seq` trong log. Một khung có thể trải qua nhiều TCP segment. Bản bắt gói có thể chứa mật khẩu, token và đề thi, nên chỉ dùng dữ liệu thử và giữ file cục bộ.
+
 ## Kiểm thử
 
 Đọc luồng thi từ `server/main.c` đến `server/exam_rpc.c` để theo dõi máy trạng thái trên luồng mạng. `server/exam_db.c` thực thi giao dịch trên worker. Cách ghép khung theo độ dài tương ứng trang 194–199 của slide LTM. Các trạng thái chờ ACK, làm bài và nộp bài áp dụng phần thiết kế giao thức ở trang 208–214.

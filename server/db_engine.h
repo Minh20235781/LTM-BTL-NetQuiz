@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "protocol.h"
+#include "room_audit.h"
 
 typedef struct DbEngine DbEngine;
 
@@ -34,6 +35,7 @@ typedef struct {
     size_t payload_len;
     char room_user_id[37];
     UserRole room_role;
+    RoomAudit audit;
     long exam_room;
     char exam_token[33];
 } DbJob;
@@ -50,6 +52,9 @@ typedef struct {
     long exam_room;
     char exam_token[33];
     const char *exam_error;
+    RoomAudit audit;
+    char audit_detail[160];
+    int room_finished;
     char *payload;
     size_t payload_len;
 } DbResult;

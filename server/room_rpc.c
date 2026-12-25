@@ -66,7 +66,9 @@ static const char *role_name(UserRole role) {
 
 static void load_rooms(PGconn *conn, const DbJob *job, DbResult *result, const char *page) {
     if (!strcmp(page, "SUBJECTS") && job->room_role == ROLE_TEACHER) {
+        result->audit.action = "LIST_SUBJECTS";
         PGresult *subjects = PQexec(conn, "SELECT code, name FROM public.subjects ORDER BY name, code");
+        snprintf(result->audit_detail, sizeof(result->audit_detail), "subjects=%d", PQntuples(subjects));
         reply_rows(result, RES_LIST_ROOMS, subjects);
         PQclear(subjects);
         return;
@@ -93,6 +95,10 @@ static void load_rooms(PGconn *conn, const DbJob *job, DbResult *result, const c
         " WHERE p.room_id = r.id AND p.user_id = viewer.id))"
         " ORDER BY r.id DESC LIMIT 50 OFFSET $2::int",
         3, NULL, params, NULL, NULL, 0);
+    const char *scope = job->room_role == ROLE_ADMIN ? "ALL" :
+                        job->room_role == ROLE_TEACHER ? "OWNED" : "ASSIGNED";
+    snprintf(result->audit_detail, sizeof(result->audit_detail), "scope=%s offset=%d rooms=%d",
+             scope, (int)number(page, INT_MAX), PQntuples(rows));
     reply_rows(result, RES_LIST_ROOMS, rows);
     PQclear(rows);
 }
@@ -163,6 +169,10 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
             return;
         }
         if (status == ROOM_SETUP_OK) {
+            result->audit.room_id = created.id;
+            snprintf(result->audit_detail, sizeof(result->audit_detail),
+                     "state=WAITING questions=%d minutes=%d easy=%d medium=%d hard=%d",
+                     config.questions, config.minutes, config.easy, config.medium, config.hard);
             char id[24];
             snprintf(id, sizeof(id), "%" PRId64, created.id);
             const char *reply[] = {id, created.code};
@@ -173,10 +183,14 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
         status = room_setup_list_students(conn, job->room_user_id, fields[0], 50,
                                           (int)number(fields[1], INT_MAX), &students);
         if (status == ROOM_SETUP_OK) {
+            snprintf(result->audit_detail, sizeof(result->audit_detail), "scope=ACTIVE_STUDENT students=%d",
+                     PQntuples(students));
             reply_rows(result, RES_LIST_STUDENTS, students);
             PQclear(students);
         }
     } else if (job->opcode == REQ_ASSIGN_STUDENTS) {
+        result->audit.room_id = number(fields[0], LONG_MAX);
+        snprintf(result->audit_detail, sizeof(result->audit_detail), "scope=OWNED assigned=%zu", count - 1);
         status = room_setup_assign(conn, job->room_user_id, number(fields[0], INT64_MAX),
                                    fields + 1, count - 1);
         if (status == ROOM_SETUP_OK) room_reply(result, RES_ASSIGN_STUDENTS, NULL, 0);

@@ -56,6 +56,7 @@ static void revoke_user_connections(ServerApp *app, NetworkServer *srv, const ch
             s->exam_status == EXAM_SUBMITTED) continue;
         if (s->exam_status == EXAM_ACTIVE) s->remaining_sec = session_remaining(s,time(NULL));
         s->exam_status = EXAM_SUBMITTING;
+        s->submit_reason = "SESSION_REVOKED";
         if (s->socket_fd >= 0) network_close_client(srv,s->socket_fd,s->socket_gen);
         s->socket_fd = -1;
     }
@@ -263,16 +264,20 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
 
     UserSession *sess = session_registry_find_by_fd(&app->sessions, fd, gen);
     UserRole role = sess ? sess->role : ROLE_NONE;
+    RoomAudit audit = room_audit_context(sess, ip, h->opcode, h->seq_id);
     if (!auth_can_execute(h->opcode, role)) {
         char detail[128];
         snprintf(detail, sizeof(detail), "%s user=%s opcode=0x%02x",
                  ip, sess ? sess->username : "(anon)", h->opcode);
-        logger_write("ACCESS", "DENIED", detail);
+        if (audit.action) room_audit_error(app->db, &audit, "PERMISSION_DENIED");
+        else logger_write("ACCESS", "DENIED", detail);
         return send_error(srv, fd, gen, h->seq_id, "PERMISSION_DENIED");
     }
 
-    if (sess && sess->must_change_pwd && h->opcode != REQ_CHANGE_PWD && h->opcode != REQ_LOGOUT)
+    if (sess && sess->must_change_pwd && h->opcode != REQ_CHANGE_PWD && h->opcode != REQ_LOGOUT) {
+        room_audit_error(app->db, &audit, "MUST_CHANGE_PWD");
         return send_error(srv, fd, gen, h->seq_id, "MUST_CHANGE_PWD");
+    }
 
     if (h->opcode == REQ_LOGOUT) {
         if (sess) {
@@ -284,7 +289,10 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
         return network_send_packet(srv, fd, gen, RES_PONG, h->seq_id, "LOGOUT_OK", 9);
     }
 
-    if (!app->db) return send_error(srv, fd, gen, h->seq_id, "DB_DISABLED");
+    if (!app->db) {
+        room_audit_error(NULL, &audit, "DB_DISABLED");
+        return send_error(srv, fd, gen, h->seq_id, "DB_DISABLED");
+    }
 
     switch (h->opcode) {
     case REQ_JOIN_ROOM:
@@ -294,8 +302,11 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     case ACK_EXAM_RCV:
     case REQ_UPDATE_ANS:
     case REQ_SUBMIT_EXAM:
-        if (!app->sessions.restored) return send_error(srv,fd,gen,h->seq_id,"RESTORING");
-        return exam_request(srv,app->db,&app->sessions,sess,fd,gen,h,payload);
+        if (!app->sessions.restored) {
+            room_audit_error(app->db, &audit, "RESTORING");
+            return send_error(srv,fd,gen,h->seq_id,"RESTORING");
+        }
+        return exam_request(srv,app->db,&app->sessions,sess,fd,gen,h,payload,&audit);
     case REQ_LIST_ROOMS:
     case REQ_VIEW_HISTORY:
     case REQ_VIEW_RESULTS:
@@ -306,14 +317,19 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
         int history = h->opcode == REQ_VIEW_HISTORY && h->payload_len == token_size;
         if ((!history && (h->payload_len <= token_size || payload[token_size] != '|')) ||
             memcmp(payload, sess->token, token_size)) {
+            room_audit_error(app->db, &audit, "INVALID_TOKEN");
             return send_error(srv, fd, gen, h->seq_id, "INVALID_TOKEN");
         }
         DbJob job = {.type = DB_JOB_ROOM, .client_fd = fd, .client_generation = gen,
             .seq_id = h->seq_id, .opcode = h->opcode, .room_role = sess->role,
             .payload = history ? NULL : (char *)payload + token_size + 1,
             .payload_len = history ? 0 : h->payload_len - token_size - 1};
+        job.audit = audit;
         memcpy(job.room_user_id, sess->user_id, sizeof(job.room_user_id));
-        if (db_engine_submit(app->db, &job)) return send_error(srv, fd, gen, h->seq_id, "SERVER_BUSY");
+        if (db_engine_submit(app->db, &job)) {
+            room_audit_error(app->db, &audit, "SERVER_BUSY");
+            return send_error(srv, fd, gen, h->seq_id, "SERVER_BUSY");
+        }
         return 0;
     }
     case REQ_REGISTER:
@@ -338,7 +354,7 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
 static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user_data) {
     ServerApp *app = user_data;
     if (res->type == DB_JOB_EXAM) {
-        exam_result(srv,&app->sessions,res);
+        exam_result(srv,app->db,&app->sessions,res);
         return;
     }
     if (res->type == DB_JOB_HEALTH) {
@@ -346,6 +362,11 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
         network_send_packet(srv, res->client_fd, res->client_generation,
                             res->ok ? RES_PONG : RES_ERROR, res->seq_id, text, strlen(text));
         return;
+    }
+    if (res->type == DB_JOB_ROOM && res->audit.action) {
+        if (!res->ok || !res->payload) room_audit_error(app->db, &res->audit, "DB_ERROR");
+        else if (res->opcode == RES_ERROR) room_audit_error(app->db, &res->audit, res->payload);
+        else room_audit_write(app->db, &res->audit, "OK", res->audit_detail);
     }
     if (!res->ok || !res->payload) {
         send_error(srv, res->client_fd, res->client_generation, res->seq_id, "DB_ERROR");

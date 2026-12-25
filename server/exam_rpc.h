@@ -21,8 +21,8 @@ enum { EXAM_SAVE = 1, EXAM_RESTORE = 2 };
 
 void exam_db_run(PGconn *conn, const DbJob *job, DbResult *result);
 int exam_request(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, UserSession *s,
-                 int fd, uint64_t gen, const PacketHeader *h, const uint8_t *payload);
-void exam_result(NetworkServer *srv, SessionRegistry *reg, const DbResult *res);
+                 int fd, uint64_t gen, const PacketHeader *h, const uint8_t *payload, RoomAudit *audit);
+void exam_result(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, const DbResult *res);
 void exam_tick(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, time_t now);
 void exam_disconnect(SessionRegistry *reg, UserSession *s);
 #endif

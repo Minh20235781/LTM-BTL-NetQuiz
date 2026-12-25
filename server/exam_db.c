@@ -233,8 +233,10 @@ static const char *restore_sessions(PGconn *conn, DbResult *out) {
             if (s->disconnect_count < INT_MAX) ++s->disconnect_count;
             s->dirty = 1;
         }
-        if (*PQgetvalue(list,i,12) == 't' || *PQgetvalue(list,i,13) == 'f')
+        if (*PQgetvalue(list,i,12) == 't' || *PQgetvalue(list,i,13) == 'f') {
             s->exam_status = EXAM_SUBMITTING;
+            s->submit_reason = *PQgetvalue(list,i,12) == 't' ? "ADMIN_CLOSE" : "SESSION_REVOKED";
+        }
         const char *args[] = {s->token};
         PGresult *q = PQexecParams(conn,
             "SELECT q.id,q.content,q.opt_a,q.opt_b,q.opt_c,q.opt_d,q.correct_opt,"
@@ -299,6 +301,7 @@ static const char *submit_exam(PGconn *conn, const ExamRecord *rec, DbResult *ou
             " AND NOT EXISTS(SELECT 1 FROM public.exam_session_snapshots WHERE room_id=$1::bigint)",
             1,NULL,args,NULL,NULL,0);
         ok = PQresultStatus(r) == PGRES_COMMAND_OK;
+        out->room_finished = ok && !strcmp(PQcmdTuples(r),"1");
         PQclear(r);
         if (!ok) return "DB_ERROR";
     }
@@ -307,6 +310,10 @@ static const char *submit_exam(PGconn *conn, const ExamRecord *rec, DbResult *ou
         " WHERE room_id=$1::bigint AND user_id=$2::uuid",2,NULL,args,NULL,NULL,0);
     int n = rows(r);
     if (n == 1) {
+        snprintf(out->audit_detail, sizeof(out->audit_detail),
+                 "reason=%s score=%s correct=%s total=%s elapsed_sec=%s",
+                 s->submit_reason ? s->submit_reason : "MANUAL", PQgetvalue(r,0,0),
+                 PQgetvalue(r,0,1), PQgetvalue(r,0,2), PQgetvalue(r,0,3));
         out->payload = malloc(80);
         if (out->payload) out->payload_len = snprintf(out->payload,80,"%s|%s|%s|%s",
             PQgetvalue(r,0,0),PQgetvalue(r,0,1),PQgetvalue(r,0,2),PQgetvalue(r,0,3));
@@ -348,10 +355,23 @@ void exam_db_run(PGconn *conn, const DbJob *job, DbResult *out) {
     out->exam_error = "DB_ERROR";
     if (!command(conn,"BEGIN")) return;
     switch (job->opcode) {
-    case REQ_JOIN_ROOM: out->exam_error = join_room(conn,args,out); break;
-    case REQ_START_ROOM: out->exam_error = start_room(conn,job,args,out); break;
+    case REQ_JOIN_ROOM:
+        out->exam_error = join_room(conn,args,out);
+        snprintf(out->audit_detail,sizeof(out->audit_detail),"state=WAITING participant=JOINED");
+        break;
+    case REQ_START_ROOM:
+        out->exam_error = start_room(conn,job,args,out);
+        if (!out->exam_error) {
+            const ExamRecord *first = (const ExamRecord *)out->payload;
+            snprintf(out->audit_detail,sizeof(out->audit_detail),
+                     "state=RUNNING participants=%zu questions=%d duration_sec=%d",
+                     out->payload_len / sizeof(*first), first->session.total_questions, first->paper.duration);
+        }
+        break;
     case REQ_ADM_CLOSE_ROOM:
         out->exam_error = close_room(conn,args,out);
+        snprintf(out->audit_detail,sizeof(out->audit_detail),"state=%s",
+                 out->payload ? "CANCELLED" : "COLLECTING");
         break;
     case REQ_SUBMIT_EXAM: out->exam_error = submit_exam(conn,rec,out); break;
     case EXAM_RESTORE: out->exam_error = restore_sessions(conn,out); break;

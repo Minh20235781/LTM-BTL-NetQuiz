@@ -13,6 +13,7 @@ typedef struct {
     char token[33];
     char user_id[37];
     char username[33];
+    char ip[46];
     char full_name[101];
     UserRole role;
     int must_change_pwd;
@@ -31,6 +32,7 @@ typedef struct {
     int pending;
     int saving;
     uint32_t submit_seq;
+    const char *submit_reason;
     time_t saved_at;
     char result[80];
     char answers[100];

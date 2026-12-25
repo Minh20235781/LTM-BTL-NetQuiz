@@ -1,6 +1,7 @@
 #include "db_engine.h"
 #include "room_rpc.h"
 #include "exam_rpc.h"
+#include "logger.h"
 #include "admin_manager.h"
 #include "auth_session.h"
 #include "protocol.h"
@@ -817,6 +818,7 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
     result->client_generation = job->client_generation;
     result->seq_id = job->seq_id;
     result->opcode = job->opcode;
+    result->audit = job->audit;
     result->exam_room = job->exam_room;
     memcpy(result->exam_token, job->exam_token, sizeof(result->exam_token));
     result->epoch = job->epoch;
@@ -875,6 +877,8 @@ static void *db_worker(void *arg) {
 
         DbResult result;
         execute_db_job(db, &conn, &job, &result);
+        if (job.type == DB_JOB_LOG_EVENT && !result.ok)
+            logger_write("ROOM_AUDIT", "FAIL", "DB_INSERT_FAILED");
         db_job_clear(&job);
 
         /* Các job nền không cần phản hồi client (client_fd < 0) thì không cần đánh thức select(). */

@@ -4,6 +4,7 @@ import os
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import ExitStack
 
@@ -22,6 +23,57 @@ def request(sock, opcode, expected, *fields):
     op, seq, body = receive(sock)
     assert (op, seq) == (expected, 1), (op, seq, body)
     return body
+
+
+def check_room_logs(url, names, terminal, tokens):
+    expected = [
+        ("CREATE_ROOM", "OK", 0, "state=WAITING"),
+        ("LIST_STUDENTS", "OK", 0, "scope=ACTIVE_STUDENT"),
+        ("ASSIGN_STUDENTS", "OK", 0, "assigned=1"),
+        ("ASSIGN_STUDENTS", "DENIED", 5, "reason=PERMISSION_DENIED"),
+        ("LIST_ROOMS", "OK", 0, "scope=OWNED"),
+        ("LIST_ROOMS", "OK", 1, "scope=ALL"),
+        ("LIST_ROOMS", "OK", 2, "scope=ASSIGNED"),
+        ("JOIN_ROOM", "DENIED", 4, "reason=JOIN_DENIED"),
+        ("JOIN_ROOM", "OK", 2, "participant=JOINED"),
+        ("START_ROOM", "DENIED", 5, "reason=START_DENIED"),
+        ("START_ROOM", "OK", 0, "state=RUNNING"),
+        ("NOTIFY_START_EXAM", "OK", 2, "unicast=QUEUED"),
+        ("ACK_EXAM_RCV", "FAIL", 2, "reason=INVALID_ACK"),
+        ("ACK_EXAM_RCV", "OK", 2, "state=ACTIVE"),
+        ("UPDATE_ANS", "OK", 2, "change=REPLACED"),
+        ("UPDATE_ANS", "DENIED", 4, "reason=INVALID_TOKEN"),
+        ("SUBMIT_EXAM", "OK", 2, "score=3.33"),
+        ("SUBMIT_EXAM", "OK", 2, "duplicate=true"),
+        ("ADM_CLOSE_ROOM", "DENIED", 2, "reason=PERMISSION_DENIED"),
+        ("ADM_CLOSE_ROOM", "OK", 1, "state=COLLECTING"),
+        ("ADM_CANCEL_ROOM", "OK", 1, "state=CANCELLED"),
+        ("AUTO_SUBMIT", "OK", 2, "reason=ADMIN_CLOSE"),
+        ("FINISH_ROOM", "OK", 3, "state=FINISHED"),
+    ]
+    roles = ("TEACHER", "ADMIN", "STUDENT", "STUDENT", "STUDENT", "TEACHER")
+    deadline = time.monotonic() + 10
+    while True:
+        rows = psql_query(url, f"""SELECT action,result,username,ip,detail FROM activity_logs
+            WHERE username IN ({','.join(repr(name) for name in names)}) AND detail LIKE 'role=%'""")
+        entries = [row.split("|", 4) for row in rows.splitlines()]
+        missing = [(action, result, names[i], detail) for action, result, i, detail in expected
+                   if not any(row[:3] == [action, result, names[i]] and detail in row[4] and
+                              f"role={roles[i]}" in row[4] for row in entries)]
+        if not missing:
+            break
+        assert time.monotonic() < deadline, missing
+        time.sleep(0.1)
+    terminal.seek(0)
+    output = terminal.read().decode()
+    for action, result, name, ip, detail in entries:
+        assert ip == "127.0.0.1"
+        assert f"[{result}] {action} ip={ip} user={name} {detail}" in output
+        assert action not in {"VIEW_HISTORY", "VIEW_RESULTS", "RECONNECT"}
+        assert "answer=" not in detail and "choice=" not in detail
+    assert all(token not in rows and token not in output for token in tokens)
+    assert "ExamTest123!" not in rows and "ExamTest123!" not in output
+    print("Room audit passed: role, IP, outcome, terminal/DB parity and secret redaction.")
 
 
 def main():
@@ -60,9 +112,10 @@ def main():
                                 names[0], names[2], password], check=True, timeout=40)
             assert psql_query(url, f"SELECT score FROM exam_results WHERE room_id={room}") == "3.33"
             psql_query(url, f"""DELETE FROM exam_results WHERE room_id={room};
+                DELETE FROM activity_logs WHERE username IN ('{names[0]}','{names[2]}');
                 UPDATE exam_rooms SET status='WAITING',start_time=NULL,end_time=NULL WHERE id={room};
                 UPDATE room_participants SET join_status='ASSIGNED',joined_at=NULL WHERE room_id={room}""")
-        with server(url) as port, ExitStack() as stack:
+        with tempfile.TemporaryFile() as terminal, server(url, stderr=terminal) as port, ExitStack() as stack:
             def connect_user(index):
                 sock, fields = login(port, names[index], password)
                 assert fields[0] == "0"
@@ -78,6 +131,10 @@ def main():
             assert not request(outsider, 0x12, 0x13, denied, 0)
             assert unpack_fields(request(admin, 0x12, 0x13, admin_token, 0))[0] == room
             assert unpack_fields(request(first, 0x12, 0x13, token, 0))[9] == ""
+            request(teacher, 0x12, 0x13, owner, 0)
+            request(teacher, 0x1b, 0x1c, owner, prefix, 0)
+            created = unpack_fields(request(teacher, 0x10, 0x11, owner, "Audit", prefix, 3, 5, 1, 1, 1))[0]
+            request(teacher, 0x19, 0x1a, owner, created, names[4])
             request(teacher2, 0x19, 0xff, other_owner, room, names[4])
             request(first, 0x7c, 0xff, token, room, "CANCEL")
             request(teacher, 0x14, 0xff, owner, room)
@@ -144,6 +201,7 @@ def main():
                 state = psql_query(url, f"""SELECT status,count(e.id) FROM exam_rooms r
                     LEFT JOIN exam_results e ON e.room_id=r.id WHERE r.id={forced} GROUP BY r.id""")
                 assert state == ("FINISHED|1" if action == "CLOSE" else "CANCELLED|0")
+            check_room_logs(url, names, terminal, (owner, token, other, denied, other_owner, admin_token))
         print("Exam tests passed: RBAC, assignment, ACK, answer mapping, reconnect, scoring, history and admin actions.")
     finally:
         psql_query(url, f"""
@@ -152,6 +210,7 @@ def main():
             DELETE FROM exam_rooms WHERE subject_code='{prefix}';
             DELETE FROM questions WHERE subject_code='{prefix}';
             DELETE FROM subjects WHERE code='{prefix}';
+            DELETE FROM activity_logs WHERE username IN ({",".join(repr(name) for name in names)});
             DELETE FROM users WHERE username IN ({",".join(repr(name) for name in names)});
         """)
 
