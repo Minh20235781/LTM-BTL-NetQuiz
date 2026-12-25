@@ -124,19 +124,15 @@ static void load_results(PGconn *conn, const DbJob *job, DbResult *result, const
         " JOIN public.users u ON u.id=e.user_id"
         " JOIN public.users viewer ON viewer.id=$1::uuid AND viewer.role=$2 AND viewer.status='ACTIVE'"
         " AND NOT viewer.must_change_pwd"
-        " WHERE ($3::bigint IS NULL OR r.id=$3::bigint)"
+        " WHERE r.id=$3::bigint"
         " AND (viewer.role='ADMIN' OR (viewer.role='TEACHER' AND r.created_by=viewer.id)"
         " OR (viewer.role='STUDENT' AND viewer.id=e.user_id AND r.status='FINISHED'))"
         " ORDER BY e.submitted_at DESC,e.id DESC LIMIT 50", 3, NULL, params, NULL, NULL, 0);
-    reply_rows(result, room ? RES_VIEW_RESULTS : RES_VIEW_HISTORY, rows);
+    reply_rows(result, RES_VIEW_RESULTS, rows);
     PQclear(rows);
 }
 
 void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
-    if (job->opcode == REQ_VIEW_HISTORY && !job->payload_len && job->room_role == ROLE_STUDENT) {
-        load_results(conn, job, result, NULL);
-        return;
-    }
     char scratch[MAX_PAYLOAD_SIZE + 1];
     const char *fields[MAX_PAYLOAD_SIZE / 4 + 1];
     size_t count;

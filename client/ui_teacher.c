@@ -21,6 +21,7 @@ typedef struct {
 
 typedef struct {
     GPtrArray *rooms;
+    GtkStack *tabs;
     GtkListBox *list;
     GtkComboBoxText *report;
     GtkComboBox *filter;
@@ -728,6 +729,7 @@ static GtkWidget *create_teacher_dashboard(const TeacherRoom *rooms, size_t room
     GtkStack *stack;
     GtkWidget *dashboard = ui_dashboard_create("Giảng viên", preview, &stack);
     TeacherRooms *board = g_new0(TeacherRooms, 1);
+    board->tabs = stack;
     board->session = session;
     board->live = session != NULL;
     board->rooms = g_ptr_array_new_with_free_func(free_room);
@@ -774,7 +776,12 @@ GtkWidget *ui_teacher_live_create(ClientSession *session, GString *subjects, con
     TeacherRooms *board = g_object_get_data(G_OBJECT(dashboard), "teacher-rooms");
     board->subjects = subjects;
     load_live_rooms(board, rooms);
-    return dashboard;
+    GtkStack *flow = GTK_STACK(gtk_stack_new());
+    gtk_stack_add_named(flow, dashboard, "dashboard");
+    ui_dashboard_add_page(board->tabs,
+        ui_practice_launcher_create(session, flow, dashboard, NULL, NULL),
+        "practice", "Luyện tập");
+    return GTK_WIDGET(flow);
 }
 
 GtkWidget *ui_teacher_preview_create(void) {

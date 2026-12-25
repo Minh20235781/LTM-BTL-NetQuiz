@@ -79,10 +79,12 @@ Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng �
 | `REQ_SUBMIT_EXAM` | `token\|room_id` hoặc `token\|room_id\|chuỗi đáp án` | `RES_SUBMIT_EXAM` với `điểm\|số đúng\|tổng câu\|số giây làm bài` |
 | `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` |
 | `REQ_ADM_CLOSE_ROOM` | `token\|room_id\|CLOSE` hoặc `token\|room_id\|CANCEL` | `RES_ADM_CLOSE_ROOM` với `0` |
-| `REQ_VIEW_HISTORY` | `token` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của sinh viên |
+| `REQ_VIEW_HISTORY` | `token` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
 | `REQ_VIEW_RESULTS` | `token\|room_id` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |
 
-Mỗi kết quả có 8 trường theo thứ tự ID phòng, tên phòng, username, ngày nộp, số đúng, tổng câu, điểm và số giây làm bài. Giảng viên chỉ xem phòng mình tạo. ADMIN xem mọi phòng. Sinh viên chỉ nhận kết quả của chính mình trong phòng đã kết thúc. Điểm trả trực tiếp khi nộp có thể xem ngay trong phiên.
+`RES_VIEW_RESULTS` trả 8 trường cho mỗi bài theo thứ tự ID phòng, tên phòng, username, ngày nộp, số đúng, tổng câu, điểm và số giây làm bài. Giảng viên chỉ xem phòng mình tạo. ADMIN xem mọi phòng. Sinh viên chỉ nhận kết quả của chính mình trong phòng đã kết thúc. Điểm trả trực tiếp khi nộp có thể xem ngay trong phiên.
+
+`RES_VIEW_HISTORY` bắt đầu bằng `0|số bản ghi`, sau đó là các nhóm 6 trường gồm tên bài, chế độ, ngày nộp, số đúng, tổng câu và điểm. Lịch sử gồm bài luyện tập và bài thi thuộc phòng đã kết thúc. Luyện tập dùng `room_id=0` khi sửa đáp án, nối lại và nộp bài.
 
 Server gửi riêng từng thí sinh trong sảnh một khung `NOTIFY_START_EXAM`. Đề có dạng `room_id|số giây|tổng câu`, tiếp theo là nhóm `chỉ số|nội dung|A|B|C|D` cho từng câu. Client kiểm tra đủ nhóm, chỉ số và checksum trước khi ACK. Trường checksum trong ACK là số thập phân của `protocol_checksum` trên toàn bộ payload đề đã đóng gói. Đề tối đa 100 câu và phải vừa một khung, kể cả phần bổ sung khi nối lại.
 

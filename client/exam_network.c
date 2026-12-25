@@ -249,7 +249,11 @@ static gpointer exam_worker(gpointer data) {
 }
 
 ExamLink *exam_link_start(ClientSession *session, const char *room) {
-    if (session->sockfd < 0 || !session->token[0]) return NULL;
+    if (pthread_mutex_trylock(&session->io_lock)) return NULL;
+    if (session->sockfd < 0 || !session->token[0]) {
+        pthread_mutex_unlock(&session->io_lock);
+        return NULL;
+    }
     ExamLink *link = g_new0(ExamLink, 1);
     link->refs = 2;
     link->events = g_async_queue_new_full((GDestroyNotify)exam_event_free);
@@ -261,6 +265,7 @@ ExamLink *exam_link_start(ClientSession *session, const char *room) {
     g_strlcpy(link->host, session->host, sizeof(link->host));
     g_strlcpy(link->token, session->token, sizeof(link->token));
     g_strlcpy(link->room, room, sizeof(link->room));
+    pthread_mutex_unlock(&session->io_lock);
     GThread *thread = g_thread_new("exam-tcp", exam_worker, link);
     g_thread_unref(thread);
     return link;

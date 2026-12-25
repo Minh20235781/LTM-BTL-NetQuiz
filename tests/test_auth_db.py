@@ -26,6 +26,17 @@ REQ_ADM_UPDATE_USER = 0x74
 RES_ADM_UPDATE_USER = 0x75
 REQ_ADM_RESET_PWD = 0x76
 RES_ADM_RESET_PWD = 0x77
+REQ_RECONNECT = 0x06
+RES_RECONNECT = 0x07
+REQ_UPDATE_ANS = 0x20
+RES_UPDATE_ANS = 0x21
+REQ_SUBMIT_EXAM = 0x22
+RES_SUBMIT_EXAM = 0x23
+REQ_PRACTICE = 0x30
+RES_PRACTICE = 0x31
+REQ_VIEW_HISTORY = 0x42
+RES_VIEW_HISTORY = 0x43
+RES_ERROR = 0xFF
 
 
 def pack_fields(*fields):
@@ -61,7 +72,7 @@ def psql_query(db_url, sql):
     env = os.environ.copy()
     env["PGDATABASE"] = db_url
     res = subprocess.run(
-        ["psql", "-X", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-c", sql],
+        ["psql", "-X", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-d", db_url, "-c", sql],
         env=env,
         capture_output=True,
         text=True,
@@ -174,8 +185,8 @@ def main():
             assert receive(sock_adm)[0] == RES_ADM_CREATE_USER
             psql_query(db_url, f"UPDATE public.users SET must_change_pwd = false WHERE username = '{race_u}';")
 
-            def login_spam(pwd="RacePass123!"):
-                for k in range(25):
+            def login_spam(pwd="RacePass123!", attempts=25):
+                for k in range(attempts):
                     try:
                         rs, _ = login(port, race_u, pwd, seq=700 + k)
                         rs.close()
@@ -196,7 +207,8 @@ def main():
 
             # Concurrent login vs ADM_RESET_PWD
             with ThreadPoolExecutor(max_workers=2) as pool:
-                fut = pool.submit(login_spam)
+                # More attempts with the old password would lock the account after reset.
+                fut = pool.submit(login_spam, attempts=1)
                 sock_adm.sendall(packet(opcode=REQ_ADM_RESET_PWD, seq=603,
                                         payload=pack_fields(adm_tok, race_u, "NewRacePass123!")))
                 op, _, p = receive(sock_adm)
@@ -221,12 +233,75 @@ def main():
             post_lock, post_f = login(port, race_u, "NewRacePass123!", seq=607)
             assert post_f == ["2", "ACCOUNT_LOCKED"]
             post_lock.close()
+
+            # 5. Features 4, 5, 6: RBAC, Practice Mode (PRACTICE-only APPROVED), Frozen Reconnect & History.
+            # Ensure ADMIN cannot run REQ_PRACTICE.
+            sock_adm.sendall(packet(opcode=REQ_PRACTICE, seq=800, payload=pack_fields(adm_tok, "LIST_SUBJECTS")))
+            op, _, p = receive(sock_adm)
+            assert op == RES_ERROR and p == b"PERMISSION_DENIED"
             sock_adm.close()
 
-        print("Auth/Admin PostgreSQL regression tests passed.")
+            # Seed one PRACTICE APPROVED, one EXAM APPROVED, and one PRACTICE DRAFT question.
+            subj = f"SUBJ_{prefix}"
+            psql_query(
+                db_url,
+                f"INSERT INTO public.subjects(code, name) VALUES ('{subj}', 'Test Subject');"
+                f"INSERT INTO public.questions(subject_code, topic, difficulty, usage_type, content, "
+                f"opt_a, opt_b, opt_c, opt_d, correct_opt, explanation, status, created_by, approved_by, approved_at) "
+                f"SELECT '{subj}', 'T', 1, 'PRACTICE', 'P_OK', 'A1','B1','C1','D1','A','Expl_P','APPROVED', id, "
+                f"(SELECT id FROM public.users WHERE username='{adm1}'), now() FROM public.users WHERE username='{adm1}';"
+                f"INSERT INTO public.questions(subject_code, topic, difficulty, usage_type, content, "
+                f"opt_a, opt_b, opt_c, opt_d, correct_opt, explanation, status, created_by, approved_by, approved_at) "
+                f"SELECT '{subj}', 'T', 1, 'EXAM', 'E_NO', 'A1','B1','C1','D1','B','Expl_E','APPROVED', id, "
+                f"(SELECT id FROM public.users WHERE username='{adm1}'), now() FROM public.users WHERE username='{adm1}';"
+                f"INSERT INTO public.questions(subject_code, topic, difficulty, usage_type, content, "
+                f"opt_a, opt_b, opt_c, opt_d, correct_opt, explanation, status, created_by) "
+                f"SELECT '{subj}', 'T', 1, 'PRACTICE', 'D_NO', 'A1','B1','C1','D1','C','Expl_D','DRAFT', id "
+                f"FROM public.users WHERE username='{adm1}';",
+            )
+
+            psock, pf = login(port, stu1, "Student123!", seq=810)
+            ptok = pf[1]
+            # INVALID_STATE if submitting before starting practice.
+            psock.sendall(packet(opcode=REQ_SUBMIT_EXAM, seq=811, payload=pack_fields(ptok, "0", "")))
+            op, _, p = receive(psock)
+            assert op == RES_ERROR and p == b"INVALID_STATE"
+
+            psock.sendall(packet(opcode=REQ_PRACTICE, seq=812, payload=pack_fields(ptok, subj, "0", "10", "15")))
+            op, _, p = receive(psock)
+            pf_data = unpack_fields(p)
+            assert op == RES_PRACTICE and pf_data[0] == "0" and pf_data[2] == "1"
+            assert pf_data[4] == "P_OK"  # Only the APPROVED PRACTICE question returned!
+
+            psock.sendall(packet(opcode=REQ_UPDATE_ANS, seq=813, payload=pack_fields(ptok, "0", "1", "A")))
+            assert receive(psock)[0] == RES_UPDATE_ANS
+
+            # Disconnect and reconnect via REQ_RECONNECT -> clock resumes & answers preserved.
+            psock.close()
+            rsock = connect(port)
+            rsock.sendall(packet(opcode=REQ_RECONNECT, seq=814, payload=pack_fields(ptok, "0")))
+            op, _, p = receive(rsock)
+            rf_data = unpack_fields(p)
+            assert op == RES_RECONNECT and rf_data[0] == "0" and int(rf_data[1]) > 0 and rf_data[3] == "A"
+
+            rsock.sendall(packet(opcode=REQ_SUBMIT_EXAM, seq=815, payload=pack_fields(ptok, "0", "A")))
+            op, _, p = receive(rsock)
+            sf_data = unpack_fields(p)
+            assert op == RES_SUBMIT_EXAM and sf_data[0] == "0" and sf_data[2] == "1" and sf_data[7] == "Expl_P"
+
+            rsock.sendall(packet(opcode=REQ_VIEW_HISTORY, seq=816, payload=pack_fields(ptok)))
+            op, _, p = receive(rsock)
+            hf_data = unpack_fields(p)
+            assert op == RES_VIEW_HISTORY and hf_data[0] == "0" and int(hf_data[1]) >= 1
+            rsock.close()
+
+        print("Auth/Admin/Practice/Reconnect PostgreSQL regression tests passed.")
     finally:
         psql_query(
             db_url,
+            f"DELETE FROM public.exam_results WHERE user_id IN (SELECT id FROM public.users WHERE username LIKE '{prefix}%');"
+            f"DELETE FROM public.questions WHERE subject_code = 'SUBJ_{prefix}';"
+            f"DELETE FROM public.subjects WHERE code = 'SUBJ_{prefix}';"
             f"DELETE FROM public.activity_logs WHERE username LIKE '{prefix}%' OR detail LIKE '%{prefix}%';"
             f"DELETE FROM public.users WHERE username LIKE '{prefix}%';",
         )

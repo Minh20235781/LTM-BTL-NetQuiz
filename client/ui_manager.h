@@ -32,6 +32,12 @@ typedef struct {
     char label[16];
 } UiScorePoint;
 
+typedef struct {
+    int id;
+    char *prompt;
+    char *options[4];
+} LiveExamQuestion;
+
 GtkWidget *ui_login_create(const char *host, unsigned short port);
 GtkWidget *ui_auth_preview_create(void);
 GtkWidget *ui_admin_create(void);
@@ -56,6 +62,13 @@ unsigned ui_practice_available(int difficulty);
 GtkWidget *ui_exam_preview_create(const char *title, const char *student, unsigned minutes,
                                   gboolean practice, int difficulty, unsigned count,
                                   UiExamResultFunc on_result, UiExamBackFunc on_back, gpointer data);
+GtkWidget *ui_practice_exam_create(ClientSession *session, const char *title, long room_id,
+                               unsigned duration_sec, const LiveExamQuestion *items, size_t count,
+                               UiExamBackFunc on_back, gpointer data);
+/* Panel luyện tập dùng chung cho cả dashboard Sinh viên và Giảng viên trong chế độ live. */
+GtkWidget *ui_practice_launcher_create(ClientSession *session, GtkStack *flow,
+                                       GtkWidget *dashboard, UiExamBackFunc on_after_practice,
+                                       gpointer back_data);
 GtkWidget *ui_charts_create(const UiScorePoint *points, size_t count);
 GtkWidget *ui_distribution_create(void);
 void ui_distribution_set_scores(GtkWidget *chart, const double *scores, size_t count);

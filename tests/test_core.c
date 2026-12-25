@@ -216,6 +216,46 @@ int main(void) {
     assert(!session_registry_is_user_online(&reg, "uid-1"));
     assert(!session_registry_find_by_token(&reg, tok1));
 
+    /* Tests for Chức năng 4, 5, 6: auth_check_request 2-layer RBAC, restore, update_answer & grading. */
+    const char *err = NULL;
+    assert(auth_check_request(REQ_LOGIN, NULL, NULL, &err) == 0);
+    assert(auth_check_request(REQ_PRACTICE, NULL, NULL, &err) == -1 && !strcmp(err, "PERMISSION_DENIED"));
+
+    char stu_tok[33];
+    UserSession *stu = session_registry_create(&reg, "uid-stu", "stu01", "Student", ROLE_STUDENT, 1, 20, 1, 100, stu_tok);
+    assert(stu);
+    assert(auth_check_request(REQ_LOGIN, stu, stu_tok, &err) == -1 && !strcmp(err, "INVALID_STATE"));
+    assert(auth_check_request(REQ_PRACTICE, stu, "wrongtoken0000000000000000000000", &err) == -1 && !strcmp(err, "PERMISSION_DENIED"));
+    assert(auth_check_request(REQ_PRACTICE, stu, stu_tok, &err) == -1 && !strcmp(err, "MUST_CHANGE_PWD"));
+    assert(auth_check_request(REQ_CHANGE_PWD, stu, stu_tok, &err) == 0);
+    stu->must_change_pwd = 0;
+    assert(auth_check_request(REQ_UPDATE_ANS, stu, stu_tok, &err) == -1 && !strcmp(err, "INVALID_STATE"));
+    assert(auth_check_request(REQ_PRACTICE, stu, stu_tok, &err) == 0);
+
+    char tch_tok[33];
+    UserSession *tch = session_registry_create(&reg, "uid-tch", "tch01", "Teacher", ROLE_TEACHER, 0, 21, 1, 100, tch_tok);
+    assert(tch);
+    tch->exam_status = EXAM_ACTIVE;
+    tch->room_id = 0;
+    assert(auth_check_request(REQ_UPDATE_ANS, tch, tch_tok, &err) == 0);
+    assert(auth_check_request(REQ_SUBMIT_EXAM, tch, tch_tok, &err) == 0);
+    tch->room_id = 5;
+    assert(auth_check_request(REQ_SUBMIT_EXAM, tch, tch_tok, &err) == -1 && !strcmp(err, "PERMISSION_DENIED"));
+
+    int qids[3] = {10, 20, 30};
+    char corr[3] = {'A', 'B', 'C'};
+    char rtok[33];
+    assert(random_hex(16, rtok, sizeof(rtok)) == 0);
+    UserSession *rest = session_registry_restore(&reg, rtok, "uid-r", "stu_r", "Restore", ROLE_STUDENT,
+                                                 0, 450, 1, qids, NULL, corr, 3, 200);
+    assert(rest && rest->paused && rest->remaining_sec == 450);
+    assert(session_update_answer(rest, 1, 'A') == -1); /* Cannot update while paused */
+    assert(session_resume(rest, 30, 220) == 450);
+    assert(session_update_answer(rest, 1, 'A') == 0 && session_update_answer(rest, 2, 'C') == 0);
+    assert(session_update_answer(rest, 3, 'C') == 0 && session_update_answer(rest, 4, 'A') == -1);
+    int ccount = 0;
+    assert(session_grade_answers(rest, &ccount) == 2 && ccount == 2);
+
     puts("Core tests passed: protocol/SHA-256, ADMIN review/RBAC, assigned rooms, question usage, paused timer/TTL/disconnect limits, scoring.");
     return 0;
 }

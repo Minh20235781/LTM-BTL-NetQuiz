@@ -152,7 +152,7 @@ int exam_request(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, UserSes
                 other->exam_status != EXAM_SUBMITTED)
                 return reject(srv,db,audit,fd,gen,"EXAM_IN_PROGRESS");
         }
-        if (s->pending || s->room_id || room_job(db,reg,s,audit,h,action))
+        if (s->pending || s->room_id || s->exam_status == EXAM_ACTIVE || room_job(db,reg,s,audit,h,action))
             return reject(srv,db,audit,fd,gen,"ROOM_BUSY_OR_EMPTY");
         return 0;
     }

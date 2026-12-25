@@ -170,7 +170,7 @@ def main():
             assert request(first, 0x22, 0x23, token, room) == result
             request(first, 0x20, 0xff, token, room, 1, "A")
             assert psql_query(url, f"SELECT status FROM exam_rooms WHERE id={room}") == "RUNNING"
-            assert not request(first, 0x42, 0x43, token)
+            assert unpack_fields(request(first, 0x42, 0x43, token)) == ["0", "0"]
             resumed = stack.enter_context(connect(port))
             restored = request(resumed, 0x06, 0x07, other, room).split(b"|", 4)
             assert restored[2:] == [b"ACTIVE", (correct + "--").encode(), paper]
@@ -181,7 +181,8 @@ def main():
             assert len(unpack_fields(request(teacher, 0x40, 0x41, owner, room))) == 16
             assert len(unpack_fields(request(admin, 0x40, 0x41, admin_token, room))) == 16
             history = unpack_fields(request(first, 0x42, 0x43, token))
-            assert len(history) == 8 and history[2] == names[2]
+            assert len(history) == 8 and history[:4] == ["0", "1", "Test", "EXAM"]
+            assert history[5:] == ["1", "3", "3.33"]
             for action in ("CLOSE", "CANCEL"):
                 forced = psql_query(url, f"""INSERT INTO exam_rooms(room_code,name,subject_code,
                     num_questions,duration_min,easy_count,med_count,hard_count,created_by)

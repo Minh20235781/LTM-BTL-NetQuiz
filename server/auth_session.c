@@ -58,15 +58,56 @@ int auth_can_execute(uint8_t opcode, UserRole role) {
     case REQ_ASSIGN_STUDENTS: case REQ_LIST_STUDENTS:
     case REQ_ADD_QUESTION: case REQ_SUBMIT_REVIEW: return role == ROLE_TEACHER;
     case REQ_LIST_QUESTIONS: return role == ROLE_TEACHER || role == ROLE_ADMIN;
-    case REQ_JOIN_ROOM: case ACK_EXAM_RCV: case REQ_UPDATE_ANS:
-    case REQ_SUBMIT_EXAM: case REQ_VIEW_HISTORY: return role == ROLE_STUDENT;
-    case REQ_PRACTICE: return role == ROLE_STUDENT || role == ROLE_TEACHER;
+    case REQ_JOIN_ROOM: case ACK_EXAM_RCV: return role == ROLE_STUDENT;
+    case REQ_UPDATE_ANS: case REQ_SUBMIT_EXAM:
+    case REQ_VIEW_HISTORY: case REQ_PRACTICE:
+        return role == ROLE_STUDENT || role == ROLE_TEACHER;
     case REQ_REVIEW_QUES:
     case REQ_ADM_LIST_USERS: case REQ_ADM_CREATE_USER: case REQ_ADM_UPDATE_USER:
     case REQ_ADM_RESET_PWD: case REQ_ADM_VIEW_LOGS: case REQ_ADM_STATS:
     case REQ_ADM_CLOSE_ROOM: case REQ_ADM_KICK_SESSION: return role == ROLE_ADMIN;
     default: return 0;
     }
+}
+
+int auth_check_request(uint8_t opcode, const UserSession *sess,
+                       const char *payload_token, const char **err_code) {
+    UserRole role = (sess && sess->active) ? sess->role : ROLE_NONE;
+    if (opcode == REQ_PING) return 0;
+
+    if (!auth_can_execute(opcode, role)) {
+        /* Người đã đăng nhập gọi lại REGISTER/LOGIN/RECONNECT -> INVALID_STATE; còn lại là PERMISSION_DENIED. */
+        if (role != ROLE_NONE &&
+            (opcode == REQ_REGISTER || opcode == REQ_LOGIN || opcode == REQ_RECONNECT)) {
+            if (err_code) *err_code = "INVALID_STATE";
+        } else {
+            if (err_code) *err_code = "PERMISSION_DENIED";
+        }
+        return -1;
+    }
+
+    if (role == ROLE_NONE) return 0;
+
+    if (!payload_token || strlen(payload_token) != 32 || strcmp(payload_token, sess->token) != 0) {
+        if (err_code) *err_code = "PERMISSION_DENIED";
+        return -1;
+    }
+    if (sess->must_change_pwd && opcode != REQ_CHANGE_PWD && opcode != REQ_LOGOUT) {
+        if (err_code) *err_code = "MUST_CHANGE_PWD";
+        return -1;
+    }
+    if (opcode == ACK_EXAM_RCV || opcode == REQ_UPDATE_ANS || opcode == REQ_SUBMIT_EXAM) {
+        if (sess->exam_status != EXAM_ACTIVE && !sess->room_id) {
+            if (err_code) *err_code = "INVALID_STATE";
+            return -1;
+        }
+        /* Giảng viên chỉ được cập nhật đáp án/nộp bài khi đang ở chế độ luyện tập (room_id == 0). */
+        if (role == ROLE_TEACHER && sess->room_id != 0) {
+            if (err_code) *err_code = "PERMISSION_DENIED";
+            return -1;
+        }
+    }
+    return 0;
 }
 
 int session_remaining(const UserSession *s, time_t now) {
@@ -118,8 +159,15 @@ UserSession *session_registry_create(SessionRegistry *reg, const char *user_id,
     char token[33];
     if (random_hex(16, token, sizeof(token)) != 0) return NULL;
 
-    /* Thay thế nếu cùng socket đang giữ phiên cũ, nếu không tìm slot trống. */
+    /* Dọn phiên IDLE cũ của cùng user_id hoặc tái sử dụng slot trên cùng socket. */
     UserSession *slot = session_registry_find_by_fd(reg, fd, gen);
+    for (size_t i = 0; i < MAX_SESSIONS; ++i) {
+        UserSession *cur = &reg->items[i];
+        if (cur->active && cur != slot && strcmp(cur->user_id, user_id) == 0 &&
+            cur->exam_status == EXAM_IDLE && !cur->room_id && !cur->pending && cur->socket_fd < 0) {
+            session_registry_remove(reg, cur);
+        }
+    }
     if (!slot) {
         for (size_t i = 0; i < MAX_SESSIONS; ++i) {
             if (!reg->items[i].active) { slot = &reg->items[i]; break; }
@@ -141,6 +189,46 @@ UserSession *session_registry_create(SessionRegistry *reg, const char *user_id,
     slot->last_active_time = now;
     slot->exam_status = EXAM_IDLE;
     if (token_out) memcpy(token_out, token, 33);
+    return slot;
+}
+
+UserSession *session_registry_restore(SessionRegistry *reg, const char *token,
+                                      const char *user_id, const char *username,
+                                      const char *full_name, UserRole role,
+                                      long room_id, int remaining_sec,
+                                      int disconnect_count, const int *question_ids,
+                                      const char *answers, const char *correct_opts,
+                                      int total_questions, time_t now) {
+    if (!reg || !token || strlen(token) != 32 || !user_id || !username ||
+        role == ROLE_NONE || total_questions <= 0 || total_questions > 100) return NULL;
+    UserSession *existing = session_registry_find_by_token(reg, token);
+    if (existing) return existing;
+    UserSession *slot = NULL;
+    for (size_t i = 0; i < MAX_SESSIONS; ++i) {
+        if (!reg->items[i].active) { slot = &reg->items[i]; break; }
+    }
+    if (!slot) return NULL;
+    memset(slot, 0, sizeof(*slot));
+    slot->active = 1;
+    snprintf(slot->token, sizeof(slot->token), "%s", token);
+    snprintf(slot->user_id, sizeof(slot->user_id), "%s", user_id);
+    snprintf(slot->username, sizeof(slot->username), "%s", username);
+    snprintf(slot->full_name, sizeof(slot->full_name), "%s", full_name ? full_name : username);
+    slot->role = role;
+    slot->socket_fd = -1;
+    slot->room_id = room_id;
+    slot->exam_status = EXAM_ACTIVE;
+    slot->remaining_sec = remaining_sec > 0 ? remaining_sec : 0;
+    slot->paused = 1;
+    slot->disconnect_count = disconnect_count;
+    slot->disconnected_at = now;
+    slot->last_active_time = now;
+    slot->total_questions = total_questions;
+    for (int i = 0; i < total_questions; ++i) {
+        slot->question_ids[i] = question_ids ? question_ids[i] : 0;
+        slot->answers[i] = answers ? answers[i] : 0;
+        slot->correct_opts[i] = correct_opts ? correct_opts[i] : 0;
+    }
     return slot;
 }
 
@@ -200,4 +288,23 @@ void session_registry_remove(SessionRegistry *reg, UserSession *session) {
 void session_registry_remove_by_fd(SessionRegistry *reg, int fd, uint64_t gen) {
     UserSession *s = session_registry_find_by_fd(reg, fd, gen);
     if (s) session_registry_remove(reg, s);
+}
+
+int session_update_answer(UserSession *s, int q_index_1based, char option) {
+    if (!s || !s->active || s->exam_status != EXAM_ACTIVE || s->paused) return -1;
+    if (q_index_1based < 1 || q_index_1based > s->total_questions) return -1;
+    if (option != 0 && option != '-' && (option < 'A' || option > 'D')) return -1;
+    s->answers[q_index_1based - 1] = (option == '-') ? 0 : option;
+    s->dirty = 1;
+    return 0;
+}
+
+int session_grade_answers(const UserSession *s, int *correct_out) {
+    if (!s || s->total_questions <= 0) return -1;
+    int correct = 0;
+    for (int i = 0; i < s->total_questions; ++i) {
+        if (s->answers[i] && s->answers[i] == s->correct_opts[i]) ++correct;
+    }
+    if (correct_out) *correct_out = correct;
+    return correct;
 }

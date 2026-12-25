@@ -2,6 +2,9 @@
 #include "ui_dashboard.h"
 #include "ui_forms.h"
 #include "ui_room_rpc.h"
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 
 typedef struct {
     GtkStack *flow, *tabs;
@@ -356,25 +359,50 @@ static void destroy_live_student(GtkWidget *widget, gpointer data) {
     g_free(ui);
 }
 
+static void read_history(LiveStudent *ui, const GString *history) {
+    const char *next = history->str, *end = next + history->len;
+    if (history->len < 4 || strcmp(next, "0")) return;
+    next += 2;
+    unsigned rows = (unsigned)g_ascii_strtoull(next, NULL, 10);
+    next += strlen(next) + 1;
+    if (rows > 50) return;
+    g_array_set_size(ui->results, 0);
+    for (unsigned i = 0; i < rows; ++i) {
+        const char *fields[6];
+        for (unsigned j = 0; j < G_N_ELEMENTS(fields); ++j) {
+            if (next >= end) return;
+            fields[j] = next;
+            next += strlen(next) + 1;
+        }
+        UiStudentResult result = {g_strdup(fields[0]), g_strdup(fields[2]), !strcmp(fields[1], "PRACTICE"),
+            (unsigned)g_ascii_strtoull(fields[3], NULL, 10), (unsigned)g_ascii_strtoull(fields[4], NULL, 10),
+            g_ascii_strtod(fields[5], NULL)};
+        g_array_append_val(ui->results, result);
+    }
+}
+
+static void reload_student_history(gpointer data) {
+    LiveStudent *ui = data;
+    GString *request = g_string_new(NULL), *history = g_string_new(NULL);
+    const char *error = ui_room_rpc(GTK_WIDGET(ui->flow), ui->session, REQ_VIEW_HISTORY, RES_VIEW_HISTORY, request, history);
+    if (!error) {
+        read_history(ui, history);
+        GtkWidget *old = gtk_bin_get_child(GTK_BIN(ui->history));
+        if (old) gtk_widget_destroy(old);
+        gtk_container_add(GTK_CONTAINER(ui->history),
+            create_history_page((const UiStudentResult *)ui->results->data, ui->results->len));
+        gtk_widget_show_all(ui->history);
+    }
+    g_string_free(request, TRUE);
+    g_string_free(history, TRUE);
+}
+
 GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms, const GString *history) {
     LiveStudent *ui = g_new0(LiveStudent, 1);
     ui->session = session;
     ui->results = g_array_new(FALSE, FALSE, sizeof(UiStudentResult));
     g_array_set_clear_func(ui->results, clear_student_result);
-    const char *next = history->str, *end = next + history->len;
-    while (next < end) {
-        const char *fields[8];
-        unsigned count = 0;
-        while (count < G_N_ELEMENTS(fields) && next < end) {
-            fields[count++] = next;
-            next += strlen(next) + 1;
-        }
-        if (count != G_N_ELEMENTS(fields)) break;
-        UiStudentResult result = {g_strdup(fields[1]), g_strdup(fields[3]), FALSE,
-            (unsigned)g_ascii_strtoull(fields[4], NULL, 10), (unsigned)g_ascii_strtoull(fields[5], NULL, 10),
-            g_ascii_strtod(fields[6], NULL)};
-        g_array_prepend_val(ui->results, result);
-    }
+    read_history(ui, history);
     ui->flow = GTK_STACK(gtk_stack_new());
     GtkWidget *dashboard = ui_dashboard_create("Sinh viên", FALSE, &ui->tabs);
     gtk_widget_set_name(GTK_WIDGET(ui->tabs), "student-pages");
@@ -396,6 +424,9 @@ GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms
     gtk_container_add(GTK_CONTAINER(ui->history),
         create_history_page((const UiStudentResult *)ui->results->data, ui->results->len));
     ui_dashboard_add_page(ui->tabs, ui->history, "history", "Lịch sử kết quả");
+    ui_dashboard_add_page(ui->tabs,
+        ui_practice_launcher_create(session, ui->flow, dashboard, reload_student_history, ui),
+        "practice", "Luyện tập");
     g_signal_connect(ui->flow, "destroy", G_CALLBACK(destroy_live_student), ui);
     return GTK_WIDGET(ui->flow);
 }
@@ -529,4 +560,305 @@ GtkWidget *ui_student_preview_for(const char *student) {
 
 GtkWidget *ui_student_preview_create(void) {
     return ui_student_preview_for("Sinh viên mẫu");
+}
+
+typedef struct {
+    ClientSession *session;
+    GtkStack *flow;
+    GtkWidget *dashboard;
+    GtkWidget *stage;
+    GtkComboBoxText *subject_combo;
+    GtkComboBoxText *diff_combo;
+    GtkComboBoxText *count_combo;
+    GtkSpinButton *duration_spin;
+    GtkWidget *start_btn;
+    GtkLabel *status;
+    GArray *subject_codes;
+    UiExamBackFunc on_after_practice;
+    gpointer back_data;
+    gint refs;
+    gboolean closed;
+    gboolean busy;
+} LivePracticeUi;
+
+static void release_practice_ui(LivePracticeUi *ui) {
+    if (g_atomic_int_dec_and_test(&ui->refs)) {
+        if (ui->subject_codes) {
+            for (guint i = 0; i < ui->subject_codes->len; ++i)
+                g_free(g_array_index(ui->subject_codes, char *, i));
+            g_array_unref(ui->subject_codes);
+        }
+        g_free(ui);
+    }
+}
+
+static void on_practice_ui_destroy(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    LivePracticeUi *ui = data;
+    ui->closed = TRUE;
+    release_practice_ui(ui);
+}
+
+static void on_live_exam_back(gpointer data) {
+    LivePracticeUi *ui = data;
+    if (ui->closed) return;
+    GtkWidget *old = ui->stage;
+    ui->stage = NULL;
+    gtk_stack_set_visible_child(ui->flow, ui->dashboard);
+    if (old) gtk_widget_destroy(old);
+    if (ui->on_after_practice) ui->on_after_practice(ui->back_data);
+}
+
+typedef struct {
+    LivePracticeUi *ui;
+    uint8_t opcode;
+    char *fields[5];
+    size_t field_count;
+    char *subject_label;
+    uint8_t res_opcode;
+    char *res_payload;
+    size_t res_len;
+    int net_rc;
+} PracticeNetJob;
+
+static void free_practice_net_job(gpointer data) {
+    PracticeNetJob *job = data;
+    release_practice_ui(job->ui);
+    for (size_t i = 0; i < 5; ++i) g_free(job->fields[i]);
+    g_free(job->subject_label);
+    g_free(job->res_payload);
+    g_free(job);
+}
+
+static gboolean finish_practice_net_job(gpointer data) {
+    PracticeNetJob *job = data;
+    LivePracticeUi *ui = job->ui;
+    if (ui->closed) return G_SOURCE_REMOVE;
+    ui->busy = FALSE;
+    if (ui->start_btn) gtk_widget_set_sensitive(ui->start_btn, TRUE);
+
+    if (job->net_rc != 0 || job->res_opcode == RES_ERROR) {
+        const char *msg = job->net_rc != 0 ? "Không kết nối được máy chủ."
+            : (!g_strcmp0(job->res_payload, "DB_DISABLED") ? "Máy chủ đang chạy chế độ --no-db."
+               : (job->res_payload && *job->res_payload ? job->res_payload : "Lỗi máy chủ."));
+        gtk_label_set_text(ui->status, msg);
+        return G_SOURCE_REMOVE;
+    }
+
+    if (job->field_count == 2 && !g_strcmp0(job->fields[1], "LIST_SUBJECTS") &&
+        job->res_opcode == RES_PRACTICE) {
+        enum { HEADER_F = 2, ROW_F = 3, MAX_ROWS = 100 };
+        char *scratch = g_malloc0(MAX_PAYLOAD_SIZE + 1);
+        const char **f = g_new0(const char *, HEADER_F + MAX_ROWS * ROW_F);
+        size_t count = 0;
+        if (protocol_unpack_fields((const uint8_t *)job->res_payload, job->res_len,
+                                   scratch, MAX_PAYLOAD_SIZE + 1, f,
+                                   HEADER_F + MAX_ROWS * ROW_F, &count) == 0 &&
+            count >= HEADER_F && !g_strcmp0(f[0], "SUBJECTS")) {
+            gtk_combo_box_text_remove_all(ui->subject_combo);
+            for (guint i = 0; i < ui->subject_codes->len; ++i)
+                g_free(g_array_index(ui->subject_codes, char *, i));
+            g_array_set_size(ui->subject_codes, 0);
+            int nrows = atoi(f[1]);
+            if (nrows < 0) nrows = 0;
+            if ((size_t)(HEADER_F + nrows * ROW_F) > count) nrows = (int)((count - HEADER_F) / ROW_F);
+            for (int i = 0; i < nrows; ++i) {
+                const char *code = f[HEADER_F + i * ROW_F + 0];
+                const char *name = f[HEADER_F + i * ROW_F + 1];
+                const char *qcnt = f[HEADER_F + i * ROW_F + 2];
+                char *code_copy = g_strdup(code);
+                g_array_append_val(ui->subject_codes, code_copy);
+                char *label = g_strdup_printf("%s · %s (%s câu PRACTICE đã duyệt)", code, name, qcnt);
+                gtk_combo_box_text_append_text(ui->subject_combo, label);
+                g_free(label);
+            }
+            if (nrows > 0) {
+                gtk_combo_box_set_active(GTK_COMBO_BOX(ui->subject_combo), 0);
+                gtk_label_set_text(ui->status, "Sẵn sàng luyện tập. Câu hỏi được chọn từ ngân hàng APPROVED (PRACTICE).");
+            } else {
+                gtk_label_set_text(ui->status, "Chưa có môn học nào trong cơ sở dữ liệu.");
+            }
+        }
+        g_free(f);
+        g_free(scratch);
+        return G_SOURCE_REMOVE;
+    }
+
+    if (job->res_opcode == RES_PRACTICE) {
+        enum { HEADER_F = 3, ROW_F = 6, MAX_ROWS = 30 };
+        char *scratch = g_malloc0(MAX_PAYLOAD_SIZE + 1);
+        const char **f = g_new0(const char *, HEADER_F + MAX_ROWS * ROW_F);
+        size_t count = 0;
+        if (protocol_unpack_fields((const uint8_t *)job->res_payload, job->res_len,
+                                   scratch, MAX_PAYLOAD_SIZE + 1, f,
+                                   HEADER_F + MAX_ROWS * ROW_F, &count) == 0 && count >= 2) {
+            if (!g_strcmp0(f[0], "0") && count >= HEADER_F) {
+                unsigned dur_sec = (unsigned)atoi(f[1]);
+                unsigned qcnt = (unsigned)atoi(f[2]);
+                if (qcnt > MAX_ROWS) qcnt = MAX_ROWS;
+                if ((size_t)(HEADER_F + qcnt * ROW_F) > count)
+                    qcnt = (unsigned)((count - HEADER_F) / ROW_F);
+                if (qcnt > 0) {
+                    LiveExamQuestion *items = g_new0(LiveExamQuestion, qcnt);
+                    for (unsigned i = 0; i < qcnt; ++i) {
+                        const char **q = &f[HEADER_F + i * ROW_F];
+                        items[i].id = atoi(q[0]);
+                        items[i].prompt = (char *)q[1];
+                        items[i].options[0] = (char *)q[2];
+                        items[i].options[1] = (char *)q[3];
+                        items[i].options[2] = (char *)q[4];
+                        items[i].options[3] = (char *)q[5];
+                    }
+                    GtkWidget *old = ui->stage;
+                    char *title = g_strdup_printf("Luyện tập · %s",
+                                                  job->subject_label ? job->subject_label : "");
+                    ui->stage = ui_practice_exam_create(ui->session, title, 0, dur_sec,
+                                                    items, qcnt, on_live_exam_back, ui);
+                    g_free(title);
+                    g_free(items);
+                    gtk_container_add(GTK_CONTAINER(ui->flow), ui->stage);
+                    gtk_widget_show_all(ui->stage);
+                    gtk_stack_set_visible_child(ui->flow, ui->stage);
+                    if (old) gtk_widget_destroy(old);
+                    gtk_label_set_text(ui->status, "");
+                }
+            } else if (!g_strcmp0(f[1], "NO_PRACTICE_QUESTIONS")) {
+                gtk_label_set_text(ui->status, "Chưa có câu hỏi PRACTICE đã được ADMIN duyệt cho môn/độ khó này.");
+            } else {
+                gtk_label_set_text(ui->status, f[1] ? f[1] : "Không khởi tạo được đề luyện tập.");
+            }
+        }
+        g_free(f);
+        g_free(scratch);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void *practice_net_worker(void *data) {
+    PracticeNetJob *job = data;
+    const char *f[5];
+    for (size_t i = 0; i < job->field_count; ++i) f[i] = job->fields[i];
+    job->res_payload = g_malloc0(MAX_PAYLOAD_SIZE + 1);
+    job->net_rc = client_session_request(job->ui->session, job->opcode, f, job->field_count,
+                                         &job->res_opcode, job->res_payload,
+                                         MAX_PAYLOAD_SIZE + 1, &job->res_len);
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, finish_practice_net_job, job, free_practice_net_job);
+    return NULL;
+}
+
+static void submit_practice_job(LivePracticeUi *ui, const char *const *fields, size_t count,
+                                const char *subject_label, const char *loading_msg) {
+    if (!ui || !ui->session || ui->busy || count > 5) return;
+    PracticeNetJob *job = g_new0(PracticeNetJob, 1);
+    job->ui = ui;
+    job->opcode = REQ_PRACTICE;
+    job->field_count = count;
+    for (size_t i = 0; i < count; ++i) job->fields[i] = g_strdup(fields[i] ? fields[i] : "");
+    job->subject_label = g_strdup(subject_label);
+    g_atomic_int_inc(&ui->refs);
+    ui->busy = TRUE;
+    if (ui->start_btn) gtk_widget_set_sensitive(ui->start_btn, FALSE);
+    gtk_label_set_text(ui->status, loading_msg);
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, practice_net_worker, job) != 0) {
+        ui->busy = FALSE;
+        if (ui->start_btn) gtk_widget_set_sensitive(ui->start_btn, TRUE);
+        gtk_label_set_text(ui->status, "Không thể tạo luồng mạng.");
+        free_practice_net_job(job);
+    } else {
+        pthread_detach(worker);
+    }
+}
+
+static void on_live_practice_start(GtkButton *button, gpointer data) {
+    (void)button;
+    LivePracticeUi *ui = data;
+    int idx = gtk_combo_box_get_active(GTK_COMBO_BOX(ui->subject_combo));
+    if (idx < 0 || (guint)idx >= ui->subject_codes->len) {
+        gtk_label_set_text(ui->status, "Hãy chọn môn học trước.");
+        return;
+    }
+    const char *code = g_array_index(ui->subject_codes, char *, (guint)idx);
+    int diff = gtk_combo_box_get_active(GTK_COMBO_BOX(ui->diff_combo));
+    int num_q = 10 * (1 + gtk_combo_box_get_active(GTK_COMBO_BOX(ui->count_combo)));
+    int dur_min = gtk_spin_button_get_value_as_int(ui->duration_spin);
+    char diff_s[8], num_s[8], dur_s[8];
+    g_snprintf(diff_s, sizeof(diff_s), "%d", diff);
+    g_snprintf(num_s, sizeof(num_s), "%d", num_q);
+    g_snprintf(dur_s, sizeof(dur_s), "%d", dur_min);
+    const char *fields[] = {ui->session->token, code, diff_s, num_s, dur_s};
+    submit_practice_job(ui, fields, 5, code, "Đang tạo đề luyện tập từ Supabase...");
+}
+
+static void load_practice_subjects(GtkWidget *page, gpointer data) {
+    (void)page;
+    LivePracticeUi *ui = data;
+    if (ui->busy || ui->subject_codes->len) return;
+    const char *fields[] = {ui->session->token, "LIST_SUBJECTS"};
+    submit_practice_job(ui, fields, 2, NULL, "Đang tải danh mục môn học...");
+}
+
+GtkWidget *ui_practice_launcher_create(ClientSession *session, GtkStack *flow,
+                                       GtkWidget *dashboard, UiExamBackFunc on_after_practice,
+                                       gpointer back_data) {
+    LivePracticeUi *ui = g_new0(LivePracticeUi, 1);
+    ui->refs = 1;
+    ui->session = session;
+    ui->flow = flow;
+    ui->dashboard = dashboard;
+    ui->on_after_practice = on_after_practice;
+    ui->back_data = back_data;
+    ui->subject_codes = g_array_new(FALSE, FALSE, sizeof(char *));
+
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_box_pack_start(GTK_BOX(page), ui_dashboard_label("Luyện tập", "page-title"), FALSE, FALSE, 0);
+    GtkWidget *card = ui_dashboard_card();
+    gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label("Cấu hình đề luyện tập", "card-title"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label(
+        "Chỉ chọn câu hỏi APPROVED có mục đích PRACTICE. Điểm, đáp án và giải thích hiển thị sau khi nộp.",
+        "muted"), FALSE, FALSE, 0);
+
+    GtkGrid *grid = GTK_GRID(gtk_grid_new());
+    gtk_grid_set_row_spacing(grid, 8);
+    gtk_grid_set_column_spacing(grid, 14);
+    ui->subject_combo = GTK_COMBO_BOX_TEXT(gtk_combo_box_text_new());
+    ui->diff_combo = GTK_COMBO_BOX_TEXT(gtk_combo_box_text_new());
+    ui->count_combo = GTK_COMBO_BOX_TEXT(gtk_combo_box_text_new());
+    ui->duration_spin = GTK_SPIN_BUTTON(gtk_spin_button_new_with_range(5, 120, 5));
+    gtk_spin_button_set_value(ui->duration_spin, 20);
+    const char *levels[] = {"Trộn độ khó", "Dễ", "Trung bình", "Khó"};
+    const char *sizes[] = {"10 câu", "20 câu", "30 câu"};
+    for (size_t i = 0; i < G_N_ELEMENTS(levels); ++i)
+        gtk_combo_box_text_append_text(ui->diff_combo, levels[i]);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(ui->diff_combo), 0);
+    for (size_t i = 0; i < G_N_ELEMENTS(sizes); ++i)
+        gtk_combo_box_text_append_text(ui->count_combo, sizes[i]);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(ui->count_combo), 0);
+
+    gtk_grid_attach(grid, ui_dashboard_label("Môn học", "muted"), 0, 0, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(ui->subject_combo), 1, 0, 1, 1);
+    gtk_grid_attach(grid, ui_dashboard_label("Độ khó", "muted"), 0, 1, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(ui->diff_combo), 1, 1, 1, 1);
+    gtk_grid_attach(grid, ui_dashboard_label("Số câu", "muted"), 0, 2, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(ui->count_combo), 1, 2, 1, 1);
+    gtk_grid_attach(grid, ui_dashboard_label("Thời gian (phút)", "muted"), 0, 3, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(ui->duration_spin), 1, 3, 1, 1);
+    gtk_box_pack_start(GTK_BOX(card), GTK_WIDGET(grid), FALSE, FALSE, 4);
+
+    ui->start_btn = gtk_button_new_with_label("Bắt đầu luyện tập");
+    gtk_widget_set_name(ui->start_btn, "live-practice-start");
+    gtk_widget_set_halign(ui->start_btn, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(ui->start_btn), GTK_STYLE_CLASS_SUGGESTED_ACTION);
+    g_signal_connect(ui->start_btn, "clicked", G_CALLBACK(on_live_practice_start), ui);
+    gtk_box_pack_start(GTK_BOX(card), ui->start_btn, FALSE, FALSE, 4);
+
+    ui->status = GTK_LABEL(ui_dashboard_label("", "muted"));
+    gtk_label_set_line_wrap(ui->status, TRUE);
+    gtk_label_set_xalign(ui->status, 0);
+    gtk_box_pack_start(GTK_BOX(card), GTK_WIDGET(ui->status), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), card, FALSE, FALSE, 0);
+    g_signal_connect(page, "destroy", G_CALLBACK(on_practice_ui_destroy), ui);
+
+    g_signal_connect(page, "map", G_CALLBACK(load_practice_subjects), ui);
+    return page;
 }

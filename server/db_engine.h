@@ -19,8 +19,12 @@ typedef enum {
     DB_JOB_ADM_CREATE_USER = 6, /* ADMIN tạo tài khoản mới (TEACHER/STUDENT/ADMIN) */
     DB_JOB_ADM_UPDATE_USER = 7, /* ADMIN khóa/mở khóa hoặc đổi vai trò trong transaction */
     DB_JOB_ADM_RESET_PWD = 8,   /* ADMIN đặt lại mật khẩu tạm */
-    DB_JOB_ROOM = 9,
-    DB_JOB_EXAM = 10
+    DB_JOB_LIST_SUBJECTS = 9,   /* Lấy danh mục môn học kèm số câu PRACTICE đã duyệt */
+    DB_JOB_START_PRACTICE = 10, /* Bốc câu hỏi APPROVED loại PRACTICE ngẫu nhiên cho phiên luyện tập */
+    DB_JOB_SUBMIT_PRACTICE = 11,/* Lưu kết quả luyện tập / auto-submit vào exam_results và lấy giải thích */
+    DB_JOB_VIEW_HISTORY = 12,   /* Lấy lịch sử điểm và bài nộp của người dùng */
+    DB_JOB_ROOM = 13,
+    DB_JOB_EXAM = 14
 } DbJobType;
 
 /* Công việc đẩy vào hàng đợi để luồng DB xử lý; mang kèm client_fd + generation để đối chiếu khi trả kết quả. */
@@ -31,6 +35,8 @@ typedef struct {
     uint32_t seq_id;
     uint8_t opcode;
     uint64_t epoch;       /* Mốc phiên bản quản trị lúc gửi job để phát hiện login cũ sau cập nhật/khóa */
+    char client_ip[46];
+    char actor_name[64];
     char *payload;
     size_t payload_len;
     char room_user_id[37];
@@ -49,6 +55,8 @@ typedef struct {
     uint8_t opcode;
     uint64_t epoch;
     int ok;
+    char client_ip[46];
+    char actor_name[64];
     long exam_room;
     char exam_token[33];
     const char *exam_error;
