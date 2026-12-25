@@ -2,6 +2,7 @@
 #include "auth_session.h"
 #include "db_engine.h"
 #include "exam_manager.h"
+#include "exam_rpc.h"
 #include "logger.h"
 #include "network_engine.h"
 #include "protocol.h"
@@ -17,7 +18,6 @@ typedef struct {
     DbEngine *db;
     SessionRegistry sessions;
     uint64_t auth_epoch; /* Tăng mỗi khi ADMIN khóa/đổi vai trò/reset mật khẩu để vô hiệu hóa login cũ đang chờ DB. */
-    time_t last_snapshot_at;
 } ServerApp;
 
 static int send_error(NetworkServer *srv, int fd, uint64_t gen, uint32_t seq, const char *code) {
@@ -112,24 +112,6 @@ static void build_exam_json_and_csv(const UserSession *s, char *q_ids_json, size
     if (ans_csv && acsv_cap) ans_csv[sp] = '\0';
 }
 
-static void submit_session_snapshot(ServerApp *app, UserSession *s) {
-    if (!app->db || !s || !s->active || s->exam_status != EXAM_ACTIVE || s->room_id <= 0) return;
-    char qj[2048] = {0}, aj[2048] = {0};
-    build_exam_json_and_csv(s, qj, sizeof(qj), aj, sizeof(aj), NULL, 0, NULL, 0);
-    char room_s[32], rem_s[16], paused_s[4], disc_s[16];
-    snprintf(room_s, sizeof(room_s), "%ld", s->room_id);
-    snprintf(rem_s, sizeof(rem_s), "%d", session_remaining(s, time(NULL)));
-    snprintf(paused_s, sizeof(paused_s), "%d", s->paused ? 1 : 0);
-    snprintf(disc_s, sizeof(disc_s), "%d", s->disconnect_count);
-    const char *f[9] = {s->token, s->user_id, room_s, qj, aj, "{}", rem_s, paused_s, disc_s};
-    char buf[4096];
-    size_t len = 0;
-    if (protocol_pack_fields(buf, sizeof(buf), f, 9, &len) == 0) {
-        DbJob job = { .type = DB_JOB_SAVE_SNAPSHOT, .client_fd = -1, .payload = buf, .payload_len = len };
-        if (db_engine_submit(app->db, &job) == 0) s->dirty = 0;
-    }
-}
-
 static void submit_exam_grade(ServerApp *app, NetworkServer *srv, UserSession *s,
                               const char *ip, uint32_t seq, int is_auto) {
     if (!s || s->exam_status != EXAM_ACTIVE) return;
@@ -161,15 +143,6 @@ static void submit_exam_grade(ServerApp *app, NetworkServer *srv, UserSession *s
                        "OK", s->username, ip, submit_detail);
 
     if (app->db) {
-        if (s->room_id > 0) {
-            const char *df[1] = {s->token};
-            char dbuf[128];
-            size_t dlen = 0;
-            if (protocol_pack_fields(dbuf, sizeof(dbuf), df, 1, &dlen) == 0) {
-                DbJob djob = { .type = DB_JOB_DELETE_SNAPSHOT, .client_fd = -1, .payload = dbuf, .payload_len = dlen };
-                db_engine_submit(app->db, &djob);
-            }
-        }
         int reply_fd = (is_auto || !srv) ? -1 : s->socket_fd;
         uint64_t reply_gen = (is_auto || !srv) ? 0 : s->socket_gen;
         const char *jf[12] = {
@@ -204,6 +177,16 @@ static void submit_exam_grade(ServerApp *app, NetworkServer *srv, UserSession *s
 
 static void revoke_user_connections(ServerApp *app, NetworkServer *srv, const char *user_id) {
     if (!user_id || !*user_id) return;
+    for (size_t i = 0; i < MAX_SESSIONS; ++i) {
+        UserSession *s = &app->sessions.items[i];
+        if (!s->active || !s->paper || strcmp(s->user_id,user_id) ||
+            s->exam_status == EXAM_SUBMITTED) continue;
+        if (s->exam_status == EXAM_ACTIVE) s->remaining_sec = session_remaining(s,time(NULL));
+        s->exam_status = EXAM_SUBMITTING;
+        s->submit_reason = "SESSION_REVOKED";
+        if (s->socket_fd >= 0) network_close_client(srv,s->socket_fd,s->socket_gen);
+        s->socket_fd = -1;
+    }
     int fds[MAX_SESSIONS];
     uint64_t gens[MAX_SESSIONS];
     size_t n = session_registry_revoke_user(&app->sessions, user_id, fds, gens, MAX_SESSIONS);
@@ -430,6 +413,8 @@ static int handle_reconnect(ServerApp *app, NetworkServer *srv, int fd, uint64_t
     time_t now = time(NULL);
     UserSession *sess = session_registry_find_by_token(&app->sessions, token);
     if (sess) {
+        if (sess->room_id != 0 || sess->pending)
+            return send_error(srv, fd, gen, seq, "RECONNECT_DENIED");
         if (sess->socket_fd >= 0) {
             audit_log_both(app, ip, sess->username, "RECONNECT", "FAIL", "ALREADY_CONNECTED");
             return send_error(srv, fd, gen, seq, "INVALID_STATE");
@@ -480,10 +465,7 @@ static int handle_reconnect(ServerApp *app, NetworkServer *srv, int fd, uint64_t
         return network_send_packet(srv, fd, gen, RES_RECONNECT, seq, out, out_len);
     }
 
-    if (!app->db) return send_error(srv, fd, gen, seq, "DB_DISABLED");
-    const char *job_f[2] = {ip, token};
-    return submit_packed_job(app, srv, fd, gen, seq, REQ_RECONNECT, DB_JOB_LOAD_SNAPSHOT,
-                             ip, "", job_f, 2);
+    return send_error(srv, fd, gen, seq, "RECONNECT_DENIED");
 }
 
 static int handle_practice(ServerApp *app, NetworkServer *srv, UserSession *sess,
@@ -504,13 +486,15 @@ static int handle_practice(ServerApp *app, NetworkServer *srv, UserSession *sess
         audit_log_both(app, ip, sess->username, "START_PRACTICE", "FAIL", "INVALID_PAYLOAD");
         return send_error(srv, sess->socket_fd, sess->socket_gen, seq, "INVALID_PAYLOAD");
     }
-    if (sess->exam_status == EXAM_ACTIVE) {
+    if (sess->exam_status == EXAM_ACTIVE || sess->pending || (sess->room_id && sess->exam_status != EXAM_SUBMITTED)) {
         audit_log_both(app, ip, sess->username, "START_PRACTICE", "FAIL", "INVALID_STATE");
         return send_error(srv, sess->socket_fd, sess->socket_gen, seq, "INVALID_STATE");
     }
     const char *job_f[4] = {f[1], f[2], f[3], f[4]};
-    return submit_packed_job(app, srv, sess->socket_fd, sess->socket_gen, seq,
-                             REQ_PRACTICE, DB_JOB_START_PRACTICE, ip, sess->username, job_f, 4);
+    int rc = submit_packed_job(app, srv, sess->socket_fd, sess->socket_gen, seq,
+                               REQ_PRACTICE, DB_JOB_START_PRACTICE, ip, sess->username, job_f, 4);
+    if (!rc) sess->pending = REQ_PRACTICE;
+    return rc;
 }
 
 static int handle_update_ans(ServerApp *app, NetworkServer *srv, UserSession *sess,
@@ -520,14 +504,14 @@ static int handle_update_ans(ServerApp *app, NetworkServer *srv, UserSession *se
     size_t count = 0;
     /* Payload: token | room_id | q_index | selected_option */
     if (protocol_unpack_fields(payload, len, scratch, sizeof(scratch), f, 4, &count) != 0 || count != 4) {
-        audit_log_both(app, ip, sess->username, "UPDATE_ANS", "FAIL", "INVALID_PAYLOAD");
+        audit_log_both(app, ip, sess->username, "UPDATE_PRACTICE", "FAIL", "INVALID_PAYLOAD");
         return send_error(srv, sess->socket_fd, sess->socket_gen, seq, "INVALID_PAYLOAD");
     }
     long room_id = strtol(f[1], NULL, 10);
     int q_idx = atoi(f[2]);
     char opt = f[3][0];
     if (room_id != sess->room_id || strlen(f[3]) != 1 || session_update_answer(sess, q_idx, opt) != 0) {
-        audit_log_both(app, ip, sess->username, "UPDATE_ANS", "FAIL", "INVALID_ANSWER");
+        audit_log_both(app, ip, sess->username, "UPDATE_PRACTICE", "FAIL", "INVALID_ANSWER");
         const char *bad[2] = {"1", "INVALID_ANSWER"};
         char out[64];
         size_t out_len = 0;
@@ -535,8 +519,8 @@ static int handle_update_ans(ServerApp *app, NetworkServer *srv, UserSession *se
         return network_send_packet(srv, sess->socket_fd, sess->socket_gen, RES_UPDATE_ANS, seq, out, out_len);
     }
     char detail[64];
-    snprintf(detail, sizeof(detail), "room=%ld q=%d ans=%c", room_id, q_idx, opt);
-    audit_log_both(app, ip, sess->username, "UPDATE_ANS", "OK", detail);
+    snprintf(detail, sizeof(detail), "room=%ld q=%d", room_id, q_idx);
+    audit_log_both(app, ip, sess->username, "UPDATE_PRACTICE", "OK", detail);
     const char *ok_f[2] = {"0", "OK"};
     char out[64];
     size_t out_len = 0;
@@ -608,6 +592,7 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     }
 
     UserSession *sess = session_registry_find_by_fd(&app->sessions, fd, gen);
+    RoomAudit audit = room_audit_context(sess, ip, h->opcode, h->seq_id);
     if (sess) sess->last_active_time = time(NULL);
 
     char tok[33] = {0};
@@ -619,27 +604,79 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     if (auth_check_request(h->opcode, sess, tok_ptr, &err_code) != 0) {
         char detail[128];
         snprintf(detail, sizeof(detail), "opcode=0x%02x err=%s", h->opcode, err_code);
-        audit_log_both(app, ip, sess ? sess->username : "", "ACCESS", "DENIED", detail);
+        if (audit.action) {
+            int wrong_token = sess && auth_can_execute(h->opcode, sess->role) &&
+                              (!tok_ptr || strcmp(tok_ptr, sess->token));
+            room_audit_error(app->db, &audit, wrong_token ? "INVALID_TOKEN" : err_code);
+        }
+        else audit_log_both(app, ip, sess ? sess->username : "", "ACCESS", "DENIED", detail);
         return send_error(srv, fd, gen, h->seq_id, err_code);
     }
 
     if (h->opcode == REQ_LOGOUT) {
         if (sess) {
+            if (sess->pending || (sess->paper && sess->exam_status != EXAM_SUBMITTED))
+                return send_error(srv, fd, gen, h->seq_id, "EXAM_IN_PROGRESS");
             audit_log_both(app, ip, sess->username, "LOGOUT", "OK", "User logged out");
             session_registry_remove(&app->sessions, sess);
         }
         return network_send_packet(srv, fd, gen, RES_PONG, h->seq_id, "LOGOUT_OK", 9);
     }
 
-    if (h->opcode == REQ_RECONNECT)
-        return handle_reconnect(app, srv, fd, gen, ip, h->seq_id, payload, h->payload_len);
+    if (h->opcode == REQ_RECONNECT) {
+        if (extract_leading_token(payload, h->payload_len, tok) != 0)
+            return send_error(srv, fd, gen, h->seq_id, "INVALID_PAYLOAD");
+        if (h->payload_len == 32 || (h->payload_len == 34 && !memcmp(payload + 32, "|0", 2)))
+            return handle_reconnect(app, srv, fd, gen, ip, h->seq_id, payload, h->payload_len);
+    }
 
-    if (h->opcode == REQ_UPDATE_ANS)
-        return handle_update_ans(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
-
-    if (!app->db) return send_error(srv, fd, gen, h->seq_id, "DB_DISABLED");
+    if (!app->db) {
+        room_audit_error(NULL, &audit, "DB_DISABLED");
+        return send_error(srv, fd, gen, h->seq_id, "DB_DISABLED");
+    }
+    if (sess && !sess->room_id && sess->exam_status == EXAM_ACTIVE) {
+        if (h->opcode == REQ_UPDATE_ANS)
+            return handle_update_ans(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
+        if (h->opcode == REQ_SUBMIT_EXAM)
+            return handle_submit_exam(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
+    }
 
     switch (h->opcode) {
+    case REQ_JOIN_ROOM:
+    case REQ_START_ROOM:
+    case REQ_ADM_CLOSE_ROOM:
+    case REQ_RECONNECT:
+    case ACK_EXAM_RCV:
+    case REQ_UPDATE_ANS:
+    case REQ_SUBMIT_EXAM:
+        if (!app->sessions.restored) {
+            room_audit_error(app->db, &audit, "RESTORING");
+            return send_error(srv,fd,gen,h->seq_id,"RESTORING");
+        }
+        return exam_request(srv,app->db,&app->sessions,sess,fd,gen,h,payload,&audit);
+    case REQ_LIST_ROOMS:
+    case REQ_VIEW_RESULTS:
+    case REQ_CREATE_ROOM:
+    case REQ_LIST_STUDENTS:
+    case REQ_ASSIGN_STUDENTS: {
+        size_t token_size = strlen(sess->token);
+        if ((h->payload_len <= token_size || payload[token_size] != '|') ||
+            memcmp(payload, sess->token, token_size)) {
+            room_audit_error(app->db, &audit, "INVALID_TOKEN");
+            return send_error(srv, fd, gen, h->seq_id, "INVALID_TOKEN");
+        }
+        DbJob job = {.type = DB_JOB_ROOM, .client_fd = fd, .client_generation = gen,
+            .seq_id = h->seq_id, .opcode = h->opcode, .room_role = sess->role,
+            .payload = (char *)payload + token_size + 1,
+            .payload_len = h->payload_len - token_size - 1};
+        job.audit = audit;
+        memcpy(job.room_user_id, sess->user_id, sizeof(job.room_user_id));
+        if (db_engine_submit(app->db, &job)) {
+            room_audit_error(app->db, &audit, "SERVER_BUSY");
+            return send_error(srv, fd, gen, h->seq_id, "SERVER_BUSY");
+        }
+        return 0;
+    }
     case REQ_REGISTER:
         return handle_register(app, srv, fd, gen, ip, h->seq_id, payload, h->payload_len);
     case REQ_LOGIN:
@@ -648,8 +685,6 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
         return handle_change_pwd(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
     case REQ_PRACTICE:
         return handle_practice(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
-    case REQ_SUBMIT_EXAM:
-        return handle_submit_exam(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
     case REQ_VIEW_HISTORY:
         return handle_view_history(app, srv, sess, ip, h->seq_id);
     case REQ_ADM_LIST_USERS:
@@ -671,17 +706,38 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
 
 static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user_data) {
     ServerApp *app = user_data;
+    if (res->type == DB_JOB_START_PRACTICE) {
+        UserSession *s = session_registry_find_by_fd(&app->sessions, res->client_fd, res->client_generation);
+        if (!s || s->pending != REQ_PRACTICE) return;
+        s->pending = 0;
+    }
+    if (res->type == DB_JOB_EXAM) {
+        exam_result(srv,app->db,&app->sessions,res);
+        return;
+    }
     if (res->type == DB_JOB_HEALTH) {
         const char *text = res->ok ? "DB_OK" : "DB_ERROR";
         network_send_packet(srv, res->client_fd, res->client_generation,
                             res->ok ? RES_PONG : RES_ERROR, res->seq_id, text, strlen(text));
         return;
     }
+    if (res->type == DB_JOB_ROOM && res->audit.action) {
+        if (!res->ok || !res->payload) room_audit_error(app->db, &res->audit, "DB_ERROR");
+        else if (res->opcode == RES_ERROR) room_audit_error(app->db, &res->audit, res->payload);
+        else room_audit_write(app->db, &res->audit, "OK", res->audit_detail);
+    }
     if (!res->ok || !res->payload) {
         char err_detail[48];
         snprintf(err_detail, sizeof(err_detail), "opcode=0x%02x DB_ERROR", res->opcode);
         audit_log_terminal("DB_JOB", "ERROR", res->actor_name, res->client_ip, err_detail);
         send_error(srv, res->client_fd, res->client_generation, res->seq_id, "DB_ERROR");
+        return;
+    }
+    if (res->type == DB_JOB_ROOM) {
+        if (session_registry_find_by_fd(&app->sessions, res->client_fd, res->client_generation)) {
+            network_send_packet(srv, res->client_fd, res->client_generation,
+                                res->opcode, res->seq_id, res->payload, res->payload_len);
+        }
         return;
     }
 
@@ -727,6 +783,19 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
             return;
         }
         UserRole role = (UserRole)atoi(f[3]);
+        UserSession *current = session_registry_find_by_fd(&app->sessions,res->client_fd,res->client_generation);
+        if (current && (current->pending || current->room_id)) {
+            send_error(srv,res->client_fd,res->client_generation,res->seq_id,"EXAM_IN_PROGRESS");
+            return;
+        }
+        for (size_t i = 0; i < MAX_SESSIONS; ++i) {
+            UserSession *other = &app->sessions.items[i];
+            if (other->active && other->room_id && !strcmp(other->user_id,f[1]) &&
+                other->exam_status != EXAM_SUBMITTED) {
+                send_error(srv,res->client_fd,res->client_generation,res->seq_id,"EXAM_IN_PROGRESS");
+                return;
+            }
+        }
         int must_change = atoi(f[4]) ? 1 : 0;
         char token[33];
         UserSession *sess = session_registry_create(&app->sessions, f[1], f[2], f[5], role, must_change,
@@ -748,6 +817,7 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
             network_close_client(srv, res->client_fd, res->client_generation);
             return;
         }
+        snprintf(sess->ip, sizeof(sess->ip), "%s", res->client_ip);
         audit_log_terminal("LOGIN", "OK", sess->username, res->client_ip, admin_role_to_str(role));
         return;
     }
@@ -913,6 +983,8 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
             return;
         }
         time_t now = time(NULL);
+        free(sess->paper);
+        sess->paper = NULL;
         sess->room_id = 0;
         sess->exam_status = EXAM_ACTIVE;
         sess->duration_sec = dur_sec;
@@ -978,120 +1050,36 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
         return;
     }
 
-    if (res->type == DB_JOB_LOAD_SNAPSHOT) {
-        if (!network_client_alive(srv, res->client_fd, res->client_generation)) return;
-        char scratch[4096];
-        const char *f[11];
-        size_t n = 0;
-        if (protocol_unpack_fields((const uint8_t *)res->payload, res->payload_len,
-                                   scratch, sizeof(scratch), f, 11, &n) != 0 ||
-            n < 2 || strcmp(f[0], "0") != 0 || n != 11) {
-            audit_log_both(app, res->client_ip, res->actor_name, "RECONNECT", "EXPIRED",
-                           n >= 2 ? f[1] : "SESSION_EXPIRED");
-            network_send_packet(srv, res->client_fd, res->client_generation,
-                                RES_RECONNECT, res->seq_id, res->payload, res->payload_len);
-            return;
-        }
-        /* Parse question_ids JSON array "[1,2,3]" and answers JSON object {"1":"A"}. */
-        int qids[100] = {0};
-        char ans[100] = {0};
-        int qcnt = 0;
-        const char *p = f[9];
-        while (*p && qcnt < 100) {
-            if (*p >= '0' && *p <= '9') {
-                qids[qcnt++] = atoi(p);
-                while (*p >= '0' && *p <= '9') ++p;
-            } else {
-                ++p;
-            }
-        }
-        for (int i = 0; i < qcnt; ++i) {
-            char key[24];
-            snprintf(key, sizeof(key), "\"%d\":\"", qids[i]);
-            const char *hit = strstr(f[10], key);
-            if (hit) {
-                char ch = hit[strlen(key)];
-                if (ch >= 'A' && ch <= 'D') ans[i] = ch;
-            }
-        }
-        time_t now = time(NULL);
-        UserSession *sess = session_registry_restore(&app->sessions, f[1], f[2], f[3], f[4],
-            admin_role_from_str(f[5]), strtol(f[6], NULL, 10), atoi(f[7]), atoi(f[8]),
-            qids, ans, NULL, qcnt, now);
-        if (!sess) {
-            audit_log_both(app, res->client_ip, f[2], "RECONNECT", "FAIL", "SERVER_BUSY");
-            send_error(srv, res->client_fd, res->client_generation, res->seq_id, "SERVER_BUSY");
-            return;
-        }
-        int rem = session_resume(sess, res->client_fd, now);
-        if (rem < 0) {
-            audit_log_both(app, res->client_ip, f[2], "RECONNECT", "EXPIRED", "SESSION_EXPIRED");
-            session_registry_remove(&app->sessions, sess);
-            const char *exp_f[2] = {"1", "SESSION_EXPIRED"};
-            char out[64];
-            size_t out_len = 0;
-            protocol_pack_fields(out, sizeof(out), exp_f, 2, &out_len);
-            network_send_packet(srv, res->client_fd, res->client_generation, RES_RECONNECT, res->seq_id, out, out_len);
-            return;
-        }
-        sess->socket_gen = res->client_generation;
-        char rem_s[16], ans_csv[512] = {0};
-        snprintf(rem_s, sizeof(rem_s), "%d", rem);
-        build_exam_json_and_csv(sess, NULL, 0, NULL, 0, NULL, 0, ans_csv, sizeof(ans_csv));
-        char detail[96];
-        snprintf(detail, sizeof(detail), "snapshot rem=%ds disc=%d", rem, sess->disconnect_count);
-        audit_log_both(app, res->client_ip, sess->username, "RECONNECT", "OK", detail);
-        const char *ok_f[4] = {"0", rem_s, f[6], ans_csv};
-        char out[1024];
-        size_t out_len = 0;
-        protocol_pack_fields(out, sizeof(out), ok_f, 4, &out_len);
-        network_send_packet(srv, res->client_fd, res->client_generation, RES_RECONNECT, res->seq_id, out, out_len);
-    }
 }
 
 static void app_on_disconnect(NetworkServer *srv, int fd, uint64_t gen,
                               const char *ip, void *user_data) {
+    (void)srv;
     ServerApp *app = user_data;
     UserSession *sess = session_registry_find_by_fd(&app->sessions, fd, gen);
     if (!sess) return;
-    time_t now = time(NULL);
-    if (sess->exam_status == EXAM_ACTIVE) {
-        int auto_due = session_freeze(sess, now);
-        char detail[96];
-        snprintf(detail, sizeof(detail), "rem=%ds disc=%d", sess->remaining_sec, sess->disconnect_count);
-        audit_log_both(app, ip, sess->username, "DISCONNECT_FROZEN", "OK", detail);
-        if (auto_due == 1) {
-            submit_exam_grade(app, srv, sess, ip, 0, 1);
-        } else if (sess->room_id > 0) {
-            submit_session_snapshot(app, sess);
-        }
-        return;
+    if (sess->pending == REQ_PRACTICE) sess->pending = 0;
+    if (sess->room_id || sess->pending || sess->paper) {
+        exam_disconnect(&app->sessions, sess);
+    } else if (sess->exam_status == EXAM_ACTIVE) {
+        session_freeze(sess, time(NULL));
+        audit_log_both(app, ip, sess->username, "DISCONNECT_FROZEN", "OK", "PRACTICE");
+    } else {
+        sess->socket_fd = -1;
+        sess->disconnected_at = time(NULL);
     }
-    /* Phiên chưa vào bài thi được giữ tối đa 300s chờ REQ_RECONNECT. */
-    sess->socket_fd = -1;
-    sess->disconnected_at = now;
 }
 
 static void app_on_tick(NetworkServer *srv, time_t now, void *user_data) {
     ServerApp *app = user_data;
-    int save_snapshots = difftime(now, app->last_snapshot_at) >= SNAPSHOT_INTERVAL_SEC;
-    if (save_snapshots) app->last_snapshot_at = now;
-
+    exam_tick(srv, app->db, &app->sessions, now);
     for (size_t i = 0; i < MAX_SESSIONS; ++i) {
         UserSession *s = &app->sessions.items[i];
-        if (!s->active) continue;
-        if (s->exam_status != EXAM_ACTIVE) {
-            if (s->socket_fd < 0 && difftime(now, s->disconnected_at) >= SESSION_TTL_SEC)
-                session_registry_remove(&app->sessions, s);
-            continue;
-        }
-        if (session_autosubmit_due(s, now)) {
-            submit_exam_grade(app, srv, s, "timer", 0, 1);
-            continue;
-        }
-        if (save_snapshots && s->dirty && s->room_id > 0) {
-            submit_session_snapshot(app, s);
-        }
+        if (!s->active || s->paper || s->room_id || s->pending) continue;
+        if (session_autosubmit_due(s, now)) submit_exam_grade(app, srv, s, s->ip, 0, 1);
+        if (s->exam_status != EXAM_ACTIVE && s->socket_fd < 0 &&
+            difftime(now, s->disconnected_at) >= SESSION_TTL_SEC)
+            session_registry_remove(&app->sessions, s);
     }
 }
 
@@ -1121,8 +1109,9 @@ int main(int argc, char **argv) {
     if (!no_db && !db) { logger_write("START", "ERROR", "DB workers could not start"); logger_close(); return 1; }
     logger_write("START", "OK", no_db ? "TCP smoke mode; no database" : "DB worker pool ready; connection verified on first DB job");
 
-    ServerApp app = { .db = db, .auth_epoch = 1, .last_snapshot_at = time(NULL) };
+    ServerApp app = { .db = db, .auth_epoch = 1 };
     session_registry_init(&app.sessions);
+    exam_tick(NULL,db,&app.sessions,time(NULL));
     NetworkCallbacks callbacks = {
         .on_packet = app_on_packet,
         .on_db_result = app_on_db_result,
@@ -1131,5 +1120,8 @@ int main(int argc, char **argv) {
         .user_data = &app
     };
     int rc = network_run_with_callbacks(host, port, db, &callbacks);
-    db_engine_stop(db); logger_close(); return rc;
+    db_engine_stop(db);
+    for (size_t i = 0; i < MAX_SESSIONS; ++i)
+        session_registry_remove(&app.sessions,&app.sessions.items[i]);
+    logger_close(); return rc;
 }

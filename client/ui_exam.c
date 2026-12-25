@@ -6,14 +6,6 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef struct {
-    int difficulty;
-    const char *prompt;
-    const char *options[4];
-    unsigned correct;
-    const char *explanation;
-} ExamQuestion;
-
 /* Difficulty 0 belongs to the official preview. Levels 1–3 belong to practice. */
 static const ExamQuestion questions[] = {
     {0, "Vì sao cần đóng khung thông điệp khi dùng TCP?", {"TCP giữ ranh giới gói", "TCP cung cấp dòng byte", "TCP chỉ gửi được chữ", "TCP luôn đóng socket sau khi gửi"}, 1, NULL},
@@ -70,6 +62,10 @@ typedef struct {
     UiExamBackFunc on_back;
     gpointer data;
     /* Trạng thái kết nối live tới server (NULL nếu đang chạy chế độ xem trước). */
+    ExamLink *link;
+    ClientPaper *paper;
+    double score;
+    unsigned elapsed;
     ClientSession *session;
     long room_id;
     LiveExamQuestion *live_items;
@@ -163,6 +159,7 @@ static void release_exam_ui(ExamUi *ui) {
         g_free(ui->items);
         g_free(ui->navigation);
         g_free(ui->title);
+        g_free(ui->paper);
         g_free(ui);
     }
 }
@@ -400,6 +397,10 @@ static void on_answer(GtkToggleButton *button, gpointer data) {
     int choice = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "option-index"));
     ui->answers[ui->current] = choice;
     show_question(ui);
+    if (ui->link) {
+        exam_link_answer(ui->link, ui->current + 1, 'A' + choice);
+        gtk_label_set_text(GTK_LABEL(ui->toggle), "Đang lưu đáp án…");
+    }
     if (ui->session && choice >= 0 && choice < 4) {
         char room_s[32], q_s[16], opt_s[2] = {(char)('A' + choice), '\0'};
         g_snprintf(room_s, sizeof(room_s), "%ld", ui->room_id);
@@ -426,8 +427,16 @@ static void show_score(ExamUi *ui) {
     gtk_container_foreach(GTK_CONTAINER(ui->result), destroy_child, NULL);
     GtkWidget *card = ui_dashboard_card();
     gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label("Kết quả bài làm", "page-title"), FALSE, FALSE, 0);
-    char *score = g_strdup_printf("%.2f/10  ·  Đúng %u/%u câu", 10.0 * ui->correct / ui->count, ui->correct, ui->count);
-    gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label(score, "stat-value"), FALSE, FALSE, 0);
+    double value = ui->paper ? ui->score : 10.0 * ui->correct / ui->count;
+    char *score = g_strdup_printf("%.2f/10  ·  Đúng %u/%u câu", value, ui->correct, ui->count);
+    GtkWidget *label = ui_dashboard_label(score, "stat-value");
+    gtk_widget_set_name(label, "exam-score");
+    gtk_box_pack_start(GTK_BOX(card), label, FALSE, FALSE, 0);
+    if (ui->paper) {
+        char *time = g_strdup_printf("Thời gian làm bài  %02u:%02u", ui->elapsed / 60, ui->elapsed % 60);
+        gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label(time, "muted"), FALSE, FALSE, 0);
+        g_free(time);
+    }
     g_free(score);
     gtk_box_pack_start(GTK_BOX(ui->result), card, FALSE, FALSE, 0);
     if (ui->practice) {
@@ -484,6 +493,12 @@ static void finish_exam(ExamUi *ui) {
         g_source_remove(ui->timer);
         ui->timer = 0;
     }
+    if (ui->link) {
+        ui->paused = TRUE;
+        show_question(ui);
+        gtk_label_set_text(GTK_LABEL(ui->toggle), "Đang chờ máy chủ chấm bài…");
+        return;
+    }
     for (unsigned i = 0; i < ui->count; ++i)
         ui->correct += ui->answers[i] == (int)ui->items[i]->correct;
     gtk_stack_set_visible_child_name(ui->pages, "result");
@@ -514,6 +529,7 @@ static gboolean update_remaining(ExamUi *ui, gint64 now) {
 
 static gboolean tick_exam(gpointer data) {
     ExamUi *ui = data;
+    if (ui->link && ui->paused) return G_SOURCE_CONTINUE;
     gint64 now = g_get_monotonic_time();
     if (ui->session && !ui->submitted) {
         if (!ui->paused && now - ui->last_ping_at >= 10 * G_TIME_SPAN_SECOND) {
@@ -556,18 +572,23 @@ static void on_toggle_connection(GtkButton *button, gpointer data) {
 
 static void on_submit(GtkButton *button, gpointer data) {
     ExamUi *ui = data;
+    GtkWidget *root = g_object_ref(ui->root);
     unsigned unanswered = 0;
     for (unsigned i = 0; i < ui->count; ++i)
         unanswered += ui->answers[i] < 0;
     char *message = unanswered ? g_strdup_printf("Bạn còn %u câu chưa trả lời.", unanswered)
                                : g_strdup("Bạn đã trả lời tất cả câu hỏi.");
-    if (ui_confirm(GTK_WIDGET(button), "Xác nhận nộp bài", message, "Nộp bài"))
+    if (ui_confirm(GTK_WIDGET(button), "Xác nhận nộp bài", message, "Nộp bài") &&
+        g_object_get_data(G_OBJECT(root), "exam-ui") && !ui->submitted && !ui->paused) {
+        if (ui->link) exam_link_submit(ui->link);
         finish_exam(ui);
+    }
     g_free(message);
+    g_object_unref(root);
 }
 
 static void on_exam_destroy(GtkWidget *widget, gpointer data) {
-    (void)widget;
+    g_object_set_data(G_OBJECT(widget), "exam-ui", NULL);
     ExamUi *ui = data;
     if (ui->timer) { g_source_remove(ui->timer); ui->timer = 0; }
     ui->closed = TRUE;
@@ -601,7 +622,7 @@ static GtkWidget *exam_content(ExamUi *ui, const char *student) {
     GtkWidget *identity = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
     gtk_box_pack_start(GTK_BOX(identity), ui_dashboard_label(ui->title, "dashboard-brand"), FALSE, FALSE, 0);
     char *subtitle = g_strdup_printf("%s  ·  %s%s", student, ui->practice ? "Luyện tập" : "Thi chính thức",
-                                     ui->session ? "" : "  ·  Dữ liệu mẫu");
+                                     ui->session || ui->paper ? "" : "  ·  Dữ liệu mẫu");
     gtk_box_pack_start(GTK_BOX(identity), ui_dashboard_label(subtitle, "preview-note"), FALSE, FALSE, 0);
     g_free(subtitle);
     gtk_box_pack_start(GTK_BOX(header), identity, TRUE, TRUE, 0);
@@ -654,7 +675,11 @@ static GtkWidget *exam_content(ExamUi *ui, const char *student) {
     gtk_box_pack_start(GTK_BOX(card), controls, FALSE, FALSE, 6);
     gtk_box_pack_start(GTK_BOX(row), card, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(body), row, FALSE, FALSE, 0);
-    if (ui->session) {
+    if (ui->link) {
+        ui->toggle = ui_dashboard_label("Đã nhận đề từ máy chủ", "muted");
+        gtk_widget_set_name(ui->toggle, "exam-save-status");
+        gtk_box_pack_start(GTK_BOX(body), ui->toggle, FALSE, FALSE, 0);
+    } else if (ui->session) {
         GtkWidget *net_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
         ui->reconnect_btn = gtk_button_new_with_label("Kết nối lại ngay");
         gtk_widget_set_no_show_all(ui->reconnect_btn, TRUE);
@@ -675,6 +700,8 @@ static GtkWidget *exam_content(ExamUi *ui, const char *student) {
     gtk_box_pack_start(GTK_BOX(page), scroll, TRUE, TRUE, 0);
     return page;
 }
+
+static GtkWidget *build_exam(ExamUi *ui, const char *student, unsigned seconds);
 
 GtkWidget *ui_exam_preview_create(const char *title, const char *student, unsigned minutes,
                                   gboolean practice, int difficulty, unsigned count,
@@ -706,6 +733,10 @@ GtkWidget *ui_exam_preview_create(const char *title, const char *student, unsign
         pool[selected] = pool[i];
         ui->answers[i] = -1;
     }
+    return build_exam(ui, student, minutes * 60);
+}
+
+static GtkWidget *build_exam(ExamUi *ui, const char *student, unsigned seconds) {
     ui->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     ui_dashboard_apply_style(ui->root);
     ui->pages = GTK_STACK(gtk_stack_new());
@@ -717,20 +748,63 @@ GtkWidget *ui_exam_preview_create(const char *title, const char *student, unsign
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_container_add(GTK_CONTAINER(scroll), ui->result);
     gtk_stack_add_named(ui->pages, scroll, "result");
-    ui->remaining = minutes * 60;
+    ui->remaining = seconds;
     ui->deadline = g_get_monotonic_time() + (gint64)ui->remaining * G_TIME_SPAN_SECOND;
     update_clock(ui);
     show_question(ui);
     ui->timer = g_timeout_add(200, tick_exam, ui);
     g_signal_connect(ui->root, "destroy", G_CALLBACK(on_exam_destroy), ui);
+    g_object_set_data(G_OBJECT(ui->root), "exam-ui", ui);
     return ui->root;
+}
+
+GtkWidget *ui_exam_live_create(const char *title, const char *student, ClientPaper *paper,
+                               ExamLink *link, UiExamBackFunc on_back, gpointer data) {
+    ExamUi *ui = g_new0(ExamUi, 1);
+    ui->title = g_strdup(title);
+    ui->refs = 1;
+    ui->link = link;
+    ui->paper = paper;
+    ui->count = paper->count;
+    ui->on_back = on_back;
+    ui->data = data;
+    ui->items = g_new(const ExamQuestion *, ui->count);
+    ui->answers = g_new(int, ui->count);
+    ui->navigation = g_new(GtkWidget *, ui->count);
+    for (unsigned i = 0; i < ui->count; ++i) {
+        ui->items[i] = &paper->questions[i];
+        ui->answers[i] = paper->answers[i];
+    }
+    return build_exam(ui, student, paper->seconds);
+}
+
+void ui_exam_live_event(GtkWidget *exam, const ExamEvent *event) {
+    ExamUi *ui = g_object_get_data(G_OBJECT(exam), "exam-ui");
+    if (event->type == EXAM_SAVED) {
+        if (!ui->submitted && !ui->paused) gtk_label_set_text(GTK_LABEL(ui->toggle), event->message);
+    } else if (event->type == EXAM_PAUSED || event->type == EXAM_COLLECTING) {
+        ui->paused = TRUE;
+        gtk_label_set_text(GTK_LABEL(ui->warning), event->message);
+        gtk_widget_show(ui->warning);
+        show_question(ui);
+    } else if (event->type == EXAM_SCORE) {
+        if (ui->timer) g_source_remove(ui->timer);
+        ui->timer = 0;
+        ui->submitted = TRUE;
+        ui->link = NULL;
+        ui->score = event->score;
+        ui->correct = event->correct;
+        ui->elapsed = event->elapsed;
+        gtk_stack_set_visible_child_name(ui->pages, "result");
+        show_score(ui);
+    }
 }
 
 GtkWidget *ui_exam_create(void) {
     return ui_exam_preview_create("Kiểm tra Lập trình mạng", "Sinh viên mẫu", 10, FALSE, 0, 5, NULL, NULL, NULL);
 }
 
-GtkWidget *ui_exam_live_create(ClientSession *session, const char *title, long room_id,
+GtkWidget *ui_practice_exam_create(ClientSession *session, const char *title, long room_id,
                                unsigned duration_sec, const LiveExamQuestion *items, size_t count,
                                UiExamBackFunc on_back, gpointer data) {
     if (!session || !items || count == 0)
@@ -753,23 +827,7 @@ GtkWidget *ui_exam_live_create(ClientSession *session, const char *title, long r
         for (int k = 0; k < 4; ++k) ui->live_items[i].options[k] = g_strdup(items[i].options[k]);
         ui->answers[i] = -1;
     }
-    ui->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    ui_dashboard_apply_style(ui->root);
-    ui->pages = GTK_STACK(gtk_stack_new());
-    gtk_box_pack_start(GTK_BOX(ui->root), GTK_WIDGET(ui->pages), TRUE, TRUE, 0);
-    ui->taking = exam_content(ui, session->full_name[0] ? session->full_name : session->username);
-    gtk_stack_add_named(ui->pages, ui->taking, "taking");
-    ui->result = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_container_set_border_width(GTK_CONTAINER(ui->result), 24);
-    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
-    gtk_container_add(GTK_CONTAINER(scroll), ui->result);
-    gtk_stack_add_named(ui->pages, scroll, "result");
-    ui->remaining = duration_sec > 0 ? duration_sec : 600;
-    ui->deadline = g_get_monotonic_time() + (gint64)ui->remaining * G_TIME_SPAN_SECOND;
     ui->last_ping_at = g_get_monotonic_time();
-    update_clock(ui);
-    show_question(ui);
-    ui->timer = g_timeout_add(200, tick_exam, ui);
-    g_signal_connect(ui->root, "destroy", G_CALLBACK(on_exam_destroy), ui);
-    return ui->root;
+    return build_exam(ui, session->full_name[0] ? session->full_name : session->username,
+                      duration_sec > 0 ? duration_sec : 600);
 }

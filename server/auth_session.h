@@ -6,13 +6,14 @@
 
 #define MAX_SESSIONS 256
 
-typedef enum { EXAM_IDLE, EXAM_ACTIVE, EXAM_SUBMITTED } ExamStatus;
+typedef enum { EXAM_IDLE, EXAM_ACTIVE, EXAM_SUBMITTED, EXAM_WAIT_ACK, EXAM_SUBMITTING } ExamStatus;
 
 typedef struct {
     int active;
     char token[33];
     char user_id[37];
     char username[33];
+    char ip[46];
     char full_name[101];
     UserRole role;
     int must_change_pwd;
@@ -28,15 +29,24 @@ typedef struct {
     int disconnect_count;
     int duration_sec;
     int total_questions;
+    struct ExamPaper *paper;
+    int pending;
+    int saving;
+    uint32_t submit_seq;
+    const char *submit_reason;
+    time_t saved_at;
+    char result[80];
+    char answers[100];
     int question_ids[100];
-    char answers[100];      /* 'A'..'D' hoặc 0 nếu chưa chọn */
-    char correct_opts[100]; /* 'A'..'D' đáp án đúng lưu phía server để chấm điểm */
+    char correct_opts[100];
     int dirty;
 } UserSession;
 
 /* Bảng quản lý phiên hoạt động trong RAM (chỉ luồng chính truy cập nên không cần mutex). */
 typedef struct {
     UserSession items[MAX_SESSIONS];
+    int restored;
+    int restoring;
 } SessionRegistry;
 
 int auth_can_execute(uint8_t opcode, UserRole role);

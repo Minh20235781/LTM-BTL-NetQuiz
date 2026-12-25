@@ -72,7 +72,7 @@ def psql_query(db_url, sql):
     env = os.environ.copy()
     env["PGDATABASE"] = db_url
     res = subprocess.run(
-        ["psql", "-X", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-c", sql],
+        ["psql", "-X", "-t", "-A", "-v", "ON_ERROR_STOP=1", "-d", db_url, "-c", sql],
         env=env,
         capture_output=True,
         text=True,
@@ -185,8 +185,8 @@ def main():
             assert receive(sock_adm)[0] == RES_ADM_CREATE_USER
             psql_query(db_url, f"UPDATE public.users SET must_change_pwd = false WHERE username = '{race_u}';")
 
-            def login_spam(pwd="RacePass123!"):
-                for k in range(25):
+            def login_spam(pwd="RacePass123!", attempts=25):
+                for k in range(attempts):
                     try:
                         rs, _ = login(port, race_u, pwd, seq=700 + k)
                         rs.close()
@@ -207,7 +207,8 @@ def main():
 
             # Concurrent login vs ADM_RESET_PWD
             with ThreadPoolExecutor(max_workers=2) as pool:
-                fut = pool.submit(login_spam)
+                # More attempts with the old password would lock the account after reset.
+                fut = pool.submit(login_spam, attempts=1)
                 sock_adm.sendall(packet(opcode=REQ_ADM_RESET_PWD, seq=603,
                                         payload=pack_fields(adm_tok, race_u, "NewRacePass123!")))
                 op, _, p = receive(sock_adm)

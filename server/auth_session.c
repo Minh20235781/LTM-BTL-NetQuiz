@@ -2,6 +2,7 @@
 #include "sha256.h"
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int auth_username_valid(const char *username) {
@@ -96,7 +97,7 @@ int auth_check_request(uint8_t opcode, const UserSession *sess,
         return -1;
     }
     if (opcode == ACK_EXAM_RCV || opcode == REQ_UPDATE_ANS || opcode == REQ_SUBMIT_EXAM) {
-        if (sess->exam_status != EXAM_ACTIVE) {
+        if (sess->exam_status != EXAM_ACTIVE && !sess->room_id) {
             if (err_code) *err_code = "INVALID_STATE";
             return -1;
         }
@@ -163,7 +164,7 @@ UserSession *session_registry_create(SessionRegistry *reg, const char *user_id,
     for (size_t i = 0; i < MAX_SESSIONS; ++i) {
         UserSession *cur = &reg->items[i];
         if (cur->active && cur != slot && strcmp(cur->user_id, user_id) == 0 &&
-            cur->exam_status != EXAM_ACTIVE && cur->socket_fd < 0) {
+            cur->exam_status == EXAM_IDLE && !cur->room_id && !cur->pending && cur->socket_fd < 0) {
             session_registry_remove(reg, cur);
         }
     }
@@ -174,6 +175,7 @@ UserSession *session_registry_create(SessionRegistry *reg, const char *user_id,
     }
     if (!slot) return NULL;
 
+    free(slot->paper);
     memset(slot, 0, sizeof(*slot));
     slot->active = 1;
     memcpy(slot->token, token, sizeof(slot->token));
@@ -269,7 +271,7 @@ size_t session_registry_revoke_user(SessionRegistry *reg, const char *user_id,
                 if (gens_out) gens_out[count] = s->socket_gen;
                 ++count;
             }
-            session_registry_remove(reg, s);
+            if (s->exam_status != EXAM_SUBMITTING) session_registry_remove(reg, s);
         }
     }
     return count;
@@ -278,6 +280,7 @@ size_t session_registry_revoke_user(SessionRegistry *reg, const char *user_id,
 void session_registry_remove(SessionRegistry *reg, UserSession *session) {
     (void)reg;
     if (!session) return;
+    free(session->paper);
     memset(session, 0, sizeof(*session));
     session->socket_fd = -1;
 }

@@ -112,7 +112,7 @@ PGDATABASE="$DATABASE_URL" psql -X -v ON_ERROR_STOP=1 \
   -v creator=teacher01 -v reviewer=admin01 -f db/sample-questions.sql
 ```
 
-Schema theo PDF mới (38 trang): `questions` có `usage_type`, `review_note` và trigger bắt buộc người duyệt APPROVED là ADMIN; `room_participants` phân biệt ASSIGNED/JOINED, có người và thời điểm chỉ định; snapshot lưu `remaining_sec`, `paused`, `disconnect_count`. Đồng hồ đóng băng khi mất mạng, tối đa 3 lần và 300 giây mỗi lần; quá giới hạn phải tự nộp. Helper đã có kiểm thử, nhưng chưa nối vào registry/handler/DB để vận hành luồng thi thật.
+Schema theo PDF mới (38 trang) dùng `room_participants` để phân biệt ASSIGNED/JOINED. Server lưu `remaining_sec`, `paused`, `disconnect_count` trong snapshot. Đồng hồ đóng băng khi mất mạng, tối đa 3 lần và 300 giây mỗi lần. Quá giới hạn thì server tự nộp.
 
 Giữ các trường bổ sung snapshot `option_order`, `disconnected_at` để lưu ánh xạ phương án và mốc ân hạn. `subjects` hiện có `code`, `name`; cần bổ sung trạng thái nếu triển khai ẩn môn. Ràng buộc điểm, mode/phòng và JSONB cũng được giữ. Quyền soạn bởi TEACHER, luồng chỉ duyệt UNDER_REVIEW, sở hữu/chỉ định phòng và bảo vệ ADMIN cuối cùng phải được thực thi thêm ở handler/giao dịch server; trigger kiểm tra vai trò của người được ghi ở `approved_by` không tự xác thực danh tính client.
 
@@ -133,15 +133,53 @@ Lệnh `--check-db` kiểm tra cả các cột và trigger mới để phát hi�
 |---|---|---|
 | Build/môi trường | Makefile, setup/doctor, config mẫu, CI, gitignore | Supabase thật và cấu hình LAN khi triển khai |
 | Protocol | Mã hóa header 16 byte, checksum, parser phân mảnh/dính gói, danh mục opcode | Payload nghiệp vụ, retry đề/câu |
-| Network server | select non-blocking, bộ đệm nhận/gửi, 64 client, xử lý SIGINT/SIGTERM | Timer thi, heartbeat chủ động, session expiry |
+| Network server | select non-blocking, bộ đệm nhận/gửi, 256 client, timer thi, xử lý SIGINT/SIGTERM | Heartbeat chủ động, session expiry |
 | DB Engine | 4 worker, hàng đợi giới hạn, self-pipe, health query, generation client | Truy vấn nghiệp vụ, retry/backoff, ghi lại kết quả/snapshot |
-| Tài khoản/phiên | SHA-256/Salt, token helper, username, CLI ADMIN; helper đóng băng/tiếp tục, TTL và giới hạn 3 lần | REGISTER/LOGIN/LOGOUT, đổi mật khẩu, lockout, registry/reconnect và nối tự nộp vào luồng thi |
+| Tài khoản/phiên | Đăng ký, đăng nhập, đăng xuất, đổi mật khẩu, lockout, registry, reconnect và tự nộp | Kiểm thử thêm các tình huống mất kết nối DB |
 | RBAC | Bảng opcode mới: ADMIN duyệt, TEACHER chỉ định/gửi duyệt; helper phạm vi phòng/câu và bảo vệ ADMIN | Áp dụng vào handler/giao dịch và lọc truy vấn theo danh tính phiên |
-| Thi/luyện tập | Helper cấu hình/điểm, tách usage EXAM/PRACTICE, kiểm tra chỉ định/vào sảnh | Phòng, bốc đề, đáp án, nộp bài và phục hồi hoàn chỉnh |
+| Thi/luyện tập | Tạo phòng, chỉ định, vào sảnh, bốc đề, ACK, sửa đáp án, nộp bài, phục hồi phiên và đóng/hủy phòng | Luyện tập và tích hợp giao diện thi |
 | Logging | Console và file cục bộ | Ghi activity_logs, bộ lọc và thống kê |
-| GTK3 | Kiểm tra kết nối qua worker, xem trước luồng tài khoản, ba dashboard, thi và luyện tập | Tích hợp xác thực, dữ liệu dashboard, đề thi, đồng bộ phiên và kết quả từ server |
+| GTK3 | Đăng nhập, phòng theo vai trò, chỉ định, sảnh, đề thật, đổi đáp án, nối lại, kết quả và lịch sử, đóng/hủy phòng | Luyện tập và các màn hình quản trị khác |
+
+## Nhật ký phòng thi và RBAC
+
+`server/room_audit.c` ghi các thao tác task 7–12 ra terminal, `logs/server_activity.log` và bảng `public.activity_logs`. Vai trò lấy từ phiên đã xác thực và lưu trong `detail`. Các yêu cầu sai quyền có kết quả `DENIED`. Lỗi dữ liệu hoặc trạng thái có kết quả `FAIL`. `room_id=0` nghĩa là thao tác không có phòng cụ thể hoặc chưa xác định được phòng.
+
+| Task | Hành động |
+|---|---|
+| 7 | `LIST_SUBJECTS`, `CREATE_ROOM`, `LIST_STUDENTS`, `ASSIGN_STUDENTS` |
+| 8 | `LIST_ROOMS` với phạm vi `OWNED`, `ASSIGNED` hoặc `ALL` |
+| 9 | `JOIN_ROOM` |
+| 10 | `START_ROOM`, `NOTIFY_START_EXAM`, `ACK_EXAM_RCV` |
+| 11 | `UPDATE_ANS` với chỉ số câu và loại thay đổi |
+| 12 | `SUBMIT_EXAM`, `AUTO_SUBMIT`, `FINISH_ROOM`, `ADM_CLOSE_ROOM`, `ADM_CANCEL_ROOM` |
+
+Log phát đề xác nhận khung đã vào hàng đợi gửi TCP. Log ACK xác nhận client đã nhận đề hợp lệ. Log chấm điểm được ghi sau khi giao dịch thành công. Lượt nộp lặp trả kết quả đã lưu và ghi `duplicate=true`. Hàng đợi DB chạy bất đồng bộ. Khi ghi DB thất bại, terminal và file có dòng `ROOM_AUDIT` báo lỗi.
+
+Tra cứu theo phòng bằng cách thay `42` bằng ID phòng cần xem.
+
+```sql
+SELECT ts, username, ip, action, result, detail
+FROM public.activity_logs
+WHERE detail LIKE 'role=%' AND detail LIKE '% room_id=42 %'
+ORDER BY ts, id;
+```
+
+Để đối chiếu với Wireshark, dùng tài khoản thử trên mạng thử nghiệm. Chọn giao diện mạng mà kết nối đi qua, lọc `tcp.port == 8888` theo cổng server và chọn **Follow TCP Stream** ở chế độ **Hex Dump**. Header 16 byte bắt đầu bằng `54 45 01`, tiếp theo là opcode, 4 byte `seq_id` và 4 byte độ dài payload theo thứ tự network byte order. Ví dụ `0x17` là phát đề, `0x18` là ACK, `0x20` là sửa đáp án và `0x22` là nộp bài. Ghép theo kết nối và `seq` trong log. Một khung có thể trải qua nhiều TCP segment. Bản bắt gói có thể chứa mật khẩu, token và đề thi, nên chỉ dùng dữ liệu thử và giữ file cục bộ.
 
 ## Kiểm thử
+
+Đọc luồng thi từ `server/main.c` đến `server/exam_rpc.c` để theo dõi máy trạng thái trên luồng mạng. `server/exam_db.c` thực thi giao dịch trên worker. Cách ghép khung theo độ dài tương ứng trang 194–199 của slide LTM. Các trạng thái chờ ACK, làm bài và nộp bài áp dụng phần thiết kế giao thức ở trang 208–214.
+
+Sau khi build server, chạy kiểm thử phòng thi trên PostgreSQL thử nghiệm đã nạp `db/schema.sql`.
+
+```bash
+TEST_DATABASE_URL='postgresql://localhost/netquiz_test' make test-exam-db
+```
+
+Lệnh này chạy hai cửa sổ GTK dưới Xvfb với tài khoản giảng viên và sinh viên, sau đó kiểm thử TCP trực tiếp cho RBAC, đổi đáp án, mất mạng, nộp trùng và ADMIN đóng/hủy phòng. Bài kiểm thử tạo dữ liệu riêng rồi dọn dữ liệu sau khi chạy. Để chỉ kiểm thử TCP, dùng `python3 tests/test_exam_db.py` với cùng biến môi trường.
+
+Khi sinh viên bấm tham gia, `client/exam_network.c` nhận quyền đọc socket từ phiên đăng nhập. Worker dùng `poll()` để chờ dữ liệu, ghép khung bằng `protocol_recv_frame()` và kiểm tra từng chỉ số câu trước ACK. `client/ui_student.c` chuyển từ sảnh sang màn hình `client/ui_exam.c` khi nhận sự kiện đề hợp lệ. Đổi đáp án và nộp bài đi qua cùng một hàng đợi để giữ thứ tự. Điểm hiển thị lấy từ `RES_SUBMIT_EXAM`.
 
 `make test` chạy checksum/SHA-256/parser, RBAC mới, helper phạm vi phòng/câu, tách loại câu, cấu hình/điểm và đồng hồ mất mạng (đóng băng 30 giây, TTL, ba lần được tiếp tục, lần thứ tư phải tự nộp); TCP phân mảnh/dính gói, payload tối đa, gói lỗi, 30 client, client chậm, DB lỗi; GTK tạo widget và trao đổi TCP ở worker. Test không cần Supabase, không sửa DB thật. Đây là kiểm thử bộ khung, chưa phải nghiệm thu luồng thi đầy đủ.
 

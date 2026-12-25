@@ -4,21 +4,48 @@ Bài tập lớn môn **Lập trình mạng (IT4062)**. NetQuiz là hệ thống
 
 README này được cập nhật theo **bản đặc tả v2.0 mới nhất, 38 trang** (tệp `Đặc-tả-hệ-thống-thi-trực-tuyến-mạng-LAN-C-Socket-GTK3-Supabase-Admin (1).pdf`). Bản này thay quy tắc kiểm duyệt, phân loại mục đích câu hỏi, chỉ định phòng thi và xử lý đồng hồ khi mất kết nối so với bản 34 trang trước.
 
-> **Trạng thái kho mã:** đã dựng bộ khung theo mục 9, có Makefile, schema/seed SQL, server TCP non-blocking, nhóm luồng DB, client GTK3 kiểm tra kết nối và kiểm thử nền tảng. Các luồng tài khoản, phòng thi, luyện tập, quản trị và khôi phục phiên đầy đủ **chưa được triển khai**. Các mục nghiệp vụ bên dưới mô tả mục tiêu theo đặc tả; xem [trạng thái hiện thực và hướng dẫn phát triển](docs/development.md).
+> **Trạng thái kho mã:** GTK3 đã kết nối server cho đăng nhập, quản lý phòng, chỉ định thí sinh, vào sảnh, phát đề, sửa đáp án, nộp bài và xem điểm. ADMIN có thể đóng hoặc hủy phòng. Xem [hướng dẫn phát triển và kiểm thử](docs/development.md) và [giao thức thi](docs/protocol.md).
 
-**Chạy thử nhanh trong Ubuntu 22.04/WSL:**
+## Hướng dẫn chạy NetQuiz với Supabase
+
+Chạy các lệnh từ thư mục gốc của dự án trên Ubuntu 22.04 hoặc Ubuntu trong WSL. Client GTK3 cần môi trường đồ họa, chẳng hạn WSLg trên Windows.
+
+**1. Cài thư viện và biên dịch**
+
+Chỉ cần chạy script cài đặt ở lần đầu.
 
 ```bash
 bash scripts/setup-ubuntu.sh
 make doctor
 make -j2
-make test
-./bin/exam_server --no-db 8888
-# Mở terminal Ubuntu thứ hai:
+```
+
+**2. Kiểm tra cấu hình trên máy chủ**
+
+Nếu máy chủ đã có `.env` kết nối Supabase, tiếp tục bước 3. Nếu chưa có, chạy `cp .env.example .env` rồi điền chuỗi kết nối PostgreSQL của dự án vào `DATABASE_URL` với `sslmode=require`. Giữ `.env` trên máy chủ và đặt quyền bằng `chmod 600 .env`.
+
+Với cơ sở dữ liệu đã có bảng NetQuiz, dùng lại dữ liệu hiện tại. Chỉ khi tạo cơ sở dữ liệu mới, chạy lần lượt `db/schema.sql` và `db/seed.sql` trong SQL Editor của Supabase.
+
+**3. Khởi động server**
+
+Script tự nạp `.env`. Kiểm tra kết nối Supabase rồi khởi động server trên cổng 8888. Giữ terminal này mở.
+
+```bash
+bash scripts/run-server.sh --check-db
+bash scripts/run-server.sh 8888
+```
+
+**4. Mở client và đăng nhập**
+
+Mở terminal thứ hai trong thư mục dự án. Nếu chạy cùng máy với server, dùng lệnh sau.
+
+```bash
 ./bin/exam_client 127.0.0.1 8888
 ```
 
-Client có nút kiểm tra kết nối TCP. Để thử giao diện đăng nhập, các dashboard và luồng làm bài bằng dữ liệu mẫu, chạy `./bin/exam_client --preview-auth`. Luồng dùng tài khoản và đề thi thật vẫn cần server nghiệp vụ. [Các chế độ xem trước](docs/development.md#xem-trước-các-luồng-giao-diện)
+Đăng nhập bằng tài khoản NetQuiz. Sinh viên có thể tự đăng ký trên màn hình đăng nhập. Nếu cần tạo tài khoản ADMIN đầu tiên, chạy `bash scripts/run-server.sh --create-admin admin01` trên máy chủ và nhập mật khẩu khi được yêu cầu.
+
+**Chạy qua LAN** khi client ở máy khác. Đặt `SERVER_HOST=0.0.0.0` trong `.env` trên máy chủ rồi khởi động lại server. Trên máy trạm, cài thư viện và biên dịch như bước 1, sau đó thay `127.0.0.1` bằng IP LAN của máy chủ. Nếu dùng tường lửa, cho phép kết nối TCP đến cổng 8888.
 
 ## 1. Công nghệ và phạm vi
 
@@ -224,7 +251,7 @@ Server C: luồng sự kiện chính, select() + non-blocking
 
 ### 5.3. Luồng giao diện GTK3
 
-Client dùng một Network Worker Thread cho kết nối và nhận dữ liệu. Luồng mạng không gọi GTK trực tiếp; mọi cập nhật giao diện chuyển qua `g_idle_add()` để chạy trên GTK Main Loop.
+Client dùng worker TCP cho kết nối và nhận dữ liệu. Đăng nhập chuyển phản hồi về GTK bằng `g_idle_add()`. Trong ca thi, worker đọc socket và chuyển sự kiện qua `GAsyncQueue`. GTK lấy sự kiện bằng `g_timeout_add()` để cập nhật giao diện trên luồng chính.
 
 Sau `RES_LOGIN`, `ui_manager` chọn `ui_admin`, `ui_teacher` hoặc `ui_student`. Các màn hình chính gồm đăng nhập/đăng ký, quản lý phòng và câu hỏi của giảng viên, sảnh sinh viên, làm bài, lịch sử/đồ thị và bảng điều khiển quản trị.
 
@@ -340,7 +367,7 @@ Theo phạm vi đặc tả, kết nối client-server trên LAN chưa bọc TLS;
 5. Tối đa **3 lần** mất mạng trong ca thi. Lần thứ tư hoặc hết ân hạn thì tự nộp với đáp án đã lưu và ghi `AUTO_SUBMIT`; ghi log các lần mất/nối lại kèm IP, thời lượng. Phòng chỉ FINISHED khi mọi phiên đã nộp/tự nộp.
 6. Khoảng **10 giây**, ghi snapshot phiên thay đổi theo lô, gồm `remaining_sec`, `paused`, `disconnect_count`. Server khởi động lại nạp phiên còn hạn ở trạng thái đóng băng, chờ reconnect; cần giữ mốc ân hạn, không tự cấp lại thời gian không giới hạn.
 
-Bộ khung đã có helper đóng băng/tiếp tục và kiểm tra giới hạn với kiểm thử thời gian. Registry phiên, handler reconnect, tự nộp thực tế và đọc/ghi snapshot vẫn cần được nối vào luồng mạng/DB.
+Server xử lý vào phòng, phát đề, ACK, sửa đáp án, nộp bài và khôi phục phiên qua TCP. Xem [giao thức thi](docs/protocol.md) để biết cấu trúc payload và quy tắc thời gian.
 
 ### 8.3. Mất kết nối cơ sở dữ liệu
 
@@ -518,8 +545,8 @@ PDF có một số chỗ chưa thống nhất hoặc chưa mô tả đủ. READM
 - **Tạo ADMIN bổ sung:** mục 4.3 ghi không có opcode tạo ADMIN từ xa, trong khi catalog `REQ_ADM_CREATE_USER` có trường role và mục 6.5 cho phép ADMIN tạo ADMIN khác. Cách tạo ADMIN đầu tiên bằng CLI đã rõ; chính sách tạo ADMIN bổ sung cần thống nhất.
 - **Opcode còn thiếu:** chưa gán mã cho gửi lại đề/câu, đổi mật khẩu lần đầu, một số thao tác sửa câu hỏi và quản lý môn học. Không tự dùng lại opcode cũ hoặc tự coi chức năng đã có.
 - **Payload luyện tập:** catalog mô tả `RES_PRACTICE` chứa đề kèm đáp án/giải thích, còn luồng nghiệp vụ mô tả nhận giải thích sau khi nộp. Cần chốt thời điểm gửi và giao thức nộp bài luyện tập.
-- **Thời gian thi:** giờ cá nhân bắt đầu sau ACK và đóng băng khi mất mạng theo bản mới. Còn cần chốt thời hạn ACK muộn/không ACK và cách khởi tạo ân hạn cho snapshot đang hoạt động khi server khởi động lại; không dùng mốc end_time phòng để thu phiên đang đóng băng.
-- **Khôi phục đề cá nhân:** schema bộ khung đã bổ sung `option_order` và `disconnected_at` cho snapshot; logic ghi/đọc và khôi phục đề cá nhân còn cần triển khai.
+- **Thời gian thi:** server chờ ACK tối đa 300 giây. Khi khởi động lại, phiên đang chạy được đóng băng từ mốc snapshot cuối. Phiên đã đóng băng dùng mốc `disconnected_at`.
+- **Khôi phục đề cá nhân:** server đọc `question_ids`, `option_order` và `answers` để dựng lại đề theo thứ tự của thí sinh từ ngân hàng câu hỏi.
 - **Quản lý môn học:** `subjects` hiện có `code`, `name`; cần bổ sung trạng thái để triển khai ẩn môn. Handler/giao diện quản lý môn chưa triển khai.
 - **Chi tiết mã hóa:** header/checksum của bộ khung đã thống nhất big-endian, có vector kiểm thử tại `docs/protocol.md`. Định dạng payload nghiệp vụ, escape ký tự phân cách và cách gắn token vẫn cần chốt; chưa gán thêm opcode nghiệp vụ ngoài đặc tả.
 

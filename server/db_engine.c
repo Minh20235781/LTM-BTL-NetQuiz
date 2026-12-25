@@ -1,4 +1,7 @@
 #include "db_engine.h"
+#include "room_rpc.h"
+#include "exam_rpc.h"
+#include "logger.h"
 #include "admin_manager.h"
 #include "auth_session.h"
 #include "protocol.h"
@@ -1012,7 +1015,7 @@ static int run_view_history_job(PGconn *conn, const DbJob *job, DbResult *result
         "       to_char(er.score, 'FM990.00') "
         "FROM public.exam_results er "
         "LEFT JOIN public.exam_rooms r ON r.id = er.room_id "
-        "WHERE er.user_id = $1::uuid "
+        "WHERE er.user_id = $1::uuid AND (er.mode='PRACTICE' OR r.status='FINISHED') "
         "ORDER BY er.submitted_at ASC LIMIT 50",
         1, NULL, params, NULL, NULL, 0);
     if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
@@ -1036,86 +1039,6 @@ static int run_view_history_job(PGconn *conn, const DbJob *job, DbResult *result
     return rc;
 }
 
-static int run_save_snapshot_job(PGconn *conn, const DbJob *job) {
-    char scratch[4096];
-    const char *f[9];
-    size_t n = 0;
-    /* Payload: token | user_id | room_id | q_ids_json | ans_json | opt_order_json | rem_sec | paused | disc_cnt */
-    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
-                               scratch, sizeof(scratch), f, 9, &n) != 0 || n != 9)
-        return 0;
-    const char *params[9] = {f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]};
-    PGresult *r = PQexecParams(conn,
-        "INSERT INTO public.exam_session_snapshots("
-        "    token, user_id, room_id, question_ids, answers, option_order, "
-        "    remaining_sec, paused, disconnect_count, disconnected_at, updated_at) "
-        "VALUES ($1, $2::uuid, $3::bigint, $4::jsonb, $5::jsonb, $6::jsonb, "
-        "    $7::int, $8::int <> 0, $9::int, CASE WHEN $8::int <> 0 THEN now() ELSE NULL END, now()) "
-        "ON CONFLICT (token) DO UPDATE SET "
-        "    answers = EXCLUDED.answers, remaining_sec = EXCLUDED.remaining_sec, "
-        "    paused = EXCLUDED.paused, disconnect_count = EXCLUDED.disconnect_count, "
-        "    disconnected_at = EXCLUDED.disconnected_at, updated_at = now()",
-        9, NULL, params, NULL, NULL, 0);
-    int ok = r && PQresultStatus(r) == PGRES_COMMAND_OK;
-    PQclear(r);
-    return ok;
-}
-
-static int run_delete_snapshot_job(PGconn *conn, const DbJob *job) {
-    char scratch[128];
-    const char *f[1];
-    size_t n = 0;
-    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
-                               scratch, sizeof(scratch), f, 1, &n) != 0 || n != 1)
-        return 0;
-    const char *params[1] = {f[0]};
-    PGresult *r = PQexecParams(conn,
-        "DELETE FROM public.exam_session_snapshots WHERE token = $1",
-        1, NULL, params, NULL, NULL, 0);
-    int ok = r && PQresultStatus(r) == PGRES_COMMAND_OK;
-    PQclear(r);
-    return ok;
-}
-
-static int run_load_snapshot_job(PGconn *conn, const DbJob *job, DbResult *result) {
-    char scratch[256];
-    const char *f[2];
-    size_t n = 0;
-    /* Payload: ip | token */
-    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
-                               scratch, sizeof(scratch), f, 2, &n) != 0 || n != 2) {
-        const char *err[] = {"1", "INVALID_PAYLOAD"};
-        return set_result_fields(result, 1, err, 2);
-    }
-    const char *params[1] = {f[1]};
-    PGresult *r = PQexecParams(conn,
-        "SELECT s.token, s.user_id::text, u.username, u.full_name, u.role, "
-        "       s.room_id::text, s.remaining_sec::text, s.disconnect_count::text, "
-        "       s.question_ids::text, s.answers::text "
-        "FROM public.exam_session_snapshots s "
-        "JOIN public.users u ON u.id = s.user_id "
-        "WHERE s.token = $1 AND u.status = 'ACTIVE' "
-        "  AND s.remaining_sec > 0 AND s.disconnect_count <= 3 "
-        "  AND EXTRACT(EPOCH FROM (now() - COALESCE(s.disconnected_at, s.updated_at))) < 300",
-        1, NULL, params, NULL, NULL, 0);
-    if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
-        if (r) PQclear(r);
-        return -1;
-    }
-    if (PQntuples(r) != 1) {
-        PQclear(r);
-        const char *nf[] = {"1", "SESSION_EXPIRED"};
-        return set_result_fields(result, 1, nf, 2);
-    }
-    const char *fields[11];
-    fields[0] = "0";
-    for (int i = 0; i < 10; ++i) fields[i + 1] = PQgetvalue(r, 0, i);
-    int rc = set_result_fields(result, 1, fields, 11);
-    PQclear(r);
-    return rc;
-}
-
-/* Thực thi công việc DB trên kết nối riêng của worker; tự thử lại 1 lần nếu kết nối rớt ngay giữa truy vấn. */
 static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult *result) {
     memset(result, 0, sizeof(*result));
     result->type = job->type;
@@ -1123,6 +1046,9 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
     result->client_generation = job->client_generation;
     result->seq_id = job->seq_id;
     result->opcode = job->opcode;
+    result->audit = job->audit;
+    result->exam_room = job->exam_room;
+    memcpy(result->exam_token, job->exam_token, sizeof(result->exam_token));
     result->epoch = job->epoch;
     memcpy(result->client_ip, job->client_ip, sizeof(result->client_ip));
     memcpy(result->actor_name, job->actor_name, sizeof(result->actor_name));
@@ -1151,6 +1077,10 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
             rc = run_adm_update_user_job(conn, job, result);
         } else if (job->type == DB_JOB_ADM_RESET_PWD) {
             rc = run_adm_reset_pwd_job(conn, job, result);
+        } else if (job->type == DB_JOB_ROOM) {
+            room_rpc_run(conn, job, result);
+        } else if (job->type == DB_JOB_EXAM) {
+            exam_db_run(conn, job, result);
         } else if (job->type == DB_JOB_LIST_SUBJECTS) {
             rc = run_list_subjects_job(conn, result);
         } else if (job->type == DB_JOB_START_PRACTICE) {
@@ -1159,12 +1089,6 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
             rc = run_submit_practice_job(conn, job, result);
         } else if (job->type == DB_JOB_VIEW_HISTORY) {
             rc = run_view_history_job(conn, job, result);
-        } else if (job->type == DB_JOB_SAVE_SNAPSHOT) {
-            result->ok = run_save_snapshot_job(conn, job);
-        } else if (job->type == DB_JOB_LOAD_SNAPSHOT) {
-            rc = run_load_snapshot_job(conn, job, result);
-        } else if (job->type == DB_JOB_DELETE_SNAPSHOT) {
-            result->ok = run_delete_snapshot_job(conn, job);
         }
         /* Nếu thành công (rc == 0) hoặc kết nối vẫn khỏe (lỗi do dữ liệu/SQL chứ không phải rớt mạng) thì dừng. */
         if (rc == 0 && (job->type > DB_JOB_LOG_EVENT || result->ok || PQstatus(conn) == CONNECTION_OK)) break;
@@ -1191,10 +1115,12 @@ static void *db_worker(void *arg) {
 
         DbResult result;
         execute_db_job(db, &conn, &job, &result);
+        if (job.type == DB_JOB_LOG_EVENT && !result.ok)
+            logger_write("ROOM_AUDIT", "FAIL", "DB_INSERT_FAILED");
         db_job_clear(&job);
 
         /* Các job nền không cần phản hồi client (client_fd < 0) thì không cần đánh thức select(). */
-        if (result.client_fd < 0) {
+        if (result.client_fd < 0 && result.type != DB_JOB_EXAM) {
             db_result_clear(&result);
             continue;
         }

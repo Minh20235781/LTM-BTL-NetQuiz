@@ -46,7 +46,7 @@ def connect(port):
 
 
 @contextlib.contextmanager
-def server(db_url=None):
+def server(db_url=None, stderr=subprocess.DEVNULL):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -58,7 +58,7 @@ def server(db_url=None):
     else:
         env["DATABASE_URL"] = db_url
     args.append(str(port))
-    process = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=stderr)
     try:
         deadline = time.monotonic() + 10
         while True:
