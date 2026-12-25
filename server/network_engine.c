@@ -160,6 +160,10 @@ int network_close_client(NetworkServer *srv, int fd, uint64_t generation) {
     return 0;
 }
 
+int network_client_alive(const NetworkServer *srv, int fd, uint64_t generation) {
+    return find_client(srv, fd, generation) != NULL;
+}
+
 size_t network_client_count(const NetworkServer *srv) {
     return srv ? srv->active_clients : 0;
 }

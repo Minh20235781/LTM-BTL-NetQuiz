@@ -72,6 +72,11 @@ def main():
                     ping(port, seq)
                 results = sorted(receive(sock) for _ in range(8))
                 assert results == [(0xFF, seq, b"DB_ERROR") for seq in range(1, 9)]
+            # Regression P1: disconnect immediately while DB job is in flight; server must stay healthy.
+            for seq in range(1, 20):
+                with connect(port) as drop_sock:
+                    drop_sock.sendall(packet(seq=seq, payload=b"DB"))
+            ping(port, 200)
     print("Network tests passed: fragmentation, coalescing, max payload, invalid frames, 30 clients, RBAC denial, DB failure isolation.")
 
 

@@ -15,6 +15,7 @@
 typedef struct {
     DbEngine *db;
     SessionRegistry sessions;
+    uint64_t auth_epoch; /* Tăng mỗi khi ADMIN khóa/đổi vai trò/reset mật khẩu để vô hiệu hóa login cũ đang chờ DB. */
 } ServerApp;
 
 static int send_error(NetworkServer *srv, int fd, uint64_t gen, uint32_t seq, const char *code) {
@@ -36,6 +37,7 @@ static int submit_packed_job(ServerApp *app, NetworkServer *srv, int fd, uint64_
         .client_generation = gen,
         .seq_id = seq,
         .opcode = opcode,
+        .epoch = app->auth_epoch,
         .payload = buf,
         .payload_len = len
     };
@@ -312,6 +314,11 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
     }
 
     if (res->type == DB_JOB_LOGIN) {
+        /* P1: Bỏ qua nếu client đã ngắt kết nối trong lúc chờ DB worker để tránh rò rỉ session. */
+        if (!network_client_alive(srv, res->client_fd, res->client_generation)) {
+            logger_write("LOGIN", "DROPPED", "Client disconnected before DB reply");
+            return;
+        }
         char scratch[1024];
         const char *f[6];
         size_t n = 0;
@@ -325,21 +332,38 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
                                 RES_LOGIN, res->seq_id, res->payload, res->payload_len);
             return;
         }
+        /* P2: Nếu có thao tác quản trị (khóa/đổi role/reset pwd) xảy ra sau lúc gửi job login, từ chối kết quả cũ. */
+        if (res->epoch != app->auth_epoch) {
+            logger_write("LOGIN", "STALE", f[2]);
+            const char *stale_f[2] = {"1", "ACCOUNT_UPDATED_RETRY"};
+            char out[128];
+            size_t out_len = 0;
+            protocol_pack_fields(out, sizeof(out), stale_f, 2, &out_len);
+            network_send_packet(srv, res->client_fd, res->client_generation,
+                                RES_LOGIN, res->seq_id, out, out_len);
+            return;
+        }
         UserRole role = (UserRole)atoi(f[3]);
         int must_change = atoi(f[4]) ? 1 : 0;
         char token[33];
-        if (!session_registry_create(&app->sessions, f[1], f[2], f[5], role, must_change,
-                                     res->client_fd, res->client_generation, time(NULL), token)) {
+        UserSession *sess = session_registry_create(&app->sessions, f[1], f[2], f[5], role, must_change,
+                                                    res->client_fd, res->client_generation, time(NULL), token);
+        if (!sess) {
             send_error(srv, res->client_fd, res->client_generation, res->seq_id, "SERVER_BUSY");
             return;
         }
-        logger_write("LOGIN", "OK", f[2]);
         const char *reply_f[5] = {"0", token, f[3], f[4], f[5]};
         char out[1024];
         size_t out_len = 0;
-        protocol_pack_fields(out, sizeof(out), reply_f, 5, &out_len);
-        network_send_packet(srv, res->client_fd, res->client_generation,
-                            RES_LOGIN, res->seq_id, out, out_len);
+        if (protocol_pack_fields(out, sizeof(out), reply_f, 5, &out_len) != 0 ||
+            network_send_packet(srv, res->client_fd, res->client_generation,
+                                RES_LOGIN, res->seq_id, out, out_len) != 0) {
+            /* Không xếp được phản hồi vào hàng đợi gửi -> dọn session ngay để tránh rò rỉ. */
+            session_registry_remove(&app->sessions, sess);
+            network_close_client(srv, res->client_fd, res->client_generation);
+            return;
+        }
+        logger_write("LOGIN", "OK", sess->username);
         return;
     }
 
@@ -428,7 +452,8 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
         if (protocol_unpack_fields((const uint8_t *)res->payload, res->payload_len,
                                    scratch, sizeof(scratch), f, 3, &n) == 0 && n == 3) {
             if (strcmp(f[0], "0") == 0 && *f[1]) {
-                /* Thu hồi mọi phiên đang hoạt động của user bị khóa/đổi quyền/đặt lại mật khẩu. */
+                /* Vô hiệu hóa các login đang chờ DB từ trước thời điểm quản trị và thu hồi mọi phiên hiện có. */
+                ++app->auth_epoch;
                 revoke_user_connections(app, srv, f[1]);
             }
             const char *reply_f[2] = {f[0], f[2]};
@@ -478,7 +503,7 @@ int main(int argc, char **argv) {
     if (!no_db && !db) { logger_write("START", "ERROR", "DB workers could not start"); logger_close(); return 1; }
     logger_write("START", "OK", no_db ? "TCP smoke mode; no database" : "DB worker pool ready; connection verified on first DB job");
 
-    ServerApp app = { .db = db };
+    ServerApp app = { .db = db, .auth_epoch = 1 };
     session_registry_init(&app.sessions);
     NetworkCallbacks callbacks = {
         .on_packet = app_on_packet,

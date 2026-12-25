@@ -190,6 +190,14 @@ int main(void) {
     assert(!strcmp(admin_role_to_str(ROLE_TEACHER), "TEACHER"));
     assert(admin_may_change_account(0, ROLE_STUDENT, ROLE_STUDENT, 1, 1));
     assert(admin_may_change_account(0, ROLE_TEACHER, ROLE_ADMIN, 0, 1));
+    /* Regression P1: Lockout policy must protect the last active ADMIN, but still lock others at 5 failures. */
+    assert(!auth_should_lock_on_failure(ROLE_STUDENT, 4, 1));
+    assert(auth_should_lock_on_failure(ROLE_STUDENT, 5, 1));
+    assert(auth_should_lock_on_failure(ROLE_TEACHER, 5, 1));
+    assert(!auth_should_lock_on_failure(ROLE_ADMIN, 5, 1));
+    assert(!auth_should_lock_on_failure(ROLE_ADMIN, 10, 1));
+    assert(!auth_should_lock_on_failure(ROLE_ADMIN, 4, 2));
+    assert(auth_should_lock_on_failure(ROLE_ADMIN, 5, 2));
 
     SessionRegistry reg;
     session_registry_init(&reg);

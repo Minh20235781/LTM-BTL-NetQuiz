@@ -40,6 +40,12 @@ int auth_fullname_valid(const char *fullname, char *trimmed_out, size_t capacity
     return 1;
 }
 
+int auth_should_lock_on_failure(UserRole role, int failed_attempts_after, int active_admins) {
+    if (failed_attempts_after < 5) return 0;
+    if (role == ROLE_ADMIN && active_admins <= 1) return 0;
+    return 1;
+}
+
 int auth_can_execute(uint8_t opcode, UserRole role) {
     if (role < ROLE_NONE || role > ROLE_ADMIN) return 0;
     switch (opcode) {

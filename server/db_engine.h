@@ -26,6 +26,7 @@ typedef struct {
     uint64_t client_generation;
     uint32_t seq_id;
     uint8_t opcode;
+    uint64_t epoch;       /* Mốc phiên bản quản trị lúc gửi job để phát hiện login cũ sau cập nhật/khóa */
     char *payload;
     size_t payload_len;
 } DbJob;
@@ -37,6 +38,7 @@ typedef struct {
     uint64_t client_generation;
     uint32_t seq_id;
     uint8_t opcode;
+    uint64_t epoch;
     int ok;
     char *payload;
     size_t payload_len;
