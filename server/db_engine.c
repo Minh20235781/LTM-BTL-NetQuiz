@@ -1,5 +1,6 @@
 #include "db_engine.h"
 #include "room_rpc.h"
+#include "exam_rpc.h"
 #include "admin_manager.h"
 #include "auth_session.h"
 #include "protocol.h"
@@ -816,6 +817,8 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
     result->client_generation = job->client_generation;
     result->seq_id = job->seq_id;
     result->opcode = job->opcode;
+    result->exam_room = job->exam_room;
+    memcpy(result->exam_token, job->exam_token, sizeof(result->exam_token));
     result->epoch = job->epoch;
 
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -844,6 +847,8 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
             rc = run_adm_reset_pwd_job(conn, job, result);
         } else if (job->type == DB_JOB_ROOM) {
             room_rpc_run(conn, job, result);
+        } else if (job->type == DB_JOB_EXAM) {
+            exam_db_run(conn, job, result);
         }
         /* Nếu thành công (rc == 0) hoặc kết nối vẫn khỏe (lỗi do dữ liệu/SQL chứ không phải rớt mạng) thì dừng. */
         if (rc == 0 && (job->type > DB_JOB_LOG_EVENT || result->ok || PQstatus(conn) == CONNECTION_OK)) break;
@@ -873,7 +878,7 @@ static void *db_worker(void *arg) {
         db_job_clear(&job);
 
         /* Các job nền không cần phản hồi client (client_fd < 0) thì không cần đánh thức select(). */
-        if (result.client_fd < 0) {
+        if (result.client_fd < 0 && result.type != DB_JOB_EXAM) {
             db_result_clear(&result);
             continue;
         }

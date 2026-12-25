@@ -1,6 +1,7 @@
 #include "ui_manager.h"
 #include "ui_dashboard.h"
 #include "ui_forms.h"
+#include "ui_room_rpc.h"
 
 typedef struct {
     GtkStack *flow, *tabs;
@@ -50,17 +51,6 @@ static GtkWidget *create_rooms_page(const UiStudentRoom *rooms, size_t count, St
     for (size_t i = 0; i < count; ++i)
         gtk_box_pack_start(GTK_BOX(page), room_card(&rooms[i], preview), FALSE, FALSE, 0);
     return page;
-}
-
-GtkWidget *ui_student_live_create(const GPtrArray *rooms) {
-    UiStudentRoom *items = g_new(UiStudentRoom, rooms->len);
-    for (guint i = 0; i < rooms->len; ++i) {
-        const UiLiveRoom *room = g_ptr_array_index(rooms, i);
-        items[i] = (UiStudentRoom){room->name, room->subject, room->minutes, room->state};
-    }
-    GtkWidget *dashboard = ui_student_create(items, rooms->len, NULL, 0);
-    g_free(items);
-    return dashboard;
 }
 
 static GtkWidget *result_table(const UiStudentResult *results, size_t count) {
@@ -205,6 +195,209 @@ static void on_student_result(const char *title, gboolean practice, unsigned cor
     gtk_box_pack_start(GTK_BOX(preview->history), history, FALSE, FALSE, 0);
     gtk_widget_show_all(history);
     gtk_stack_set_visible_child_name(preview->tabs, "history");
+}
+
+typedef struct {
+    ClientSession *session;
+    GtkStack *flow, *tabs;
+    GtkWidget *rooms, *history, *stage, *exam, *status, *notice, *joined;
+    GArray *results;
+    ExamLink *link;
+    guint source;
+    char *title;
+} LiveStudent;
+
+static void live_back(gpointer data) {
+    LiveStudent *ui = data;
+    gtk_stack_set_visible_child_name(ui->flow, "dashboard");
+    gtk_widget_destroy(ui->stage);
+    ui->stage = ui->exam = NULL;
+    GtkWidget *logout = g_object_get_data(G_OBJECT(ui->flow), "live-logout");
+    if (logout) gtk_widget_set_sensitive(logout, TRUE);
+}
+
+static void live_back_clicked(GtkButton *button, gpointer data) {
+    (void)button;
+    live_back(data);
+}
+
+static void live_history(LiveStudent *ui, const ExamEvent *event) {
+    GDateTime *now = g_date_time_new_now_local();
+    UiStudentResult result = {g_strdup(ui->title), g_date_time_format(now, "%Y-%m-%d"),
+                              FALSE, event->correct, event->total, event->score};
+    g_date_time_unref(now);
+    g_array_append_val(ui->results, result);
+    GtkWidget *old = gtk_bin_get_child(GTK_BIN(ui->history));
+    if (old) gtk_widget_destroy(old);
+    GtkWidget *page = create_history_page((const UiStudentResult *)ui->results->data, ui->results->len);
+    gtk_container_add(GTK_CONTAINER(ui->history), page);
+    gtk_widget_show_all(page);
+    gtk_stack_set_visible_child_name(ui->tabs, "history");
+}
+
+/* GTK chỉ xử lý sự kiện đã được worker nhận và kiểm tra. */
+static gboolean live_events(gpointer data) {
+    LiveStudent *ui = data;
+    ExamEvent *event;
+    while ((event = exam_link_next(ui->link))) {
+        if (event->type == EXAM_READY) {
+            if (ui->exam) gtk_widget_destroy(ui->exam);
+            ui->exam = ui_exam_live_create(ui->title, ui->session->full_name, event->paper,
+                                          ui->link, live_back, ui);
+            event->paper = NULL;
+            gtk_box_pack_start(GTK_BOX(ui->stage), ui->exam, TRUE, TRUE, 0);
+            gtk_widget_show_all(ui->exam);
+            gtk_widget_hide(ui->status);
+        } else if (event->type == EXAM_SCORE || event->type == EXAM_CANCELLED || event->type == EXAM_FAILED) {
+            if (event->type != EXAM_FAILED) {
+                gtk_button_set_label(GTK_BUTTON(ui->joined),
+                                     event->type == EXAM_SCORE ? "Đã nộp bài" : "Phòng đã hủy");
+                gtk_widget_set_sensitive(ui->joined, FALSE);
+            }
+            ui->joined = NULL;
+            if (event->type == EXAM_SCORE) {
+                live_history(ui, event);
+                if (ui->exam) ui_exam_live_event(ui->exam, event);
+            }
+            if (event->type != EXAM_SCORE || !ui->exam) {
+                if (ui->exam) gtk_widget_hide(ui->exam);
+                gtk_label_set_text(GTK_LABEL(ui->status), event->message);
+                gtk_widget_show(ui->status);
+                GtkWidget *back = gtk_button_new_with_label("Về dashboard");
+                g_signal_connect(back, "clicked", G_CALLBACK(live_back_clicked), ui);
+                gtk_box_pack_start(GTK_BOX(ui->stage), back, FALSE, FALSE, 0);
+                gtk_widget_show(back);
+            }
+            exam_link_stop(ui->link, ui->session);
+            ui->link = NULL;
+            ui->source = 0;
+            exam_event_free(event);
+            return G_SOURCE_REMOVE;
+        } else if (ui->exam) ui_exam_live_event(ui->exam, event);
+        else gtk_label_set_text(GTK_LABEL(ui->status), event->message);
+        exam_event_free(event);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void live_join(GtkButton *button, gpointer data) {
+    LiveStudent *ui = data;
+    if (ui->link) return;
+    const char *id = g_object_get_data(G_OBJECT(button), "room-id");
+    ui->link = exam_link_start(ui->session, id);
+    if (!ui->link) {
+        gtk_label_set_text(GTK_LABEL(ui->notice), "Mất kết nối. Hãy đăng nhập lại.");
+        return;
+    }
+    g_free(ui->title);
+    ui->joined = GTK_WIDGET(button);
+    ui->title = g_strdup(g_object_get_data(G_OBJECT(button), "room-title"));
+    GtkWidget *logout = g_object_get_data(G_OBJECT(ui->flow), "live-logout");
+    if (logout) gtk_widget_set_sensitive(logout, FALSE);
+    ui->stage = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *card = ui_dashboard_card();
+    gtk_container_set_border_width(GTK_CONTAINER(card), 24);
+    gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label(ui->title, "page-title"), FALSE, FALSE, 0);
+    ui->status = ui_dashboard_label("Đang tham gia phòng…", "muted");
+    gtk_widget_set_name(ui->status, "student-lobby");
+    gtk_box_pack_start(GTK_BOX(card), ui->status, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ui->stage), card, FALSE, FALSE, 0);
+    gtk_stack_add_named(ui->flow, ui->stage, "stage");
+    gtk_widget_show_all(ui->stage);
+    gtk_stack_set_visible_child(ui->flow, ui->stage);
+    ui->source = g_timeout_add(50, live_events, ui);
+}
+
+static void live_rooms(LiveStudent *ui, const GPtrArray *rooms) {
+    GtkWidget *old = gtk_bin_get_child(GTK_BIN(ui->rooms));
+    if (old) gtk_widget_destroy(old);
+    GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_box_pack_start(GTK_BOX(list), ui_dashboard_label("Phòng thi được chỉ định", "page-title"), FALSE, FALSE, 0);
+    if (!rooms->len)
+        gtk_box_pack_start(GTK_BOX(list), ui_dashboard_label("Bạn chưa được chỉ định phòng thi nào.", "muted"), FALSE, FALSE, 0);
+    for (guint i = 0; i < rooms->len; ++i) {
+        const UiLiveRoom *room = g_ptr_array_index(rooms, i);
+        UiStudentRoom info = {room->name, room->subject, room->minutes, room->state};
+        GtkWidget *card = room_card(&info, NULL);
+        if (room->state == ROOM_WAITING) {
+            GtkWidget *join = gtk_button_new_with_label("Tham gia phòng");
+            gtk_widget_set_name(join, "student-join");
+            gtk_widget_set_halign(join, GTK_ALIGN_START);
+            gtk_style_context_add_class(gtk_widget_get_style_context(join), GTK_STYLE_CLASS_SUGGESTED_ACTION);
+            g_object_set_data_full(G_OBJECT(join), "room-id", g_strdup(room->id), g_free);
+            g_object_set_data_full(G_OBJECT(join), "room-title", g_strdup(room->name), g_free);
+            g_signal_connect(join, "clicked", G_CALLBACK(live_join), ui);
+            gtk_box_pack_start(GTK_BOX(card), join, FALSE, FALSE, 0);
+        }
+        gtk_box_pack_start(GTK_BOX(list), card, FALSE, FALSE, 0);
+    }
+    gtk_container_add(GTK_CONTAINER(ui->rooms), list);
+    gtk_widget_show_all(list);
+}
+
+static void live_refresh(GtkButton *button, gpointer data) {
+    LiveStudent *ui = data;
+    const char *error = NULL;
+    GPtrArray *rooms = ui_room_list(GTK_WIDGET(button), ui->session, &error);
+    if (rooms) {
+        live_rooms(ui, rooms);
+        g_ptr_array_unref(rooms);
+    }
+    gtk_label_set_text(GTK_LABEL(ui->notice), error ? error : "");
+}
+
+static void destroy_live_student(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    LiveStudent *ui = data;
+    if (ui->source) g_source_remove(ui->source);
+    exam_link_stop(ui->link, NULL);
+    g_array_unref(ui->results);
+    g_free(ui->title);
+    g_free(ui);
+}
+
+GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms, const GString *history) {
+    LiveStudent *ui = g_new0(LiveStudent, 1);
+    ui->session = session;
+    ui->results = g_array_new(FALSE, FALSE, sizeof(UiStudentResult));
+    g_array_set_clear_func(ui->results, clear_student_result);
+    const char *next = history->str, *end = next + history->len;
+    while (next < end) {
+        const char *fields[8];
+        unsigned count = 0;
+        while (count < G_N_ELEMENTS(fields) && next < end) {
+            fields[count++] = next;
+            next += strlen(next) + 1;
+        }
+        if (count != G_N_ELEMENTS(fields)) break;
+        UiStudentResult result = {g_strdup(fields[1]), g_strdup(fields[3]), FALSE,
+            (unsigned)g_ascii_strtoull(fields[4], NULL, 10), (unsigned)g_ascii_strtoull(fields[5], NULL, 10),
+            g_ascii_strtod(fields[6], NULL)};
+        g_array_prepend_val(ui->results, result);
+    }
+    ui->flow = GTK_STACK(gtk_stack_new());
+    GtkWidget *dashboard = ui_dashboard_create("Sinh viên", FALSE, &ui->tabs);
+    gtk_widget_set_name(GTK_WIDGET(ui->tabs), "student-pages");
+    gtk_stack_add_named(ui->flow, dashboard, "dashboard");
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *refresh = gtk_button_new_with_label("Làm mới danh sách");
+    gtk_widget_set_halign(refresh, GTK_ALIGN_END);
+    g_signal_connect(refresh, "clicked", G_CALLBACK(live_refresh), ui);
+    gtk_box_pack_start(GTK_BOX(page), refresh, FALSE, FALSE, 0);
+    ui->notice = ui_dashboard_label("", "muted");
+    gtk_box_pack_start(GTK_BOX(page), ui->notice, FALSE, FALSE, 0);
+    ui->rooms = gtk_frame_new(NULL);
+    gtk_frame_set_shadow_type(GTK_FRAME(ui->rooms), GTK_SHADOW_NONE);
+    gtk_box_pack_start(GTK_BOX(page), ui->rooms, FALSE, FALSE, 0);
+    live_rooms(ui, rooms);
+    ui_dashboard_add_page(ui->tabs, page, "rooms", "Phòng thi");
+    ui->history = gtk_frame_new(NULL);
+    gtk_frame_set_shadow_type(GTK_FRAME(ui->history), GTK_SHADOW_NONE);
+    gtk_container_add(GTK_CONTAINER(ui->history),
+        create_history_page((const UiStudentResult *)ui->results->data, ui->results->len));
+    ui_dashboard_add_page(ui->tabs, ui->history, "history", "Lịch sử kết quả");
+    g_signal_connect(ui->flow, "destroy", G_CALLBACK(destroy_live_student), ui);
+    return GTK_WIDGET(ui->flow);
 }
 
 static void on_start_mock_room(GtkButton *button, gpointer data) {

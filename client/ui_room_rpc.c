@@ -44,12 +44,20 @@ static void request_done(GObject *source, GAsyncResult *result, gpointer data) {
 }
 
 static const char *error_text(const char *code) {
+    if (!strcmp(code, "JOIN_DENIED")) return "Phòng đã đổi trạng thái hoặc bạn chưa được chỉ định vào phòng.";
+    if (!strcmp(code, "ROOM_BUSY_OR_EMPTY") || !strcmp(code, "EMPTY_LOBBY"))
+        return "Phòng đang xử lý yêu cầu hoặc chưa có thí sinh trong sảnh.";
+    if (!strcmp(code, "START_DENIED")) return "Chỉ chủ phòng đang chờ mới có thể bắt đầu ca thi.";
+    if (!strcmp(code, "CLOSE_DENIED")) return "Phòng đã kết thúc hoặc đã bị hủy.";
+    if (!strcmp(code, "INSUFFICIENT_QUESTIONS")) return "Ngân hàng câu hỏi chưa đủ theo cơ cấu phòng.";
+    if (!strcmp(code, "PAPER_TOO_LARGE")) return "Đề thi vượt giới hạn một khung TCP.";
+    if (!strcmp(code, "EXAM_IN_PROGRESS")) return "Tài khoản đang tham gia một phòng thi khác.";
     if (!strcmp(code, "INVALID_CREDENTIALS")) return "Tên tài khoản hoặc mật khẩu không đúng.";
     if (!strcmp(code, "PASSWORD_CHANGE_REQUIRED")) return "Tài khoản cần đổi mật khẩu tạm trước khi tiếp tục.";
     if (!strcmp(code, "NOT_ENOUGH_QUESTIONS")) return "Chưa đủ câu thi đã duyệt theo từng mức độ khó.";
     if (!strcmp(code, "UNKNOWN_SUBJECT")) return "Mã môn học chưa có trong cơ sở dữ liệu.";
     if (!strcmp(code, "INVALID_STUDENTS")) return "Danh sách có thí sinh không còn hoạt động hoặc bị trùng.";
-    if (!strcmp(code, "INVALID_STATE")) return "Chỉ có thể chỉ định thí sinh khi phòng đang chờ.";
+    if (!strcmp(code, "INVALID_STATE")) return "Chỉ sửa danh sách khi phòng đang chờ và phải giữ thí sinh đã vào sảnh.";
     if (!strcmp(code, "PERMISSION_DENIED")) return "Tài khoản không có quyền thực hiện thao tác này.";
     if (!strcmp(code, "DB_DISABLED") || !strcmp(code, "DB_ERROR")) return "Máy chủ chưa truy cập được cơ sở dữ liệu.";
     if (!strcmp(code, "SERVER_BUSY")) return "Máy chủ đang bận. Thử lại sau.";
@@ -75,7 +83,13 @@ const char *ui_room_rpc(GtkWidget *parent, ClientSession *session,
 
     if (call.status < 0) return "Mất kết nối hoặc không nhận được phản hồi. Hãy đăng nhập lại.";
     call.response[call.length] = '\0';
-    if (call.opcode == RES_ERROR) return error_text(call.response);
+    if (call.opcode == RES_ERROR) {
+        if (reply && request == REQ_CREATE_ROOM && g_str_has_prefix(call.response, "NOT_ENOUGH_QUESTIONS|")) {
+            g_string_assign(reply, call.response);
+            return error_text("NOT_ENOUGH_QUESTIONS");
+        }
+        return error_text(call.response);
+    }
     if (call.opcode != expected) return "Phản hồi từ máy chủ không hợp lệ.";
     if (reply && call.length) {
         char scratch[MAX_PAYLOAD_SIZE + 1];

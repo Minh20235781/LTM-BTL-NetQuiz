@@ -381,9 +381,22 @@ static void show_live_session_with_logout(LoginUi *ui) {
         dashboard = ui_teacher_live_create(ui->client_sess, subjects, rooms);
         break;
     }
-    case ROLE_STUDENT:
-        dashboard = ui_student_live_create(rooms);
+    case ROLE_STUDENT: {
+        GString *request = g_string_new(NULL);
+        GString *history = g_string_new(NULL);
+        const char *history_error = ui_room_rpc(GTK_WIDGET(ui->flow), ui->client_sess,
+            REQ_VIEW_HISTORY, RES_VIEW_HISTORY, request, history);
+        g_string_free(request, TRUE);
+        if (ui->closed) {
+            g_string_free(history, TRUE);
+            g_ptr_array_unref(rooms);
+            return;
+        }
+        if (!error) error = history_error;
+        dashboard = ui_student_live_create(ui->client_sess, rooms, history);
+        g_string_free(history, TRUE);
         break;
+    }
     default:
         g_ptr_array_unref(rooms);
         return;
@@ -399,6 +412,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
     if (error) gtk_box_pack_start(GTK_BOX(bar), gtk_label_new(error), TRUE, TRUE, 4);
     GtkWidget *logout = gtk_button_new_with_label("Đăng xuất");
     gtk_widget_set_name(logout, "live-logout");
+    g_object_set_data(G_OBJECT(dashboard), "live-logout", logout);
     g_signal_connect(logout, "clicked", G_CALLBACK(on_live_logout_clicked), ui);
     gtk_box_pack_end(GTK_BOX(bar), logout, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ui->session_page), bar, FALSE, FALSE, 0);

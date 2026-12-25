@@ -2,6 +2,7 @@
 #define NETQUIZ_UI_MANAGER_H
 #include <gtk/gtk.h>
 #include "client_network.h"
+#include "exam_network.h"
 #include "protocol.h"
 
 typedef struct {
@@ -44,10 +45,13 @@ GtkWidget *ui_student_create(const UiStudentRoom *rooms, size_t room_count,
                              const UiStudentResult *results, size_t result_count);
 GtkWidget *ui_student_preview_create(void);
 GtkWidget *ui_student_preview_for(const char *student);
-GtkWidget *ui_student_live_create(const GPtrArray *rooms);
+GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms, const GString *history);
 GtkWidget *ui_exam_create(void);
 typedef void (*UiExamResultFunc)(const char *title, gboolean practice, unsigned correct, unsigned total, gpointer data);
 typedef void (*UiExamBackFunc)(gpointer data);
+GtkWidget *ui_exam_live_create(const char *title, const char *student, ClientPaper *paper,
+                               ExamLink *link, UiExamBackFunc on_back, gpointer data);
+void ui_exam_live_event(GtkWidget *exam, const ExamEvent *event);
 unsigned ui_practice_available(int difficulty);
 GtkWidget *ui_exam_preview_create(const char *title, const char *student, unsigned minutes,
                                   gboolean practice, int difficulty, unsigned count,

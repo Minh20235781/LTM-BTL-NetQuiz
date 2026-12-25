@@ -46,6 +46,14 @@ test-gui: bin/exam_server bin/exam_client
 
 test: test-unit test-integration test-gui
 
+build/test_exam_gtk: tests/test_exam_gtk.c $(filter-out client/main.c,$(CLIENT_SRCS)) $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) -Iclient $(filter %.c,$^) -o $@ $(GTK_LIBS) $(LDLIBS)
+
+.PHONY: test-exam-db
+test-exam-db: bin/exam_server build/test_exam_gtk
+	@test -n "$$TEST_DATABASE_URL" || { echo 'Set TEST_DATABASE_URL to a disposable database'; exit 1; }
+	python3 tests/test_exam_db.py --gtk
+
 doctor:
 	bash scripts/doctor.sh
 
@@ -63,4 +71,4 @@ db-seed:
 	PGDATABASE="$$DATABASE_URL" psql -X -v ON_ERROR_STOP=1 -f db/seed.sql
 
 clean:
-	rm -f bin/exam_server bin/exam_client build/test_core
+	rm -f bin/exam_server bin/exam_client build/test_core build/test_exam_gtk

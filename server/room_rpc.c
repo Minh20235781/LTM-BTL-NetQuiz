@@ -109,7 +109,28 @@ static const char *setup_error(RoomSetupStatus status) {
     }
 }
 
+static void load_results(PGconn *conn, const DbJob *job, DbResult *result, const char *room) {
+    const char *params[] = {job->room_user_id, role_name(job->room_role), room};
+    PGresult *rows = PQexecParams(conn,
+        "SELECT r.id,r.name,u.username,to_char(e.submitted_at,'YYYY-MM-DD'),"
+        " e.correct_count,e.total_questions,e.score,e.time_taken_sec"
+        " FROM public.exam_results e JOIN public.exam_rooms r ON r.id=e.room_id"
+        " JOIN public.users u ON u.id=e.user_id"
+        " JOIN public.users viewer ON viewer.id=$1::uuid AND viewer.role=$2 AND viewer.status='ACTIVE'"
+        " AND NOT viewer.must_change_pwd"
+        " WHERE ($3::bigint IS NULL OR r.id=$3::bigint)"
+        " AND (viewer.role='ADMIN' OR (viewer.role='TEACHER' AND r.created_by=viewer.id)"
+        " OR (viewer.role='STUDENT' AND viewer.id=e.user_id AND r.status='FINISHED'))"
+        " ORDER BY e.submitted_at DESC,e.id DESC LIMIT 50", 3, NULL, params, NULL, NULL, 0);
+    reply_rows(result, room ? RES_VIEW_RESULTS : RES_VIEW_HISTORY, rows);
+    PQclear(rows);
+}
+
 void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
+    if (job->opcode == REQ_VIEW_HISTORY && !job->payload_len && job->room_role == ROLE_STUDENT) {
+        load_results(conn, job, result, NULL);
+        return;
+    }
     char scratch[MAX_PAYLOAD_SIZE + 1];
     const char *fields[MAX_PAYLOAD_SIZE / 4 + 1];
     size_t count;
@@ -120,6 +141,10 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
         return;
     }
     RoomSetupStatus status = ROOM_SETUP_INVALID_INPUT;
+    if (job->opcode == REQ_VIEW_RESULTS && count == 1 && number(fields[0], INT64_MAX) > 0) {
+        load_results(conn, job, result, fields[0]);
+        return;
+    }
     if (job->opcode == REQ_LIST_ROOMS && count == 1) {
         load_rooms(conn, job, result, fields[0]);
         return;
@@ -130,6 +155,13 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
             (int)number(fields[4], INT_MAX), (int)number(fields[5], INT_MAX), (int)number(fields[6], INT_MAX)};
         RoomSetupCreated created;
         status = room_setup_create(conn, job->room_user_id, &config, &created);
+        if (status == ROOM_SETUP_NOT_ENOUGH_QUESTIONS) {
+            char message[96];
+            snprintf(message, sizeof(message), "NOT_ENOUGH_QUESTIONS|%d|%d|%d",
+                     created.available_easy, created.available_medium, created.available_hard);
+            room_error(result, message);
+            return;
+        }
         if (status == ROOM_SETUP_OK) {
             char id[24];
             snprintf(id, sizeof(id), "%" PRId64, created.id);

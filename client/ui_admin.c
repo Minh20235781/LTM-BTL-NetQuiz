@@ -1,6 +1,7 @@
 #include "ui_manager.h"
 #include "ui_dashboard.h"
 #include "ui_forms.h"
+#include "ui_room_rpc.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -673,6 +674,37 @@ static void on_admin_action(GtkButton *button, gpointer data) {
     GtkWidget *widget = GTK_WIDGET(button);
     if (ui->session) {
         if (ui->busy) return;
+        if (action == CLOSE_ROOM || action == CANCEL_ROOM) {
+            GtkTreeModel *model;
+            GtkTreeIter selected, row;
+            if (!gtk_tree_selection_get_selected(gtk_tree_view_get_selection(ui->table), &model, &selected)) {
+                gtk_label_set_text(ui->notice, "Chọn một phòng thi trước.");
+                return;
+            }
+            gtk_tree_model_filter_convert_iter_to_child_iter(GTK_TREE_MODEL_FILTER(model), &row, &selected);
+            char *id, *name;
+            int group;
+            gtk_tree_model_get(GTK_TREE_MODEL(ui->store), &row, 5, &id, 0, &name, ADMIN_GROUP, &group, -1);
+            gboolean cancel = action == CANCEL_ROOM || group == ROOM_WAITING + 1;
+            const char *title = cancel ? "Hủy phòng thi" : "Đóng phòng và thu bài";
+            if (group > ROOM_RUNNING + 1) gtk_label_set_text(ui->notice, "Phòng đã kết thúc hoặc đã bị hủy.");
+            else if (ui_confirm(widget, title, name, cancel ? "Hủy phòng" : "Thu bài")) {
+                GString *request = g_string_new(NULL);
+                ui_room_field(request, id);
+                ui_room_field(request, cancel ? "CANCEL" : "CLOSE");
+                const char *error = ui_room_rpc(widget, ui->session, REQ_ADM_CLOSE_ROOM,
+                                                RES_ADM_CLOSE_ROOM, request, NULL);
+                g_string_free(request, TRUE);
+                gtk_label_set_text(ui->notice, error ? error : cancel ? "Đã hủy phòng." : "Máy chủ đang thu bài.");
+                if (!error && cancel) {
+                    gtk_list_store_set(ui->store, &row, ADMIN_GROUP, ROOM_CANCELLED + 1, 3, "Đã hủy", -1);
+                    update_running_stat(ui);
+                } else if (!error) gtk_list_store_set(ui->store, &row, 3, "Đang thu bài", -1);
+            }
+            g_free(id);
+            g_free(name);
+            return;
+        }
         if (action == ADD_USER) {
             UiForm form = ui_form_create(widget, "Tạo tài khoản mới", "Tạo tài khoản");
             GtkEntry *username = ui_form_entry(&form, "Tên đăng nhập", NULL, 32);
@@ -791,6 +823,36 @@ static void on_admin_action(GtkButton *button, gpointer data) {
     for (size_t i = 0; i < G_N_ELEMENTS(cells); ++i) g_free(cells[i]);
 }
 
+static size_t load_admin_rooms(GtkListStore *store, const GPtrArray *rooms) {
+    static const char *states[] = {"Chưa bắt đầu", "Đang thi", "Đã kết thúc", "Đã hủy"};
+    size_t running = 0;
+    gtk_list_store_clear(store);
+    for (guint i = 0; i < rooms->len; ++i) {
+        const UiLiveRoom *room = g_ptr_array_index(rooms, i);
+        char **roster = g_strsplit(room->roster, ",", -1);
+        char *progress = g_strdup_printf("%s/%u", room->submitted, g_strv_length(roster));
+        AdminRow row = {room->state + 1, {room->name, room->subject, room->owner,
+                                         states[room->state], progress, room->id}};
+        insert_admin_row(store, &row, -1);
+        g_strfreev(roster);
+        g_free(progress);
+        running += room->state == ROOM_RUNNING;
+    }
+    return running;
+}
+
+static void refresh_admin_rooms(GtkButton *button, gpointer data) {
+    AdminActions *ui = data;
+    const char *error = NULL;
+    GPtrArray *rooms = ui_room_list(GTK_WIDGET(button), ui->session, &error);
+    if (rooms) {
+        load_admin_rooms(ui->store, rooms);
+        update_running_stat(ui);
+        g_ptr_array_unref(rooms);
+    }
+    gtk_label_set_text(ui->notice, error ? error : "");
+}
+
 static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard *board,
                               gboolean rooms, ClientSession *session) {
     static const char *const titles[] = {
@@ -814,6 +876,12 @@ static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard 
         g_object_set_data(G_OBJECT(button), "admin-action", GINT_TO_POINTER(action));
         g_signal_connect(button, "clicked", G_CALLBACK(on_admin_action), ui);
         gtk_box_pack_start(GTK_BOX(toolbar), button, FALSE, FALSE, 0);
+    }
+    if (session && rooms) {
+        GtkWidget *refresh = gtk_button_new_with_label("Làm mới");
+        gtk_widget_set_name(refresh, "admin-refresh-rooms");
+        g_signal_connect(refresh, "clicked", G_CALLBACK(refresh_admin_rooms), ui);
+        gtk_box_pack_start(GTK_BOX(toolbar), refresh, FALSE, FALSE, 0);
     }
     if (session && !rooms) {
         GtkWidget *refresh = gtk_button_new_with_label("Làm mới");
@@ -921,19 +989,7 @@ static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *sessio
             insert_admin_row(log_store, &activity[i], -1);
     }
 
-    if (live_rooms) {
-        for (guint i = 0; i < live_rooms->len; ++i) {
-            const UiLiveRoom *room = g_ptr_array_index(live_rooms, i);
-            char **roster = g_strsplit(room->roster, ",", -1);
-            char *progress = g_strdup_printf("%s/%u", room->submitted, g_strv_length(roster));
-            int group = room->state + 1;
-            AdminRow row = {group, {room->name, room->subject, room->owner, room_groups[group], progress}};
-            insert_admin_row(room_store, &row, -1);
-            g_strfreev(roster);
-            g_free(progress);
-            running += room->state == ROOM_RUNNING;
-        }
-    }
+    if (live_rooms) running = load_admin_rooms(room_store, live_rooms);
     GtkStack *stack;
     GtkWidget *dashboard = ui_dashboard_create("Quản trị viên", preview, &stack);
     gtk_widget_set_name(GTK_WIDGET(stack), "admin-pages");
@@ -950,6 +1006,7 @@ static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *sessio
         add_admin_actions(exam_rooms, room_store, board, TRUE, NULL);
     } else if (session) {
         add_admin_actions(people, user_store, board, FALSE, session);
+        add_admin_actions(exam_rooms, room_store, board, TRUE, session);
     }
     ui_dashboard_add_page(stack, people, "users", "Người dùng");
     ui_dashboard_add_page(stack, exam_rooms, "rooms", "Phòng thi");

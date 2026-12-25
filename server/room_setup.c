@@ -75,8 +75,8 @@ RoomSetupStatus room_setup_create(PGconn *conn, const char *teacher_id,
         "        'WAITING', $1::uuid"
         " FROM subject CROSS JOIN bank WHERE bank.easy >= $6::int AND bank.medium >= $7::int"
         " AND bank.hard >= $8::int RETURNING id, room_code"
-        ") SELECT id, room_code, EXISTS (SELECT 1 FROM subject)"
-        " FROM (SELECT 1) AS input LEFT JOIN created ON true",
+        ") SELECT id, room_code, EXISTS (SELECT 1 FROM subject), bank.easy, bank.medium, bank.hard"
+        " FROM bank LEFT JOIN created ON true",
         8, NULL, params, NULL, NULL, 0);
 
     RoomSetupCreated room = {0};
@@ -85,6 +85,9 @@ RoomSetupStatus room_setup_create(PGconn *conn, const char *teacher_id,
         if (PQgetvalue(result, 0, 2)[0] == 'f') {
             status = ROOM_SETUP_UNKNOWN_SUBJECT;
         } else if (PQgetisnull(result, 0, 0)) {
+            room.available_easy = atoi(PQgetvalue(result, 0, 3));
+            room.available_medium = atoi(PQgetvalue(result, 0, 4));
+            room.available_hard = atoi(PQgetvalue(result, 0, 5));
             status = ROOM_SETUP_NOT_ENOUGH_QUESTIONS;
         } else {
             room.id = strtoimax(PQgetvalue(result, 0, 0), NULL, 10);
@@ -94,7 +97,7 @@ RoomSetupStatus room_setup_create(PGconn *conn, const char *teacher_id,
     }
     PQclear(result);
     status = finish_transaction(conn, status);
-    if (status == ROOM_SETUP_OK) *created = room;
+    if (status == ROOM_SETUP_OK || status == ROOM_SETUP_NOT_ENOUGH_QUESTIONS) *created = room;
     return status;
 }
 
@@ -169,9 +172,11 @@ static RoomSetupStatus save_students(PGconn *conn, const char *teacher_id, const
     result = PQexecParams(conn,
         "DELETE FROM public.room_participants AS p USING public.users AS u"
         " WHERE p.room_id = $2::bigint AND p.user_id = u.id"
-        " AND NOT (u.username = ANY(string_to_array($1, ',')))",
+        " AND NOT (u.username = ANY(string_to_array($1, ','))) RETURNING p.join_status",
         2, NULL, params, NULL, NULL, 0);
-    status = PQresultStatus(result) == PGRES_COMMAND_OK ? ROOM_SETUP_OK : ROOM_SETUP_DB_ERROR;
+    status = PQresultStatus(result) == PGRES_TUPLES_OK ? ROOM_SETUP_OK : ROOM_SETUP_DB_ERROR;
+    for (int i = 0; status == ROOM_SETUP_OK && i < PQntuples(result); ++i)
+        if (!strcmp(PQgetvalue(result, i, 0), "JOINED")) status = ROOM_SETUP_INVALID_STATE;
     PQclear(result);
     return status;
 }

@@ -26,6 +26,8 @@ typedef struct {
 typedef struct {
     int64_t id;
     char code[37];
+    /* Khi thiếu câu, trả về số câu hiện có theo từng mức độ. */
+    int available_easy, available_medium, available_hard;
 } RoomSetupCreated;
 
 /*

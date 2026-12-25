@@ -18,7 +18,8 @@ typedef enum {
     DB_JOB_ADM_CREATE_USER = 6, /* ADMIN tạo tài khoản mới (TEACHER/STUDENT/ADMIN) */
     DB_JOB_ADM_UPDATE_USER = 7, /* ADMIN khóa/mở khóa hoặc đổi vai trò trong transaction */
     DB_JOB_ADM_RESET_PWD = 8,   /* ADMIN đặt lại mật khẩu tạm */
-    DB_JOB_ROOM = 9            /* Tạo phòng, liệt kê phòng và chỉ định sinh viên */
+    DB_JOB_ROOM = 9,
+    DB_JOB_EXAM = 10
 } DbJobType;
 
 /* Công việc đẩy vào hàng đợi để luồng DB xử lý; mang kèm client_fd + generation để đối chiếu khi trả kết quả. */
@@ -33,6 +34,8 @@ typedef struct {
     size_t payload_len;
     char room_user_id[37];
     UserRole room_role;
+    long exam_room;
+    char exam_token[33];
 } DbJob;
 
 /* Kết quả luồng DB trả về luồng chính qua hàng đợi + self-pipe; luồng DB không bao giờ ghi trực tiếp ra socket. */
@@ -44,6 +47,9 @@ typedef struct {
     uint8_t opcode;
     uint64_t epoch;
     int ok;
+    long exam_room;
+    char exam_token[33];
+    const char *exam_error;
     char *payload;
     size_t payload_len;
 } DbResult;

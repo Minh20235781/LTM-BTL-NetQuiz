@@ -50,7 +50,7 @@ Header, checksum và version `01` giữ nguyên. Bổ sung/đổi quyền các o
 
 REQ_LIST_ROOMS phải lọc theo danh tính session: STUDENT phòng được chỉ định, TEACHER phòng mình tạo, ADMIN tất cả. REQ_JOIN_ROOM chỉ chấp nhận thí sinh đã ASSIGNED trong phòng WAITING; chuyển JOINED khi vào sảnh. Không tin role/user_id từ payload.
 
-REQ_ADD_QUESTION thêm usage_type PRACTICE/EXAM; thi và luyện tập chỉ bốc câu APPROVED đúng loại. RES_RECONNECT trả remaining_sec lúc đóng băng; reconnect đặt hạn cá nhân mới bằng now + remaining_sec. Lần mất mạng thứ tư hoặc hết 300 giây ân hạn phải AUTO_SUBMIT. Registry và các handler nghiệp vụ này vẫn chưa được triển khai; helper/RBAC/schema được cập nhật để làm nền tảng, không tự coi opcode đã xử lý thành công.
+REQ_ADD_QUESTION thêm usage_type PRACTICE/EXAM. Phòng thi chỉ bốc câu APPROVED loại EXAM.
 
 ## Danh sách và cấu hình phòng thi
 
@@ -66,6 +66,32 @@ Các yêu cầu dùng định dạng trường có escape của `protocol_pack_f
 
 Giảng viên chỉ nhận phòng mình tạo. Sinh viên chỉ nhận phòng có tên mình trong `room_participants`, với trường danh sách thí sinh để trống. ADMIN nhận tất cả phòng và số bài đã nộp. Số bài đã nộp trả về 0 cho các vai trò khác.
 
+## Vào phòng, làm bài và nộp bài
+
+Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng đầu. Chỉ số câu bắt đầu từ 1. Phản hồi giữ `seq_id` của yêu cầu. Thông báo chủ động dùng `seq_id = 0`. Lỗi dùng `RES_ERROR` kèm mã lỗi.
+
+| Yêu cầu | Payload | Phản hồi |
+|---|---|---|
+| `REQ_JOIN_ROOM` | `token\|room_id` | `RES_JOIN_ROOM` với `0\|tên phòng\|số phút\|tổng câu` |
+| `REQ_START_ROOM` | `token\|room_id` | `REQ_START_ROOM` với `0` cho chủ phòng |
+| `ACK_EXAM_RCV` | `token\|room_id\|tổng câu\|checksum` | `ACK_EXAM_RCV` với `0` |
+| `REQ_UPDATE_ANS` | `token\|room_id\|chỉ số câu\|A` | `RES_UPDATE_ANS` với `0` |
+| `REQ_SUBMIT_EXAM` | `token\|room_id` hoặc `token\|room_id\|chuỗi đáp án` | `RES_SUBMIT_EXAM` với `điểm\|số đúng\|tổng câu\|số giây làm bài` |
+| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` |
+| `REQ_ADM_CLOSE_ROOM` | `token\|room_id\|CLOSE` hoặc `token\|room_id\|CANCEL` | `RES_ADM_CLOSE_ROOM` với `0` |
+| `REQ_VIEW_HISTORY` | `token` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của sinh viên |
+| `REQ_VIEW_RESULTS` | `token\|room_id` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |
+
+Mỗi kết quả có 8 trường theo thứ tự ID phòng, tên phòng, username, ngày nộp, số đúng, tổng câu, điểm và số giây làm bài. Giảng viên chỉ xem phòng mình tạo. ADMIN xem mọi phòng. Sinh viên chỉ nhận kết quả của chính mình trong phòng đã kết thúc. Điểm trả trực tiếp khi nộp có thể xem ngay trong phiên.
+
+Server gửi riêng từng thí sinh trong sảnh một khung `NOTIFY_START_EXAM`. Đề có dạng `room_id|số giây|tổng câu`, tiếp theo là nhóm `chỉ số|nội dung|A|B|C|D` cho từng câu. Client kiểm tra đủ nhóm, chỉ số và checksum trước khi ACK. Trường checksum trong ACK là số thập phân của `protocol_checksum` trên toàn bộ payload đề đã đóng gói. Đề tối đa 100 câu và phải vừa một khung, kể cả phần bổ sung khi nối lại.
+
+Chuỗi đáp án có một ký tự `A`–`D` hoặc `-` cho mỗi câu theo thứ tự hiển thị. Nếu gửi chuỗi khi nộp, server dùng chuỗi đó làm lựa chọn cuối cùng. Nếu chỉ gửi ID phòng, server chấm từ cache. Khi hết giờ, server gửi `NOTIFY_TIME_OUT` với ID phòng rồi trả kết quả sau khi ghi DB.
+
+Nếu nối lại khi vẫn ở sảnh, server trả `0|0|LOBBY`. Trạng thái `WAIT_ACK` giữ nguyên thời lượng. Sau 300 giây chờ ACK, server tự nộp. Khi nối lại trong trạng thái này, client cần ACK đề. Với `ACTIVE`, đồng hồ chạy tiếp từ số giây đã đóng băng. Lần mất mạng thứ tư hoặc hết 300 giây ân hạn dẫn đến tự nộp. Khi khởi động lại, server dùng mốc mất mạng đã lưu hoặc thời điểm snapshot cuối nếu phiên đang chạy.
+
+ADMIN có thể bỏ trường hành động để dùng `CLOSE`. Với phòng đang thi, `CLOSE` thu bài của mọi phiên còn lại. Với phòng chờ, `CLOSE` chuyển sang `CANCELLED`. `CANCEL` hủy các phiên chưa nộp. Các kết quả đã ghi vẫn được giữ.
+
 ## Phần cần triển khai tiếp
 
-Giữ nguyên các vấn đề cần chốt tại mục 13 README về giao thức nghiệp vụ, ACK/deadline, cấp ADMIN từ xa và luyện tập. Bảng quyền opcode đã có, nhưng kiểm tra sở hữu phòng, trạng thái bài thi và dữ liệu theo người dùng cần được thêm vào các handler khi phát triển từng module.
+Xem mục 13 README về cấp ADMIN từ xa, luyện tập và các opcode còn lại.

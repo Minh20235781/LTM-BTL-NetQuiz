@@ -1,6 +1,7 @@
 #include "admin_manager.h"
 #include "auth_session.h"
 #include "db_engine.h"
+#include "exam_rpc.h"
 #include "logger.h"
 #include "network_engine.h"
 #include "protocol.h"
@@ -49,6 +50,15 @@ static int submit_packed_job(ServerApp *app, NetworkServer *srv, int fd, uint64_
 
 static void revoke_user_connections(ServerApp *app, NetworkServer *srv, const char *user_id) {
     if (!user_id || !*user_id) return;
+    for (size_t i = 0; i < MAX_SESSIONS; ++i) {
+        UserSession *s = &app->sessions.items[i];
+        if (!s->active || !s->paper || strcmp(s->user_id,user_id) ||
+            s->exam_status == EXAM_SUBMITTED) continue;
+        if (s->exam_status == EXAM_ACTIVE) s->remaining_sec = session_remaining(s,time(NULL));
+        s->exam_status = EXAM_SUBMITTING;
+        if (s->socket_fd >= 0) network_close_client(srv,s->socket_fd,s->socket_gen);
+        s->socket_fd = -1;
+    }
     int fds[MAX_SESSIONS];
     uint64_t gens[MAX_SESSIONS];
     size_t n = session_registry_revoke_user(&app->sessions, user_id, fds, gens, MAX_SESSIONS);
@@ -266,6 +276,8 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
 
     if (h->opcode == REQ_LOGOUT) {
         if (sess) {
+            if (sess->pending || (sess->paper && sess->exam_status != EXAM_SUBMITTED))
+                return send_error(srv,fd,gen,h->seq_id,"EXAM_IN_PROGRESS");
             logger_write("LOGOUT", "OK", sess->username);
             session_registry_remove(&app->sessions, sess);
         }
@@ -275,18 +287,31 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     if (!app->db) return send_error(srv, fd, gen, h->seq_id, "DB_DISABLED");
 
     switch (h->opcode) {
+    case REQ_JOIN_ROOM:
+    case REQ_START_ROOM:
+    case REQ_ADM_CLOSE_ROOM:
+    case REQ_RECONNECT:
+    case ACK_EXAM_RCV:
+    case REQ_UPDATE_ANS:
+    case REQ_SUBMIT_EXAM:
+        if (!app->sessions.restored) return send_error(srv,fd,gen,h->seq_id,"RESTORING");
+        return exam_request(srv,app->db,&app->sessions,sess,fd,gen,h,payload);
     case REQ_LIST_ROOMS:
+    case REQ_VIEW_HISTORY:
+    case REQ_VIEW_RESULTS:
     case REQ_CREATE_ROOM:
     case REQ_LIST_STUDENTS:
     case REQ_ASSIGN_STUDENTS: {
         size_t token_size = strlen(sess->token);
-        if (h->payload_len <= token_size || payload[token_size] != '|' ||
+        int history = h->opcode == REQ_VIEW_HISTORY && h->payload_len == token_size;
+        if ((!history && (h->payload_len <= token_size || payload[token_size] != '|')) ||
             memcmp(payload, sess->token, token_size)) {
             return send_error(srv, fd, gen, h->seq_id, "INVALID_TOKEN");
         }
         DbJob job = {.type = DB_JOB_ROOM, .client_fd = fd, .client_generation = gen,
             .seq_id = h->seq_id, .opcode = h->opcode, .room_role = sess->role,
-            .payload = (char *)payload + token_size + 1, .payload_len = h->payload_len - token_size - 1};
+            .payload = history ? NULL : (char *)payload + token_size + 1,
+            .payload_len = history ? 0 : h->payload_len - token_size - 1};
         memcpy(job.room_user_id, sess->user_id, sizeof(job.room_user_id));
         if (db_engine_submit(app->db, &job)) return send_error(srv, fd, gen, h->seq_id, "SERVER_BUSY");
         return 0;
@@ -312,6 +337,10 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
 
 static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user_data) {
     ServerApp *app = user_data;
+    if (res->type == DB_JOB_EXAM) {
+        exam_result(srv,&app->sessions,res);
+        return;
+    }
     if (res->type == DB_JOB_HEALTH) {
         const char *text = res->ok ? "DB_OK" : "DB_ERROR";
         network_send_packet(srv, res->client_fd, res->client_generation,
@@ -367,6 +396,19 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
             return;
         }
         UserRole role = (UserRole)atoi(f[3]);
+        UserSession *current = session_registry_find_by_fd(&app->sessions,res->client_fd,res->client_generation);
+        if (current && (current->pending || current->room_id)) {
+            send_error(srv,res->client_fd,res->client_generation,res->seq_id,"EXAM_IN_PROGRESS");
+            return;
+        }
+        for (size_t i = 0; i < MAX_SESSIONS; ++i) {
+            UserSession *other = &app->sessions.items[i];
+            if (other->active && other->room_id && !strcmp(other->user_id,f[1]) &&
+                other->exam_status != EXAM_SUBMITTED) {
+                send_error(srv,res->client_fd,res->client_generation,res->seq_id,"EXAM_IN_PROGRESS");
+                return;
+            }
+        }
         int must_change = atoi(f[4]) ? 1 : 0;
         char token[33];
         UserSession *sess = session_registry_create(&app->sessions, f[1], f[2], f[5], role, must_change,
@@ -497,7 +539,12 @@ static void app_on_disconnect(NetworkServer *srv, int fd, uint64_t gen,
     (void)srv;
     (void)ip;
     ServerApp *app = user_data;
-    session_registry_remove_by_fd(&app->sessions, fd, gen);
+    exam_disconnect(&app->sessions,session_registry_find_by_fd(&app->sessions,fd,gen));
+}
+
+static void app_on_tick(NetworkServer *srv, time_t now, void *user_data) {
+    ServerApp *app = user_data;
+    exam_tick(srv,app->db,&app->sessions,now);
 }
 
 static void usage(const char *name) {
@@ -528,13 +575,17 @@ int main(int argc, char **argv) {
 
     ServerApp app = { .db = db, .auth_epoch = 1 };
     session_registry_init(&app.sessions);
+    exam_tick(NULL,db,&app.sessions,time(NULL));
     NetworkCallbacks callbacks = {
         .on_packet = app_on_packet,
         .on_db_result = app_on_db_result,
         .on_disconnect = app_on_disconnect,
-        .on_tick = NULL,
+        .on_tick = app_on_tick,
         .user_data = &app
     };
     int rc = network_run_with_callbacks(host, port, db, &callbacks);
-    db_engine_stop(db); logger_close(); return rc;
+    db_engine_stop(db);
+    for (size_t i = 0; i < MAX_SESSIONS; ++i)
+        session_registry_remove(&app.sessions,&app.sessions.items[i]);
+    logger_close(); return rc;
 }
