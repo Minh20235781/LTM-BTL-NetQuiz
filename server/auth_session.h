@@ -41,6 +41,8 @@ int auth_can_execute(uint8_t opcode, UserRole role);
 int auth_username_valid(const char *username);
 int auth_password_valid(const char *password);
 int auth_fullname_valid(const char *fullname, char *trimmed_out, size_t capacity);
+/* Kiểm tra khóa tài khoản khi sai mật khẩu: bảo vệ ADMIN đang ACTIVE cuối cùng không bị tự khóa. */
+int auth_should_lock_on_failure(UserRole role, int failed_attempts_after, int active_admins);
 
 /* Quản lý danh sách phiên trên luồng chính: cấp token, tra cứu và thu hồi phiên. */
 void session_registry_init(SessionRegistry *reg);

@@ -267,21 +267,36 @@ static int run_login_job(PGconn *conn, const DbJob *job, DbResult *result) {
         const char *err[] = {"3", "INVALID_PAYLOAD"};
         return set_result_fields(result, 1, err, 2);
     }
-    const char *ip = f[0], *username = f[1], *password = f[2];
+
+    /* Sao chép ip và username sang buffer riêng để không bị mất khi xóa sạch scratch chứa password. */
+    char ip[64], username[33];
+    snprintf(ip, sizeof(ip), "%s", f[0]);
+    snprintf(username, sizeof(username), "%s", f[1]);
+
+    PGresult *tr = PQexec(conn, "BEGIN");
+    if (!tr || PQresultStatus(tr) != PGRES_COMMAND_OK) {
+        if (tr) PQclear(tr);
+        OPENSSL_cleanse(scratch, sizeof(scratch));
+        return -1;
+    }
+    PQclear(tr);
+
+    /* Khóa dòng user bằng FOR UPDATE để giữ nhất quán role/status/hash suốt giao dịch đăng nhập. */
     const char *params[1] = {username};
     PGresult *r = PQexecParams(conn,
         "SELECT id::text, salt, password_hash, full_name, role, status, "
         "failed_attempts, must_change_pwd::int "
-        "FROM public.users WHERE username = $1",
+        "FROM public.users WHERE username = $1 FOR UPDATE",
         1, NULL, params, NULL, NULL, 0);
-    if (!r) { OPENSSL_cleanse(scratch, sizeof(scratch)); return -1; }
-    if (PQresultStatus(r) != PGRES_TUPLES_OK) {
-        PQclear(r);
+    if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
+        if (r) PQclear(r);
+        PQclear(PQexec(conn, "ROLLBACK"));
         OPENSSL_cleanse(scratch, sizeof(scratch));
         return -1;
     }
     if (PQntuples(r) != 1) {
         PQclear(r);
+        PQclear(PQexec(conn, "ROLLBACK"));
         insert_audit_log(conn, ip, username, "LOGIN", "FAIL", "Unknown username");
         OPENSSL_cleanse(scratch, sizeof(scratch));
         const char *bad[] = {"1", "INVALID_CREDENTIALS"};
@@ -300,12 +315,14 @@ static int run_login_job(PGconn *conn, const DbJob *job, DbResult *result) {
     PQclear(r);
 
     if (strcmp(status_str, "LOCKED") == 0) {
+        PQclear(PQexec(conn, "ROLLBACK"));
         insert_audit_log(conn, ip, username, "LOGIN", "DENIED", "Account locked");
         OPENSSL_cleanse(scratch, sizeof(scratch));
         const char *locked[] = {"2", "ACCOUNT_LOCKED"};
         return set_result_fields(result, 1, locked, 2);
     }
     if (strcmp(status_str, "PENDING") == 0) {
+        PQclear(PQexec(conn, "ROLLBACK"));
         insert_audit_log(conn, ip, username, "LOGIN", "DENIED", "Account pending");
         OPENSSL_cleanse(scratch, sizeof(scratch));
         const char *pending[] = {"2", "ACCOUNT_PENDING"};
@@ -313,41 +330,121 @@ static int run_login_job(PGconn *conn, const DbJob *job, DbResult *result) {
     }
 
     char computed_hash[65];
-    int hash_ok = password_hash(password, salt, computed_hash) == 0 &&
+    int hash_ok = password_hash(f[2], salt, computed_hash) == 0 &&
                   secure_equal(computed_hash, stored_hash);
     OPENSSL_cleanse(computed_hash, sizeof(computed_hash));
     OPENSSL_cleanse(scratch, sizeof(scratch));
 
+    UserRole cur_role = admin_role_from_str(role_str);
     if (!hash_ok) {
-        const char *u_params[1] = {user_id};
+        int active_admins = 0;
+        int latest_failed = failed_attempts;
+        int already_locked = 0;
+        if (cur_role == ROLE_ADMIN) {
+            /* Nhả khóa dòng đơn và khóa toàn bộ ADMIN + dòng đích theo thứ tự id để đồng bộ với ADM_UPDATE_USER, tránh deadlock. */
+            PQclear(PQexec(conn, "ROLLBACK"));
+            PGresult *tr2 = PQexec(conn, "BEGIN");
+            if (!tr2 || PQresultStatus(tr2) != PGRES_COMMAND_OK) {
+                if (tr2) PQclear(tr2);
+                return -1;
+            }
+            PQclear(tr2);
+            const char *ap[1] = {user_id};
+            PGresult *ar = PQexecParams(conn,
+                "SELECT id::text, role, status, failed_attempts FROM public.users "
+                "WHERE role = 'ADMIN' OR id = $1::uuid ORDER BY id FOR UPDATE",
+                1, NULL, ap, NULL, NULL, 0);
+            if (!ar || PQresultStatus(ar) != PGRES_TUPLES_OK) {
+                if (ar) PQclear(ar);
+                PQclear(PQexec(conn, "ROLLBACK"));
+                return -1;
+            }
+            int arows = PQntuples(ar);
+            for (int i = 0; i < arows; ++i) {
+                const char *aid = PQgetvalue(ar, i, 0);
+                const char *arole = PQgetvalue(ar, i, 1);
+                const char *ast = PQgetvalue(ar, i, 2);
+                if (strcmp(arole, "ADMIN") == 0 && strcmp(ast, "ACTIVE") == 0) ++active_admins;
+                if (strcmp(aid, user_id) == 0) {
+                    cur_role = admin_role_from_str(arole);
+                    if (strcmp(ast, "LOCKED") == 0) already_locked = 1;
+                    latest_failed = atoi(PQgetvalue(ar, i, 3));
+                }
+            }
+            PQclear(ar);
+        }
+        if (already_locked) {
+            PQclear(PQexec(conn, "ROLLBACK"));
+            insert_audit_log(conn, ip, username, "LOGIN", "DENIED", "Account locked");
+            const char *locked[] = {"2", "ACCOUNT_LOCKED"};
+            return set_result_fields(result, 1, locked, 2);
+        }
+
+        int next_failed = latest_failed + 1;
+        int should_lock = auth_should_lock_on_failure(cur_role, next_failed, active_admins);
+        const char *lock_flag = should_lock ? "1" : "0";
+        const char *u_params[2] = {user_id, lock_flag};
         PGresult *ur = PQexecParams(conn,
             "UPDATE public.users "
             "SET failed_attempts = failed_attempts + 1, "
-            "    status = CASE WHEN failed_attempts + 1 >= 5 THEN 'LOCKED' ELSE status END "
+            "    status = CASE WHEN $2::int = 1 THEN 'LOCKED' ELSE status END "
             "WHERE id = $1::uuid",
-            1, NULL, u_params, NULL, NULL, 0);
-        if (ur) PQclear(ur);
-        int locked_now = failed_attempts + 1 >= 5;
-        insert_audit_log(conn, ip, username, "LOGIN", "FAIL",
-                         locked_now ? "Wrong password (locked after 5 attempts)" : "Wrong password");
-        const char *res_f[] = {locked_now ? "2" : "1",
-                               locked_now ? "ACCOUNT_LOCKED" : "INVALID_CREDENTIALS"};
+            2, NULL, u_params, NULL, NULL, 0);
+        if (!ur || PQresultStatus(ur) != PGRES_COMMAND_OK) {
+            if (ur) PQclear(ur);
+            PQclear(PQexec(conn, "ROLLBACK"));
+            return -1;
+        }
+        PQclear(ur);
+
+        const char *reason = should_lock ? "Wrong password (locked after 5 attempts)"
+            : (cur_role == ROLE_ADMIN && next_failed >= 5 && active_admins <= 1)
+                ? "Wrong password (last active ADMIN protected from lockout)"
+                : "Wrong password";
+        insert_audit_log(conn, ip, username, "LOGIN", "FAIL", reason);
+
+        PGresult *cr = PQexec(conn, "COMMIT");
+        if (!cr || PQresultStatus(cr) != PGRES_COMMAND_OK) {
+            if (cr) PQclear(cr);
+            PQclear(PQexec(conn, "ROLLBACK"));
+            return -1;
+        }
+        PQclear(cr);
+
+        const char *res_f[] = {should_lock ? "2" : "1",
+                               should_lock ? "ACCOUNT_LOCKED" : "INVALID_CREDENTIALS"};
         return set_result_fields(result, 1, res_f, 2);
     }
 
     const char *u_params[1] = {user_id};
     PGresult *ur = PQexecParams(conn,
-        "UPDATE public.users SET failed_attempts = 0, last_login_at = now() WHERE id = $1::uuid",
+        "UPDATE public.users SET failed_attempts = 0, last_login_at = now() "
+        "WHERE id = $1::uuid AND status = 'ACTIVE'",
         1, NULL, u_params, NULL, NULL, 0);
     if (!ur || PQresultStatus(ur) != PGRES_COMMAND_OK) {
         if (ur) PQclear(ur);
+        PQclear(PQexec(conn, "ROLLBACK"));
         return -1;
     }
+    int updated = atoi(PQcmdTuples(ur));
     PQclear(ur);
+    if (updated != 1) {
+        PQclear(PQexec(conn, "ROLLBACK"));
+        const char *bad[] = {"2", "ACCOUNT_LOCKED"};
+        return set_result_fields(result, 1, bad, 2);
+    }
+
     insert_audit_log(conn, ip, username, "LOGIN", "OK", role_str);
+    PGresult *cr = PQexec(conn, "COMMIT");
+    if (!cr || PQresultStatus(cr) != PGRES_COMMAND_OK) {
+        if (cr) PQclear(cr);
+        PQclear(PQexec(conn, "ROLLBACK"));
+        return -1;
+    }
+    PQclear(cr);
 
     char role_num[8];
-    snprintf(role_num, sizeof(role_num), "%d", (int)admin_role_from_str(role_str));
+    snprintf(role_num, sizeof(role_num), "%d", (int)cur_role);
     const char *ok_fields[] = {"0", user_id, username, role_num, must_change, full_name};
     return set_result_fields(result, 1, ok_fields, 6);
 }
@@ -674,6 +771,10 @@ static int run_adm_reset_pwd_job(PGconn *conn, const DbJob *job, DbResult *resul
         return set_result_fields(result, 1, err, 3);
     }
     const char *ip = f[0], *actor = f[1], *target = f[2], *salt = f[3], *hash = f[4];
+    PGresult *tr = PQexec(conn, "BEGIN");
+    if (!tr || PQresultStatus(tr) != PGRES_COMMAND_OK) { if (tr) PQclear(tr); return -1; }
+    PQclear(tr);
+
     const char *params[3] = {salt, hash, target};
     PGresult *r = PQexecParams(conn,
         "UPDATE public.users "
@@ -682,10 +783,12 @@ static int run_adm_reset_pwd_job(PGconn *conn, const DbJob *job, DbResult *resul
         3, NULL, params, NULL, NULL, 0);
     if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
         if (r) PQclear(r);
+        PQclear(PQexec(conn, "ROLLBACK"));
         return -1;
     }
     if (PQntuples(r) != 1) {
         PQclear(r);
+        PQclear(PQexec(conn, "ROLLBACK"));
         const char *nf[] = {"1", "", "USER_NOT_FOUND"};
         return set_result_fields(result, 1, nf, 3);
     }
@@ -694,6 +797,13 @@ static int run_adm_reset_pwd_job(PGconn *conn, const DbJob *job, DbResult *resul
     PQclear(r);
     snprintf(detail, sizeof(detail), "Reset temp password for %s", target);
     insert_audit_log(conn, ip, actor, "ADM_RESET_PWD", "OK", detail);
+    PGresult *cr = PQexec(conn, "COMMIT");
+    if (!cr || PQresultStatus(cr) != PGRES_COMMAND_OK) {
+        if (cr) PQclear(cr);
+        PQclear(PQexec(conn, "ROLLBACK"));
+        return -1;
+    }
+    PQclear(cr);
     const char *ok_f[] = {"0", target_id, "OK"};
     return set_result_fields(result, 1, ok_f, 3);
 }
@@ -706,6 +816,7 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
     result->client_generation = job->client_generation;
     result->seq_id = job->seq_id;
     result->opcode = job->opcode;
+    result->epoch = job->epoch;
 
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (db_ensure_connected(db, conn_ptr) != 0) break;

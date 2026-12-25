@@ -29,5 +29,6 @@ int network_run_with_callbacks(const char *host, unsigned short port, DbEngine *
 int network_send_packet(NetworkServer *srv, int fd, uint64_t generation,
                         uint8_t opcode, uint32_t seq, const void *payload, size_t len);
 int network_close_client(NetworkServer *srv, int fd, uint64_t generation);
+int network_client_alive(const NetworkServer *srv, int fd, uint64_t generation);
 size_t network_client_count(const NetworkServer *srv);
 #endif
