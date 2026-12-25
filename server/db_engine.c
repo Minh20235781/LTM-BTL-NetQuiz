@@ -483,11 +483,13 @@ static int run_change_pwd_job(PGconn *conn, const DbJob *job, DbResult *result) 
     OPENSSL_cleanse(check_same, sizeof(check_same));
 
     if (!ok_old) {
+        insert_audit_log(conn, ip, username, "CHANGE_PWD", "FAIL", "WRONG_OLD_PASSWORD");
         OPENSSL_cleanse(scratch, sizeof(scratch));
         const char *bad[] = {"1", "WRONG_OLD_PASSWORD"};
         return set_result_fields(result, 1, bad, 2);
     }
     if (same_pwd) {
+        insert_audit_log(conn, ip, username, "CHANGE_PWD", "FAIL", "PASSWORD_UNCHANGED");
         OPENSSL_cleanse(scratch, sizeof(scratch));
         const char *bad[] = {"1", "PASSWORD_UNCHANGED"};
         return set_result_fields(result, 1, bad, 2);
@@ -693,6 +695,9 @@ static int run_adm_update_user_job(PGconn *conn, const DbJob *job, DbResult *res
 
     if (!found_target) {
         PQclear(PQexec(conn, "ROLLBACK"));
+        char detail[160];
+        snprintf(detail, sizeof(detail), "Target=%s USER_NOT_FOUND", target_username);
+        insert_audit_log(conn, ip, actor_name, "ADM_UPDATE_USER", "FAIL", detail);
         const char *nf[] = {"1", "", "USER_NOT_FOUND"};
         return set_result_fields(result, 1, nf, 3);
     }
@@ -702,6 +707,7 @@ static int run_adm_update_user_job(PGconn *conn, const DbJob *job, DbResult *res
     if (strcmp(action, "SET_STATUS") == 0) {
         if (strcmp(value, "ACTIVE") != 0 && strcmp(value, "LOCKED") != 0) {
             PQclear(PQexec(conn, "ROLLBACK"));
+            insert_audit_log(conn, ip, actor_name, "ADM_UPDATE_USER", "FAIL", "INVALID_STATUS");
             const char *bad[] = {"3", "", "INVALID_STATUS"};
             return set_result_fields(result, 1, bad, 3);
         }
@@ -710,11 +716,13 @@ static int run_adm_update_user_job(PGconn *conn, const DbJob *job, DbResult *res
         next_role = admin_role_from_str(value);
         if (next_role == ROLE_NONE) {
             PQclear(PQexec(conn, "ROLLBACK"));
+            insert_audit_log(conn, ip, actor_name, "ADM_UPDATE_USER", "FAIL", "INVALID_ROLE");
             const char *bad[] = {"3", "", "INVALID_ROLE"};
             return set_result_fields(result, 1, bad, 3);
         }
     } else {
         PQclear(PQexec(conn, "ROLLBACK"));
+        insert_audit_log(conn, ip, actor_name, "ADM_UPDATE_USER", "FAIL", "INVALID_ACTION");
         const char *bad[] = {"3", "", "INVALID_ACTION"};
         return set_result_fields(result, 1, bad, 3);
     }
@@ -788,6 +796,9 @@ static int run_adm_reset_pwd_job(PGconn *conn, const DbJob *job, DbResult *resul
     if (PQntuples(r) != 1) {
         PQclear(r);
         PQclear(PQexec(conn, "ROLLBACK"));
+        char detail[160];
+        snprintf(detail, sizeof(detail), "Target=%s USER_NOT_FOUND", target);
+        insert_audit_log(conn, ip, actor, "ADM_RESET_PWD", "FAIL", detail);
         const char *nf[] = {"1", "", "USER_NOT_FOUND"};
         return set_result_fields(result, 1, nf, 3);
     }
@@ -807,6 +818,303 @@ static int run_adm_reset_pwd_job(PGconn *conn, const DbJob *job, DbResult *resul
     return set_result_fields(result, 1, ok_f, 3);
 }
 
+static int run_list_subjects_job(PGconn *conn, DbResult *result) {
+    PGresult *r = PQexecParams(conn,
+        "SELECT s.code, s.name, "
+        "       count(q.id) FILTER (WHERE q.usage_type = 'PRACTICE' AND q.status = 'APPROVED')::int "
+        "FROM public.subjects s "
+        "LEFT JOIN public.questions q ON q.subject_code = s.code "
+        "GROUP BY s.code, s.name ORDER BY s.code",
+        0, NULL, NULL, NULL, NULL, 0);
+    if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
+        if (r) PQclear(r);
+        return -1;
+    }
+    int nrows = PQntuples(r);
+    if (nrows > 100) nrows = 100;
+    enum { HEADER_F = 2, ROW_F = 3, MAX_ROWS = 100 };
+    const char *fields[HEADER_F + MAX_ROWS * ROW_F];
+    char count_str[16];
+    snprintf(count_str, sizeof(count_str), "%d", nrows);
+    fields[0] = "SUBJECTS";
+    fields[1] = count_str;
+    for (int i = 0; i < nrows; ++i) {
+        fields[HEADER_F + i * ROW_F + 0] = PQgetvalue(r, i, 0);
+        fields[HEADER_F + i * ROW_F + 1] = PQgetvalue(r, i, 1);
+        fields[HEADER_F + i * ROW_F + 2] = PQgetvalue(r, i, 2);
+    }
+    int rc = set_result_fields(result, 1, fields, HEADER_F + (size_t)nrows * ROW_F);
+    PQclear(r);
+    return rc;
+}
+
+static int run_start_practice_job(PGconn *conn, const DbJob *job, DbResult *result) {
+    char scratch[512];
+    const char *f[4];
+    size_t n = 0;
+    /* Payload: subject_code | difficulty (0..3) | num_questions (1..30) | duration_min */
+    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
+                               scratch, sizeof(scratch), f, 4, &n) != 0 || n != 4) {
+        const char *err[] = {"1", "INVALID_PAYLOAD"};
+        return set_result_fields(result, 1, err, 2);
+    }
+    int diff = atoi(f[1]);
+    int num_q = atoi(f[2]);
+    int dur_min = atoi(f[3]);
+    if (diff < 0 || diff > 3 || num_q <= 0 || num_q > 30 || dur_min <= 0 || dur_min > 180) {
+        const char *err[] = {"1", "INVALID_CONFIG"};
+        return set_result_fields(result, 1, err, 2);
+    }
+    char diff_str[16], lim_str[16], dur_sec_str[16];
+    snprintf(diff_str, sizeof(diff_str), "%d", diff);
+    snprintf(lim_str, sizeof(lim_str), "%d", num_q);
+    snprintf(dur_sec_str, sizeof(dur_sec_str), "%d", dur_min * 60);
+
+    const char *params[3] = {f[0], diff_str, lim_str};
+    /* Chỉ bốc câu hỏi APPROVED có usage_type = 'PRACTICE', tuyệt đối không lộ câu EXAM. */
+    PGresult *r = PQexecParams(conn,
+        "SELECT id::text, content, opt_a, opt_b, opt_c, opt_d, correct_opt "
+        "FROM public.questions "
+        "WHERE subject_code = $1 "
+        "  AND ($2::int = 0 OR difficulty = $2::int) "
+        "  AND usage_type = 'PRACTICE' AND status = 'APPROVED' "
+        "ORDER BY random() LIMIT $3::int",
+        3, NULL, params, NULL, NULL, 0);
+    if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
+        if (r) PQclear(r);
+        return -1;
+    }
+    int nrows = PQntuples(r);
+    if (nrows <= 0) {
+        PQclear(r);
+        const char *empty[] = {"1", "NO_PRACTICE_QUESTIONS"};
+        return set_result_fields(result, 1, empty, 2);
+    }
+    enum { HEADER_F = 3, ROW_F = 7, MAX_ROWS = 30 };
+    if (nrows > MAX_ROWS) nrows = MAX_ROWS;
+    const char *fields[HEADER_F + MAX_ROWS * ROW_F];
+    char cnt_str[16];
+    snprintf(cnt_str, sizeof(cnt_str), "%d", nrows);
+    fields[0] = "0";
+    fields[1] = dur_sec_str;
+    fields[2] = cnt_str;
+    for (int i = 0; i < nrows; ++i) {
+        for (int c = 0; c < ROW_F; ++c)
+            fields[HEADER_F + i * ROW_F + c] = PQgetvalue(r, i, c);
+    }
+    int rc = set_result_fields(result, 1, fields, HEADER_F + (size_t)nrows * ROW_F);
+    PQclear(r);
+    return rc;
+}
+
+static int run_submit_practice_job(PGconn *conn, const DbJob *job, DbResult *result) {
+    char scratch[4096];
+    const char *f[12];
+    size_t n = 0;
+    /*
+     * Payload: ip | user_id | username | mode | room_id | score | correct_count |
+     *          total_questions | time_taken_sec | answers_json | q_ids_csv | auto_flag
+     */
+    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
+                               scratch, sizeof(scratch), f, 12, &n) != 0 || n != 12) {
+        const char *err[] = {"1", "INVALID_PAYLOAD"};
+        return set_result_fields(result, 1, err, 2);
+    }
+    const char *ip = f[0], *user_id = f[1], *username = f[2], *mode = f[3];
+    const char *room_str = f[4], *score_str = f[5], *correct_str = f[6];
+    const char *total_str = f[7], *time_str = f[8], *ans_json = f[9];
+    const char *q_ids_csv = f[10];
+    int is_auto = atoi(f[11]) != 0;
+    long room_id = strtol(room_str, NULL, 10);
+
+    PGresult *tr = PQexec(conn, "BEGIN");
+    if (!tr || PQresultStatus(tr) != PGRES_COMMAND_OK) { if (tr) PQclear(tr); return -1; }
+    PQclear(tr);
+
+    const char *ins_params[8] = {
+        room_id > 0 ? room_str : NULL,
+        user_id, mode, score_str, correct_str, total_str, time_str, ans_json
+    };
+    PGresult *ir = PQexecParams(conn,
+        "INSERT INTO public.exam_results(room_id, user_id, mode, score, correct_count, "
+        "    total_questions, time_taken_sec, answers_detail) "
+        "VALUES ($1::bigint, $2::uuid, $3, $4::numeric, $5::int, $6::int, $7::int, $8::jsonb) "
+        "ON CONFLICT (room_id, user_id) WHERE room_id IS NOT NULL DO NOTHING",
+        8, NULL, ins_params, NULL, NULL, 0);
+    if (!ir || PQresultStatus(ir) != PGRES_COMMAND_OK) {
+        if (ir) PQclear(ir);
+        PQclear(PQexec(conn, "ROLLBACK"));
+        return -1;
+    }
+    PQclear(ir);
+
+    insert_audit_log(conn, ip, username,
+                     is_auto ? "AUTO_SUBMIT" : (strcmp(mode, "PRACTICE") == 0 ? "SUBMIT_PRACTICE" : "SUBMIT_EXAM"),
+                     "OK", score_str);
+
+    PGresult *cr = PQexec(conn, "COMMIT");
+    if (!cr || PQresultStatus(cr) != PGRES_COMMAND_OK) {
+        if (cr) PQclear(cr);
+        PQclear(PQexec(conn, "ROLLBACK"));
+        return -1;
+    }
+    PQclear(cr);
+
+    if (job->client_fd < 0) return 0;
+
+    /* Sau khi nộp luyện tập, lấy đáp án đúng và giải thích từng câu theo đúng thứ tự đề. */
+    const char *qp[1] = {q_ids_csv};
+    PGresult *qr = PQexecParams(conn,
+        "SELECT q.correct_opt, COALESCE(q.explanation, '') "
+        "FROM unnest(string_to_array($1, ',')::bigint[]) WITH ORDINALITY AS t(qid, ord) "
+        "JOIN public.questions q ON q.id = t.qid "
+        "ORDER BY t.ord",
+        1, NULL, qp, NULL, NULL, 0);
+    if (!qr || PQresultStatus(qr) != PGRES_TUPLES_OK) {
+        if (qr) PQclear(qr);
+        return -1;
+    }
+    int qrows = PQntuples(qr);
+    enum { HEADER_F = 6, ROW_F = 2, MAX_ROWS = 100 };
+    if (qrows > MAX_ROWS) qrows = MAX_ROWS;
+    const char *fields[HEADER_F + MAX_ROWS * ROW_F];
+    char qcnt_str[16];
+    snprintf(qcnt_str, sizeof(qcnt_str), "%d", qrows);
+    fields[0] = "0";
+    fields[1] = score_str;
+    fields[2] = correct_str;
+    fields[3] = total_str;
+    fields[4] = time_str;
+    fields[5] = qcnt_str;
+    for (int i = 0; i < qrows; ++i) {
+        fields[HEADER_F + i * ROW_F + 0] = PQgetvalue(qr, i, 0);
+        fields[HEADER_F + i * ROW_F + 1] = PQgetvalue(qr, i, 1);
+    }
+    int rc = set_result_fields(result, 1, fields, HEADER_F + (size_t)qrows * ROW_F);
+    PQclear(qr);
+    return rc;
+}
+
+static int run_view_history_job(PGconn *conn, const DbJob *job, DbResult *result) {
+    char scratch[128];
+    const char *f[1];
+    size_t n = 0;
+    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
+                               scratch, sizeof(scratch), f, 1, &n) != 0 || n != 1) {
+        const char *err[] = {"1", "INVALID_PAYLOAD"};
+        return set_result_fields(result, 1, err, 2);
+    }
+    const char *params[1] = {f[0]};
+    PGresult *r = PQexecParams(conn,
+        "SELECT COALESCE(r.name, 'Luyện tập'), er.mode, "
+        "       to_char(er.submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), "
+        "       er.correct_count::text, er.total_questions::text, "
+        "       to_char(er.score, 'FM990.00') "
+        "FROM public.exam_results er "
+        "LEFT JOIN public.exam_rooms r ON r.id = er.room_id "
+        "WHERE er.user_id = $1::uuid "
+        "ORDER BY er.submitted_at ASC LIMIT 50",
+        1, NULL, params, NULL, NULL, 0);
+    if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
+        if (r) PQclear(r);
+        return -1;
+    }
+    int nrows = PQntuples(r);
+    enum { HEADER_F = 2, ROW_F = 6, MAX_ROWS = 50 };
+    if (nrows > MAX_ROWS) nrows = MAX_ROWS;
+    const char *fields[HEADER_F + MAX_ROWS * ROW_F];
+    char cnt_str[16];
+    snprintf(cnt_str, sizeof(cnt_str), "%d", nrows);
+    fields[0] = "0";
+    fields[1] = cnt_str;
+    for (int i = 0; i < nrows; ++i) {
+        for (int c = 0; c < ROW_F; ++c)
+            fields[HEADER_F + i * ROW_F + c] = PQgetvalue(r, i, c);
+    }
+    int rc = set_result_fields(result, 1, fields, HEADER_F + (size_t)nrows * ROW_F);
+    PQclear(r);
+    return rc;
+}
+
+static int run_save_snapshot_job(PGconn *conn, const DbJob *job) {
+    char scratch[4096];
+    const char *f[9];
+    size_t n = 0;
+    /* Payload: token | user_id | room_id | q_ids_json | ans_json | opt_order_json | rem_sec | paused | disc_cnt */
+    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
+                               scratch, sizeof(scratch), f, 9, &n) != 0 || n != 9)
+        return 0;
+    const char *params[9] = {f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]};
+    PGresult *r = PQexecParams(conn,
+        "INSERT INTO public.exam_session_snapshots("
+        "    token, user_id, room_id, question_ids, answers, option_order, "
+        "    remaining_sec, paused, disconnect_count, disconnected_at, updated_at) "
+        "VALUES ($1, $2::uuid, $3::bigint, $4::jsonb, $5::jsonb, $6::jsonb, "
+        "    $7::int, $8::int <> 0, $9::int, CASE WHEN $8::int <> 0 THEN now() ELSE NULL END, now()) "
+        "ON CONFLICT (token) DO UPDATE SET "
+        "    answers = EXCLUDED.answers, remaining_sec = EXCLUDED.remaining_sec, "
+        "    paused = EXCLUDED.paused, disconnect_count = EXCLUDED.disconnect_count, "
+        "    disconnected_at = EXCLUDED.disconnected_at, updated_at = now()",
+        9, NULL, params, NULL, NULL, 0);
+    int ok = r && PQresultStatus(r) == PGRES_COMMAND_OK;
+    PQclear(r);
+    return ok;
+}
+
+static int run_delete_snapshot_job(PGconn *conn, const DbJob *job) {
+    char scratch[128];
+    const char *f[1];
+    size_t n = 0;
+    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
+                               scratch, sizeof(scratch), f, 1, &n) != 0 || n != 1)
+        return 0;
+    const char *params[1] = {f[0]};
+    PGresult *r = PQexecParams(conn,
+        "DELETE FROM public.exam_session_snapshots WHERE token = $1",
+        1, NULL, params, NULL, NULL, 0);
+    int ok = r && PQresultStatus(r) == PGRES_COMMAND_OK;
+    PQclear(r);
+    return ok;
+}
+
+static int run_load_snapshot_job(PGconn *conn, const DbJob *job, DbResult *result) {
+    char scratch[256];
+    const char *f[2];
+    size_t n = 0;
+    /* Payload: ip | token */
+    if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
+                               scratch, sizeof(scratch), f, 2, &n) != 0 || n != 2) {
+        const char *err[] = {"1", "INVALID_PAYLOAD"};
+        return set_result_fields(result, 1, err, 2);
+    }
+    const char *params[1] = {f[1]};
+    PGresult *r = PQexecParams(conn,
+        "SELECT s.token, s.user_id::text, u.username, u.full_name, u.role, "
+        "       s.room_id::text, s.remaining_sec::text, s.disconnect_count::text, "
+        "       s.question_ids::text, s.answers::text "
+        "FROM public.exam_session_snapshots s "
+        "JOIN public.users u ON u.id = s.user_id "
+        "WHERE s.token = $1 AND u.status = 'ACTIVE' "
+        "  AND s.remaining_sec > 0 AND s.disconnect_count <= 3 "
+        "  AND EXTRACT(EPOCH FROM (now() - COALESCE(s.disconnected_at, s.updated_at))) < 300",
+        1, NULL, params, NULL, NULL, 0);
+    if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
+        if (r) PQclear(r);
+        return -1;
+    }
+    if (PQntuples(r) != 1) {
+        PQclear(r);
+        const char *nf[] = {"1", "SESSION_EXPIRED"};
+        return set_result_fields(result, 1, nf, 2);
+    }
+    const char *fields[11];
+    fields[0] = "0";
+    for (int i = 0; i < 10; ++i) fields[i + 1] = PQgetvalue(r, 0, i);
+    int rc = set_result_fields(result, 1, fields, 11);
+    PQclear(r);
+    return rc;
+}
+
 /* Thực thi công việc DB trên kết nối riêng của worker; tự thử lại 1 lần nếu kết nối rớt ngay giữa truy vấn. */
 static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult *result) {
     memset(result, 0, sizeof(*result));
@@ -816,6 +1124,8 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
     result->seq_id = job->seq_id;
     result->opcode = job->opcode;
     result->epoch = job->epoch;
+    memcpy(result->client_ip, job->client_ip, sizeof(result->client_ip));
+    memcpy(result->actor_name, job->actor_name, sizeof(result->actor_name));
 
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (db_ensure_connected(db, conn_ptr) != 0) break;
@@ -841,6 +1151,20 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
             rc = run_adm_update_user_job(conn, job, result);
         } else if (job->type == DB_JOB_ADM_RESET_PWD) {
             rc = run_adm_reset_pwd_job(conn, job, result);
+        } else if (job->type == DB_JOB_LIST_SUBJECTS) {
+            rc = run_list_subjects_job(conn, result);
+        } else if (job->type == DB_JOB_START_PRACTICE) {
+            rc = run_start_practice_job(conn, job, result);
+        } else if (job->type == DB_JOB_SUBMIT_PRACTICE) {
+            rc = run_submit_practice_job(conn, job, result);
+        } else if (job->type == DB_JOB_VIEW_HISTORY) {
+            rc = run_view_history_job(conn, job, result);
+        } else if (job->type == DB_JOB_SAVE_SNAPSHOT) {
+            result->ok = run_save_snapshot_job(conn, job);
+        } else if (job->type == DB_JOB_LOAD_SNAPSHOT) {
+            rc = run_load_snapshot_job(conn, job, result);
+        } else if (job->type == DB_JOB_DELETE_SNAPSHOT) {
+            result->ok = run_delete_snapshot_job(conn, job);
         }
         /* Nếu thành công (rc == 0) hoặc kết nối vẫn khỏe (lỗi do dữ liệu/SQL chứ không phải rớt mạng) thì dừng. */
         if (rc == 0 && (job->type > DB_JOB_LOG_EVENT || result->ok || PQstatus(conn) == CONNECTION_OK)) break;

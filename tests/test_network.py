@@ -35,12 +35,17 @@ def main():
             assert receive(sock) == (0xFF, 15, b"PERMISSION_DENIED")
             sock.sendall(packet(opcode=0x08, seq=16))
             assert receive(sock) == (0xFF, 16, b"PERMISSION_DENIED")
+            for op_code, seq_n in ((0x30, 20), (0x20, 21), (0x22, 22), (0x42, 23)):
+                sock.sendall(packet(opcode=op_code, seq=seq_n))
+                assert receive(sock) == (0xFF, seq_n, b"PERMISSION_DENIED")
             sock.sendall(packet(opcode=0x01, seq=17, payload=b"u|pass|name"))
             assert receive(sock) == (0xFF, 17, b"DB_DISABLED")
             sock.sendall(packet(opcode=0x03, seq=18, payload=b"u|pass"))
             assert receive(sock) == (0xFF, 18, b"DB_DISABLED")
             sock.sendall(packet(opcode=0x06, seq=19, payload=b"tok|1"))
-            assert receive(sock) == (0xFF, 19, b"DB_DISABLED")
+            assert receive(sock) == (0xFF, 19, b"INVALID_PAYLOAD")
+            sock.sendall(packet(opcode=0x06, seq=24, payload=b"0123456789abcdef0123456789abcdef|1"))
+            assert receive(sock) == (0xFF, 24, b"DB_DISABLED")
         # One incomplete frame must not block other connections.
         with connect(port) as slow:
             slow.sendall(b"T")
