@@ -358,10 +358,10 @@ static void show_live_session_with_logout(LoginUi *ui) {
         dashboard = ui_admin_live_create(ui->client_sess);
         break;
     case ROLE_TEACHER:
-        dashboard = ui_teacher_create();
+        dashboard = ui_teacher_live_create(ui->client_sess);
         break;
     case ROLE_STUDENT:
-        dashboard = ui_student_create(NULL, 0, NULL, 0);
+        dashboard = ui_student_live_create(ui->client_sess);
         break;
     default:
         return;

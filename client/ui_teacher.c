@@ -541,6 +541,25 @@ GtkWidget *ui_teacher_create(void) {
     return create_teacher_dashboard(NULL, 0, NULL, 0, FALSE);
 }
 
+GtkWidget *ui_teacher_live_create(ClientSession *session) {
+    if (!session) return ui_teacher_create();
+    GtkStack *flow = GTK_STACK(gtk_stack_new());
+    GtkStack *tabs;
+    GtkWidget *dashboard = ui_dashboard_create("Giảng viên", FALSE, &tabs);
+    TeacherRooms *board = g_new0(TeacherRooms, 1);
+    board->rooms = g_ptr_array_new_with_free_func(free_room);
+    g_object_set_data_full(G_OBJECT(dashboard), "teacher-rooms", board, free_teacher_rooms);
+    gtk_widget_set_name(GTK_WIDGET(tabs), "teacher-pages");
+    ui_dashboard_add_page(tabs, create_rooms_page(board, FALSE), "rooms", "Quản lý phòng thi");
+    ui_dashboard_add_page(tabs, create_questions_page(NULL, 0, FALSE), "questions", "Ngân hàng câu hỏi");
+    ui_dashboard_add_page(tabs, create_report_page(board), "report", "Báo cáo và thống kê");
+    ui_dashboard_add_page(tabs,
+        ui_practice_launcher_create(session, flow, dashboard, NULL, NULL),
+        "practice", "Luyện tập");
+    gtk_stack_add_named(flow, dashboard, "dashboard");
+    return GTK_WIDGET(flow);
+}
+
 GtkWidget *ui_teacher_preview_create(void) {
     static const double chapter2[] = {3.5, 5, 5.5, 6, 6.5, 7, 7, 7.5, 8, 8, 8.5, 9, 9.5, 10};
     static const double chapter3[] = {5.5, 6, 6.5, 6.5, 7, 8, 9};
