@@ -1,6 +1,7 @@
 #ifndef NETQUIZ_UI_MANAGER_H
 #define NETQUIZ_UI_MANAGER_H
 #include <gtk/gtk.h>
+#include "client_network.h"
 #include "protocol.h"
 
 typedef struct {
@@ -27,6 +28,7 @@ typedef struct {
 GtkWidget *ui_login_create(const char *host, unsigned short port);
 GtkWidget *ui_auth_preview_create(void);
 GtkWidget *ui_admin_create(void);
+GtkWidget *ui_admin_live_create(ClientSession *session);
 GtkWidget *ui_admin_preview_create(void);
 GtkWidget *ui_teacher_create(void);
 GtkWidget *ui_teacher_preview_create(void);

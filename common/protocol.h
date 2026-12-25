@@ -5,9 +5,12 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+/* Kích thước và hằng số nhận diện khung giao thức 16 byte theo đặc tả chương 2. */
 #define PROTOCOL_HEADER_SIZE 16u
+#define PROTOCOL_MAGIC_0 0x54u /* Ký tự 'T' */
+#define PROTOCOL_MAGIC_1 0x45u /* Ký tự 'E' */
 #define PROTOCOL_VERSION 0x01u
-#define MAX_PAYLOAD_SIZE 65536u
+#define MAX_PAYLOAD_SIZE 65536u /* Tối đa 64 KiB/khung để chống tràn bộ nhớ */
 #define MAX_FRAME_SIZE (PROTOCOL_HEADER_SIZE + MAX_PAYLOAD_SIZE)
 #define SESSION_TTL_SEC 300
 #define MAX_EXAM_DISCONNECTS 3
@@ -20,6 +23,7 @@ typedef enum {
     REQ_REGISTER = 0x01, RES_REGISTER = 0x02,
     REQ_LOGIN = 0x03, RES_LOGIN = 0x04, REQ_LOGOUT = 0x05,
     REQ_RECONNECT = 0x06, RES_RECONNECT = 0x07,
+    REQ_CHANGE_PWD = 0x08, RES_CHANGE_PWD = 0x09,
     REQ_CREATE_ROOM = 0x10, RES_CREATE_ROOM = 0x11,
     REQ_LIST_ROOMS = 0x12, RES_LIST_ROOMS = 0x13,
     REQ_JOIN_ROOM = 0x14, RES_JOIN_ROOM = 0x15,
@@ -45,7 +49,7 @@ typedef enum {
     RES_ERROR = 0xff
 } Opcode;
 
-/* Host representation only. Never send this struct directly over the wire. */
+/* Cấu trúc biểu diễn trên RAM (host byte order); tuyệt đối không gửi trực tiếp struct này qua TCP. */
 typedef struct {
     uint8_t opcode;
     uint32_t seq_id;
@@ -53,12 +57,30 @@ typedef struct {
     uint16_t checksum;
 } PacketHeader;
 
+/* Tính Internet Checksum (RFC 1071) cho vùng dữ liệu payload; payload rỗng cho kết quả 0xFFFF. */
 uint16_t protocol_checksum(const void *data, size_t size);
+/* Đóng gói header 16 byte (network byte order) + payload vào buffer đầu ra. */
 int protocol_encode(uint8_t *out, size_t capacity, uint8_t opcode, uint32_t seq,
                     const void *payload, size_t size);
+/* Giải mã và kiểm tra hợp lệ header 16 byte (magic, version, reserved == 0, payload_len <= 64 KiB). */
 int protocol_decode_header(const uint8_t bytes[PROTOCOL_HEADER_SIZE], PacketHeader *out);
+/* Đọc/ghi chính xác đủ size byte trên socket blocking (Stevens), tự thử lại khi gặp EINTR. */
 ssize_t readn(int fd, void *buffer, size_t size);
 ssize_t writen(int fd, const void *buffer, size_t size);
+/* Hàm gửi/nhận trọn vẹn 1 khung dùng readn/writen; chỉ gọi ở socket blocking (như worker client). */
+int protocol_send_frame(int fd, uint8_t opcode, uint32_t seq, const void *payload, size_t size);
+/* Trả về 1 nếu nhận đủ khung hợp lệ, 0 nếu đóng kết nối sạch trước header, -1 nếu lỗi/sai checksum/quá kích thước. */
+int protocol_recv_frame(int fd, PacketHeader *out_header, void *payload_buf, size_t buf_capacity);
 int protocol_parse_port(const char *text, unsigned short *port);
+
+/*
+ * Đóng gói/giải nén các trường chuỗi phân cách bằng '|' có escape ('\\', '\|', '\n', '\r')
+ * để dùng chung cho payload giữa client và server mà không lo ký tự '|' trong họ tên/mật khẩu.
+ */
+int protocol_pack_fields(char *out, size_t capacity, const char *const *fields,
+                         size_t count, size_t *out_len);
+int protocol_unpack_fields(const uint8_t *payload, size_t len, char *scratch,
+                           size_t scratch_cap, const char **fields,
+                           size_t max_fields, size_t *out_count);
 
 #endif

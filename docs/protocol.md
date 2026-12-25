@@ -30,8 +30,9 @@ Sai header hoặc checksum làm server đóng kết nối. Không xác định p
 
 - `REQ_PING (60)` trả `RES_PONG (61)` với nguyên payload.
 - Trong bộ khung, payload đúng hai byte `DB` là lệnh chẩn đoán phát triển: chuyển `SELECT 1` sang nhóm DB worker và trả `DB_OK`, `DB_ERROR`, `DB_DISABLED` hoặc `SERVER_BUSY`. Đây là quy ước phát triển bổ sung, không phải opcode nghiệp vụ trong đặc tả.
-- Yêu cầu đăng ký/đăng nhập/reconnect nhận `RES_ERROR (ff)` với payload `NOT_IMPLEMENTED`.
-- Yêu cầu không được cấp quyền nhận `RES_ERROR` với payload `PERMISSION_DENIED`. Server hiện chưa có phiên đã xác thực nên không thể dùng chức năng cần đăng nhập.
+- Các trường payload nghiệp vụ được phân cách bằng `|` có escape (`\\`, `\|`, `\n`, `\r`) qua `protocol_pack_fields`/`protocol_unpack_fields`.
+- Đã triển khai `REQ_REGISTER (01)` / `RES_REGISTER (02)`, `REQ_LOGIN (03)` / `RES_LOGIN (04)`, `REQ_LOGOUT (05)`, `REQ_CHANGE_PWD (08)` / `RES_CHANGE_PWD (09)` (đổi mật khẩu tạm lần đầu) và nhóm quản lý tài khoản ADMIN `0x70–0x77` (`REQ/RES_ADM_LIST_USERS`, `CREATE_USER`, `UPDATE_USER`, `RESET_PWD`). Ở chế độ `--no-db`, các lệnh DB trả `RES_ERROR` với payload `DB_DISABLED`.
+- Yêu cầu không được cấp quyền nhận `RES_ERROR` với payload `PERMISSION_DENIED`.
 
 `readn/writen` là hàm blocking, chỉ dùng ở worker client và các ngữ cảnh phù hợp. Server sử dụng `parser_feed` để tích lũy khung và bộ đệm gửi theo `writefds`; DB worker không ghi socket. Kết quả DB mang generation của client để không gửi nhầm khi hệ điều hành tái sử dụng file descriptor.
 
