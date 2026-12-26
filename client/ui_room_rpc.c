@@ -43,7 +43,19 @@ static void request_done(GObject *source, GAsyncResult *result, gpointer data) {
     gtk_dialog_response(call->progress, GTK_RESPONSE_OK);
 }
 
-static const char *error_text(const char *code) {
+static const char *error_text(uint8_t request, const char *code) {
+    if (!strcmp(code, "NOT_IMPLEMENTED"))
+        return "Máy chủ chưa hỗ trợ yêu cầu này. Hãy kiểm tra phiên bản máy chủ.";
+    if (!strcmp(code, "RESTORING")) return "Máy chủ đang khôi phục phiên thi. Hãy thử lại sau ít phút.";
+    if (!strcmp(code, "RESPONSE_TOO_LARGE")) return "Danh sách vượt quá giới hạn dữ liệu của máy chủ.";
+    if (!strcmp(code, "ROOM_TOO_LARGE")) return "Số thí sinh trong phòng vượt quá giới hạn của máy chủ.";
+    if (!strcmp(code, "INVALID_CONFIG")) return "Cấu hình phòng thi không hợp lệ. Hãy kiểm tra số câu và thời gian thi.";
+    if (!strcmp(code, "INVALID_PAYLOAD")) {
+        if (request == REQ_CREATE_ROOM) return "Kiểm tra tên phòng, môn học, thời gian và số câu theo từng mức độ.";
+        if (request == REQ_ASSIGN_STUDENTS) return "Kiểm tra danh sách thí sinh và tải lại phòng trước khi lưu.";
+        return "Dữ liệu gửi lên không hợp lệ. Hãy tải lại danh sách và thử lại.";
+    }
+    if (!strcmp(code, "INTERNAL_ERROR")) return "Máy chủ gặp lỗi khi xử lý yêu cầu. Hãy thử lại sau.";
     if (!strcmp(code, "JOIN_DENIED")) return "Phòng đã đổi trạng thái hoặc bạn chưa được chỉ định vào phòng.";
     if (!strcmp(code, "ROOM_BUSY_OR_EMPTY") || !strcmp(code, "EMPTY_LOBBY"))
         return "Phòng đang xử lý yêu cầu hoặc chưa có thí sinh trong sảnh.";
@@ -53,16 +65,22 @@ static const char *error_text(const char *code) {
     if (!strcmp(code, "PAPER_TOO_LARGE")) return "Đề thi vượt giới hạn một khung TCP.";
     if (!strcmp(code, "EXAM_IN_PROGRESS")) return "Tài khoản đang tham gia một phòng thi khác.";
     if (!strcmp(code, "INVALID_CREDENTIALS")) return "Tên tài khoản hoặc mật khẩu không đúng.";
-    if (!strcmp(code, "PASSWORD_CHANGE_REQUIRED")) return "Tài khoản cần đổi mật khẩu tạm trước khi tiếp tục.";
+    if (!strcmp(code, "PASSWORD_CHANGE_REQUIRED") || !strcmp(code, "MUST_CHANGE_PWD"))
+        return "Tài khoản cần đổi mật khẩu tạm trước khi tiếp tục.";
     if (!strcmp(code, "NOT_ENOUGH_QUESTIONS")) return "Chưa đủ câu thi đã duyệt theo từng mức độ khó.";
     if (!strcmp(code, "UNKNOWN_SUBJECT")) return "Mã môn học chưa có trong cơ sở dữ liệu.";
     if (!strcmp(code, "INVALID_STUDENTS")) return "Danh sách có thí sinh không còn hoạt động hoặc bị trùng.";
-    if (!strcmp(code, "INVALID_STATE")) return "Chỉ sửa danh sách khi phòng đang chờ và phải giữ thí sinh đã vào sảnh.";
+    if (!strcmp(code, "INVALID_STATE")) {
+        if (request == REQ_ASSIGN_STUDENTS)
+            return "Chỉ sửa danh sách khi phòng đang chờ và phải giữ thí sinh đã vào sảnh.";
+        return "Trạng thái hiện tại không cho phép thao tác này. Hãy tải lại danh sách.";
+    }
     if (!strcmp(code, "PERMISSION_DENIED")) return "Tài khoản không có quyền thực hiện thao tác này.";
     if (!strcmp(code, "DB_DISABLED") || !strcmp(code, "DB_ERROR")) return "Máy chủ chưa truy cập được cơ sở dữ liệu.";
     if (!strcmp(code, "SERVER_BUSY")) return "Máy chủ đang bận. Thử lại sau.";
-    if (!strcmp(code, "INVALID_TOKEN")) return "Phiên không còn hiệu lực. Hãy đăng nhập lại.";
-    return "Máy chủ từ chối yêu cầu.";
+    if (!strcmp(code, "INVALID_TOKEN") || !strcmp(code, "SESSION_REVOKED"))
+        return "Phiên không còn hiệu lực. Hãy đăng nhập lại.";
+    return NULL;
 }
 
 const char *ui_room_rpc(GtkWidget *parent, ClientSession *session,
@@ -86,9 +104,15 @@ const char *ui_room_rpc(GtkWidget *parent, ClientSession *session,
     if (call.opcode == RES_ERROR) {
         if (reply && request == REQ_CREATE_ROOM && g_str_has_prefix(call.response, "NOT_ENOUGH_QUESTIONS|")) {
             g_string_assign(reply, call.response);
-            return error_text("NOT_ENOUGH_QUESTIONS");
+            return error_text(request, "NOT_ENOUGH_QUESTIONS");
         }
-        return error_text(call.response);
+        const char *message = error_text(request, call.response);
+        if (message) return message;
+        /* Chỉ ghi mã lỗi dạng định danh, tránh ghi nội dung phản hồi tùy ý. */
+        if (call.length && call.length <= 48 &&
+            strspn(call.response, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_") == call.length)
+            g_warning("NetQuiz: opcode=0x%02x error=%s", request, call.response);
+        return "Máy chủ trả về lỗi chưa nhận diện. Hãy kiểm tra nhật ký client.";
     }
     if (call.opcode != expected) return "Phản hồi từ máy chủ không hợp lệ.";
     if (reply && call.length) {

@@ -354,7 +354,8 @@ static void show_live_session_with_logout(LoginUi *ui) {
         ui->session_page = NULL;
     }
     const char *error = NULL;
-    GPtrArray *rooms = ui_room_list(GTK_WIDGET(ui->flow), ui->client_sess, &error);
+    gboolean resume = ui->client_sess->resume_room[0] != '\0';
+    GPtrArray *rooms = resume ? NULL : ui_room_list(GTK_WIDGET(ui->flow), ui->client_sess, &error);
     if (!rooms) rooms = g_ptr_array_new();
     if (ui->closed) {
         g_ptr_array_unref(rooms);
@@ -384,7 +385,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
     case ROLE_STUDENT: {
         GString *request = g_string_new(NULL);
         GString *history = g_string_new(NULL);
-        const char *history_error = ui_room_rpc(GTK_WIDGET(ui->flow), ui->client_sess,
+        const char *history_error = resume ? NULL : ui_room_rpc(GTK_WIDGET(ui->flow), ui->client_sess,
             REQ_VIEW_HISTORY, RES_VIEW_HISTORY, request, history);
         g_string_free(request, TRUE);
         if (ui->closed) {
@@ -392,8 +393,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
             g_ptr_array_unref(rooms);
             return;
         }
-        if (!error) error = history_error;
-        dashboard = ui_student_live_create(ui->client_sess, rooms, history);
+        dashboard = ui_student_live_create(ui->client_sess, rooms, history, history_error);
         g_string_free(history, TRUE);
         break;
     }
@@ -413,6 +413,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
     GtkWidget *logout = gtk_button_new_with_label("Đăng xuất");
     gtk_widget_set_name(logout, "live-logout");
     g_object_set_data(G_OBJECT(dashboard), "live-logout", logout);
+    if (resume) gtk_widget_set_sensitive(logout, FALSE);
     g_signal_connect(logout, "clicked", G_CALLBACK(on_live_logout_clicked), ui);
     gtk_box_pack_end(GTK_BOX(bar), logout, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ui->session_page), bar, FALSE, FALSE, 0);
@@ -623,7 +624,8 @@ static gboolean finish_live_auth_job(gpointer data) {
     }
 
     /* Kết quả đăng nhập (RES_LOGIN): 0 | token | role | must_change_pwd | full_name */
-    if (job->res_opcode == RES_LOGIN && !g_strcmp0(f[0], "0") && n == 5) {
+    if (job->res_opcode == RES_LOGIN && !g_strcmp0(f[0], "0") && (n == 5 || n == 6)) {
+        g_strlcpy(ui->client_sess->resume_room, n == 6 ? f[5] : "", sizeof(ui->client_sess->resume_room));
         snprintf(ui->client_sess->token, sizeof(ui->client_sess->token), "%s", f[1]);
         snprintf(ui->client_sess->username, sizeof(ui->client_sess->username), "%s", job->username);
         snprintf(ui->client_sess->full_name, sizeof(ui->client_sess->full_name), "%s", f[4]);

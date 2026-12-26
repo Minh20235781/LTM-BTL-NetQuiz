@@ -204,11 +204,16 @@ typedef struct {
     ClientSession *session;
     GtkStack *flow, *tabs;
     GtkWidget *rooms, *history, *stage, *exam, *status, *notice, *joined;
+    GtkWidget *history_notice;
     GArray *results;
     ExamLink *link;
     guint source;
     char *title;
+    gboolean resumed;
 } LiveStudent;
+
+static void live_refresh(GtkButton *button, gpointer data);
+static void reload_student_history(gpointer data);
 
 static void live_back(gpointer data) {
     LiveStudent *ui = data;
@@ -217,11 +222,24 @@ static void live_back(gpointer data) {
     ui->stage = ui->exam = NULL;
     GtkWidget *logout = g_object_get_data(G_OBJECT(ui->flow), "live-logout");
     if (logout) gtk_widget_set_sensitive(logout, TRUE);
+    if (ui->resumed) {
+        ui->resumed = FALSE;
+        live_refresh(NULL, ui);
+        reload_student_history(ui);
+    }
 }
 
 static void live_back_clicked(GtkButton *button, gpointer data) {
     (void)button;
     live_back(data);
+}
+
+static void render_history(LiveStudent *ui) {
+    GtkWidget *old = gtk_bin_get_child(GTK_BIN(ui->history));
+    if (old) gtk_widget_destroy(old);
+    GtkWidget *page = create_history_page((const UiStudentResult *)ui->results->data, ui->results->len);
+    gtk_container_add(GTK_CONTAINER(ui->history), page);
+    gtk_widget_show_all(page);
 }
 
 static void live_history(LiveStudent *ui, const ExamEvent *event) {
@@ -230,11 +248,7 @@ static void live_history(LiveStudent *ui, const ExamEvent *event) {
                               FALSE, event->correct, event->total, event->score};
     g_date_time_unref(now);
     g_array_append_val(ui->results, result);
-    GtkWidget *old = gtk_bin_get_child(GTK_BIN(ui->history));
-    if (old) gtk_widget_destroy(old);
-    GtkWidget *page = create_history_page((const UiStudentResult *)ui->results->data, ui->results->len);
-    gtk_container_add(GTK_CONTAINER(ui->history), page);
-    gtk_widget_show_all(page);
+    render_history(ui);
     gtk_stack_set_visible_child_name(ui->tabs, "history");
 }
 
@@ -252,7 +266,7 @@ static gboolean live_events(gpointer data) {
             gtk_widget_show_all(ui->exam);
             gtk_widget_hide(ui->status);
         } else if (event->type == EXAM_SCORE || event->type == EXAM_CANCELLED || event->type == EXAM_FAILED) {
-            if (event->type != EXAM_FAILED) {
+            if (ui->joined && event->type != EXAM_FAILED) {
                 gtk_button_set_label(GTK_BUTTON(ui->joined),
                                      event->type == EXAM_SCORE ? "Đã nộp bài" : "Phòng đã hủy");
                 gtk_widget_set_sensitive(ui->joined, FALSE);
@@ -283,25 +297,23 @@ static gboolean live_events(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
-static void live_join(GtkButton *button, gpointer data) {
-    LiveStudent *ui = data;
+static void enter_room(LiveStudent *ui, const char *id, const char *title, GtkWidget *button) {
     if (ui->link) return;
-    const char *id = g_object_get_data(G_OBJECT(button), "room-id");
     ui->link = exam_link_start(ui->session, id);
     if (!ui->link) {
         gtk_label_set_text(GTK_LABEL(ui->notice), "Mất kết nối. Hãy đăng nhập lại.");
         return;
     }
     g_free(ui->title);
-    ui->joined = GTK_WIDGET(button);
-    ui->title = g_strdup(g_object_get_data(G_OBJECT(button), "room-title"));
+    ui->joined = button;
+    ui->title = g_strdup(title);
     GtkWidget *logout = g_object_get_data(G_OBJECT(ui->flow), "live-logout");
     if (logout) gtk_widget_set_sensitive(logout, FALSE);
     ui->stage = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     GtkWidget *card = ui_dashboard_card();
     gtk_container_set_border_width(GTK_CONTAINER(card), 24);
     gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label(ui->title, "page-title"), FALSE, FALSE, 0);
-    ui->status = ui_dashboard_label("Đang tham gia phòng…", "muted");
+    ui->status = ui_dashboard_label(button ? "Đang tham gia phòng…" : "Đang khôi phục bài thi…", "muted");
     gtk_widget_set_name(ui->status, "student-lobby");
     gtk_box_pack_start(GTK_BOX(card), ui->status, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ui->stage), card, FALSE, FALSE, 0);
@@ -309,6 +321,11 @@ static void live_join(GtkButton *button, gpointer data) {
     gtk_widget_show_all(ui->stage);
     gtk_stack_set_visible_child(ui->flow, ui->stage);
     ui->source = g_timeout_add(50, live_events, ui);
+}
+
+static void live_join(GtkButton *button, gpointer data) {
+    enter_room(data, g_object_get_data(G_OBJECT(button), "room-id"),
+               g_object_get_data(G_OBJECT(button), "room-title"), GTK_WIDGET(button));
 }
 
 static void live_rooms(LiveStudent *ui, const GPtrArray *rooms) {
@@ -339,9 +356,10 @@ static void live_rooms(LiveStudent *ui, const GPtrArray *rooms) {
 }
 
 static void live_refresh(GtkButton *button, gpointer data) {
+    (void)button;
     LiveStudent *ui = data;
     const char *error = NULL;
-    GPtrArray *rooms = ui_room_list(GTK_WIDGET(button), ui->session, &error);
+    GPtrArray *rooms = ui_room_list(GTK_WIDGET(ui->flow), ui->session, &error);
     if (rooms) {
         live_rooms(ui, rooms);
         g_ptr_array_unref(rooms);
@@ -385,19 +403,17 @@ static void reload_student_history(gpointer data) {
     LiveStudent *ui = data;
     GString *request = g_string_new(NULL), *history = g_string_new(NULL);
     const char *error = ui_room_rpc(GTK_WIDGET(ui->flow), ui->session, REQ_VIEW_HISTORY, RES_VIEW_HISTORY, request, history);
+    gtk_label_set_text(GTK_LABEL(ui->history_notice), error ? error : "");
     if (!error) {
         read_history(ui, history);
-        GtkWidget *old = gtk_bin_get_child(GTK_BIN(ui->history));
-        if (old) gtk_widget_destroy(old);
-        gtk_container_add(GTK_CONTAINER(ui->history),
-            create_history_page((const UiStudentResult *)ui->results->data, ui->results->len));
-        gtk_widget_show_all(ui->history);
+        render_history(ui);
     }
     g_string_free(request, TRUE);
     g_string_free(history, TRUE);
 }
 
-GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms, const GString *history) {
+GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms,
+                                  const GString *history, const char *history_error) {
     LiveStudent *ui = g_new0(LiveStudent, 1);
     ui->session = session;
     ui->results = g_array_new(FALSE, FALSE, sizeof(UiStudentResult));
@@ -421,13 +437,26 @@ GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms
     ui_dashboard_add_page(ui->tabs, page, "rooms", "Phòng thi");
     ui->history = gtk_frame_new(NULL);
     gtk_frame_set_shadow_type(GTK_FRAME(ui->history), GTK_SHADOW_NONE);
-    gtk_container_add(GTK_CONTAINER(ui->history),
-        create_history_page((const UiStudentResult *)ui->results->data, ui->results->len));
-    ui_dashboard_add_page(ui->tabs, ui->history, "history", "Lịch sử kết quả");
+    GtkWidget *history_page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *reload = gtk_button_new_with_label("Tải lại lịch sử");
+    gtk_widget_set_halign(reload, GTK_ALIGN_END);
+    g_signal_connect_swapped(reload, "clicked", G_CALLBACK(reload_student_history), ui);
+    gtk_box_pack_start(GTK_BOX(history_page), reload, FALSE, FALSE, 0);
+    ui->history_notice = ui_dashboard_label(history_error ? history_error : "", "muted");
+    gtk_box_pack_start(GTK_BOX(history_page), ui->history_notice, FALSE, FALSE, 0);
+    render_history(ui);
+    gtk_box_pack_start(GTK_BOX(history_page), ui->history, FALSE, FALSE, 0);
+    ui_dashboard_add_page(ui->tabs, history_page, "history", "Lịch sử kết quả");
     ui_dashboard_add_page(ui->tabs,
         ui_practice_launcher_create(session, ui->flow, dashboard, reload_student_history, ui),
         "practice", "Luyện tập");
     g_signal_connect(ui->flow, "destroy", G_CALLBACK(destroy_live_student), ui);
+    if (session->resume_room[0]) {
+        ui->resumed = TRUE;
+        char *title = g_strdup_printf("Phòng thi %s", session->resume_room);
+        enter_room(ui, session->resume_room, title, NULL);
+        g_free(title);
+    }
     return GTK_WIDGET(ui->flow);
 }
 
