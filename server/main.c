@@ -792,6 +792,28 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
             UserSession *other = &app->sessions.items[i];
             if (other->active && other->room_id && !strcmp(other->user_id,f[1]) &&
                 other->exam_status != EXAM_SUBMITTED) {
+                /* Xác thực lại trên socket mới, giữ đồng hồ đóng băng đến REQ_RECONNECT. */
+                time_t now = time(NULL);
+                if (role == ROLE_STUDENT && other->role == role && !atoi(f[4]) &&
+                    !current && other->socket_fd < 0 && other->paused && other->paper &&
+                    other->exam_status == EXAM_ACTIVE && !session_autosubmit_due(other, now)) {
+                    char room[24], response[1024];
+                    snprintf(room, sizeof(room), "%ld", other->room_id);
+                    const char *fields[] = {"0", other->token, f[3], f[4], f[5], room};
+                    size_t length;
+                    if (protocol_pack_fields(response, sizeof(response), fields, 6, &length))
+                        send_error(srv, res->client_fd, res->client_generation, res->seq_id, "INTERNAL_ERROR");
+                    else
+                        network_send_packet(srv, res->client_fd, res->client_generation,
+                                            RES_LOGIN, res->seq_id, response, length);
+                    return;
+                }
+                /* Cho phép đăng nhập lại sau khi mất kết nối trong sảnh chờ. */
+                if (other->exam_status == EXAM_IDLE && other->socket_fd < 0 &&
+                    !other->pending && !other->paper) {
+                    session_registry_remove(&app->sessions, other);
+                    continue;
+                }
                 send_error(srv,res->client_fd,res->client_generation,res->seq_id,"EXAM_IN_PROGRESS");
                 return;
             }

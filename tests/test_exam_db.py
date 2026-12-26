@@ -172,7 +172,10 @@ def main():
             assert psql_query(url, f"SELECT status FROM exam_rooms WHERE id={room}") == "RUNNING"
             assert unpack_fields(request(first, 0x42, 0x43, token)) == ["0", "0"]
             resumed = stack.enter_context(connect(port))
+            frozen = psql_query(url, f"SELECT remaining_sec FROM exam_session_snapshots WHERE room_id={room} AND paused")
+            time.sleep(1.1)
             restored = request(resumed, 0x06, 0x07, other, room).split(b"|", 4)
+            assert int(restored[1]) == int(frozen)
             assert restored[2:] == [b"ACTIVE", (correct + "--").encode(), paper]
             assert request(resumed, 0x22, 0x23, other, room).startswith(b"3.33|1|3|")
             assert psql_query(url, f"""SELECT status,count(e.id) FROM exam_rooms r

@@ -1,4 +1,5 @@
 #include "exam_network.h"
+#include "room_action.h"
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,10 +15,12 @@ struct ExamLink {
     /* Sau khi vào sảnh chỉ worker này đọc socket. GTK trao đổi qua hai hàng đợi. */
     int fd;
     char host[64], token[33], room[24];
+    char username[33];
     unsigned short port;
     uint32_t seq;
     GAsyncQueue *commands, *events;
     gint refs, stop, finished;
+    gboolean resume;
 };
 
 void exam_event_free(ExamEvent *event) {
@@ -96,11 +99,18 @@ static int receive_frame(ExamLink *link, PacketHeader *header, char *data) {
 /* Phản hồi có seq của request. Thông báo chủ động dùng seq 0 và có thể đến xen kẽ. */
 static int exchange(ExamLink *link, uint8_t request, uint8_t expected,
                     const char *arg1, const char *arg2, char *data) {
-    if (send_request(link, request, arg1, arg2)) return -1;
+    const char *action = room_action(request);
+    if (send_request(link, request, arg1, arg2)) {
+        client_room_log(ROLE_STUDENT, link->username, action, link->seq, link->room, "NETWORK_ERROR");
+        return -1;
+    }
     PacketHeader h;
     while (!receive_frame(link, &h, data)) {
-        if (h.seq_id == link->seq && h.opcode == expected) return 0;
-        if (h.seq_id == link->seq && h.opcode == RES_ERROR) return 1;
+        if (h.seq_id == link->seq && (h.opcode == expected || h.opcode == RES_ERROR)) {
+            client_room_log(ROLE_STUDENT, link->username, action, link->seq, link->room,
+                            h.opcode == RES_ERROR ? client_error_status(data) : "OK");
+            return h.opcode == RES_ERROR;
+        }
         if (h.seq_id == 0 && h.opcode == NOTIFY_TIME_OUT) {
             post(link, EXAM_COLLECTING, "Đã hết giờ. Đang chờ máy chủ chấm bài…");
         } else if (h.seq_id == 0 && h.opcode == RES_ADM_CLOSE_ROOM) {
@@ -196,6 +206,10 @@ static int listen_for_notice(ExamLink *link, char *data) {
     if (ready <= 0) return ready;
     PacketHeader h;
     if (receive_frame(link, &h, data) || h.seq_id) return -1;
+    const char *action = room_action(h.opcode);
+    if (h.opcode == RES_SUBMIT_EXAM) action = "AUTO_SUBMIT";
+    if (h.opcode == RES_ADM_CLOSE_ROOM) action = !strcmp(data, "CANCELLED") ? "ADM_CANCEL_ROOM" : "ADM_CLOSE_ROOM";
+    client_room_log(ROLE_STUDENT, link->username, action, h.seq_id, link->room, "RECEIVED");
     if (h.opcode == NOTIFY_START_EXAM) return accept_paper(link, data, h.payload_len, FALSE);
     if (h.opcode == RES_SUBMIT_EXAM) return 3;
     if (h.opcode == RES_ADM_CLOSE_ROOM && !strcmp(data, "CANCELLED")) return 2;
@@ -221,6 +235,9 @@ static void finish(ExamLink *link, int status, const char *data) {
         event->type = EXAM_FAILED;
         const char *message = status == -2 ? "Đề thi hoặc phản hồi không hợp lệ."
             : status == 1 && !strcmp(data, "JOIN_DENIED") ? "Bạn chưa được chỉ định hoặc phòng đã đổi trạng thái."
+            : status == 1 && !strcmp(data, "RESTORING") ? "Máy chủ đang khôi phục phiên thi. Hãy thử lại sau."
+            : status == 1 && !strcmp(data, "EXAM_IN_PROGRESS") ? "Bạn đang tham gia một phòng thi khác."
+            : status == 1 && !strcmp(data, "DB_ERROR") ? "Máy chủ chưa truy cập được cơ sở dữ liệu."
             : status == 1 && !strcmp(data, "RECONNECT_DENIED") ? "Phiên thi đã hết hạn hoặc đã được thu bài."
             : "Không thể tiếp tục phiên thi. Vui lòng đăng nhập lại.";
         g_strlcpy(event->message, message, sizeof(event->message));
@@ -232,8 +249,14 @@ static void finish(ExamLink *link, int status, const char *data) {
 static gpointer exam_worker(gpointer data) {
     ExamLink *link = data;
     char payload[MAX_PAYLOAD_SIZE + 1] = {0};
-    int rc = exchange(link, REQ_JOIN_ROOM, RES_JOIN_ROOM, NULL, NULL, payload);
-    if (!rc) post(link, EXAM_JOINED, "Đã vào sảnh. Đang chờ giảng viên bắt đầu ca thi…");
+    int rc;
+    if (link->resume) {
+        rc = exchange(link, REQ_RECONNECT, RES_RECONNECT, NULL, NULL, payload);
+        if (!rc) rc = accept_paper(link, payload, strlen(payload), TRUE);
+    } else {
+        rc = exchange(link, REQ_JOIN_ROOM, RES_JOIN_ROOM, NULL, NULL, payload);
+        if (!rc) post(link, EXAM_JOINED, "Đã vào sảnh. Đang chờ giảng viên bắt đầu ca thi…");
+    }
     while (!rc && !g_atomic_int_get(&link->stop)) {
         ExamCommand *command = g_async_queue_try_pop(link->commands);
         rc = command ? handle_command(link, command, payload) : listen_for_notice(link, payload);
@@ -264,7 +287,10 @@ ExamLink *exam_link_start(ClientSession *session, const char *room) {
     link->port = session->port;
     g_strlcpy(link->host, session->host, sizeof(link->host));
     g_strlcpy(link->token, session->token, sizeof(link->token));
+    g_strlcpy(link->username, session->username, sizeof(link->username));
     g_strlcpy(link->room, room, sizeof(link->room));
+    link->resume = session->resume_room[0] != '\0';
+    session->resume_room[0] = '\0';
     pthread_mutex_unlock(&session->io_lock);
     GThread *thread = g_thread_new("exam-tcp", exam_worker, link);
     g_thread_unref(thread);

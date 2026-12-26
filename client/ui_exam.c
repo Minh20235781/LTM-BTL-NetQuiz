@@ -783,6 +783,7 @@ void ui_exam_live_event(GtkWidget *exam, const ExamEvent *event) {
     if (event->type == EXAM_SAVED) {
         if (!ui->submitted && !ui->paused) gtk_label_set_text(GTK_LABEL(ui->toggle), event->message);
     } else if (event->type == EXAM_PAUSED || event->type == EXAM_COLLECTING) {
+        if (!ui->paused) update_remaining(ui, g_get_monotonic_time());
         ui->paused = TRUE;
         gtk_label_set_text(GTK_LABEL(ui->warning), event->message);
         gtk_widget_show(ui->warning);
