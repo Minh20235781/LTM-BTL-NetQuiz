@@ -44,6 +44,11 @@ static void request_done(GObject *source, GAsyncResult *result, gpointer data) {
 }
 
 static const char *error_text(const char *code) {
+    if (!strcmp(code, "INVALID_DATE")) return "Kiểm tra ngày bắt đầu và kết thúc (YYYY-MM-DD).";
+    if (!strcmp(code, "INVALID_PAYLOAD")) return "Dữ liệu không hợp lệ. Kiểm tra lại các trường đã nhập.";
+    if (!strcmp(code, "INVALID_STATE")) return "Dữ liệu đã thay đổi hoặc bạn không có quyền sửa. Hãy tải lại.";
+    if (!strcmp(code, "SUBJECT_EXISTS")) return "Mã môn học đã tồn tại.";
+    if (!strcmp(code, "RESPONSE_TOO_LARGE")) return "Phản hồi vượt giới hạn 64 KiB. Hãy lọc bớt dữ liệu.";
     if (!strcmp(code, "JOIN_DENIED")) return "Phòng đã đổi trạng thái hoặc bạn chưa được chỉ định vào phòng.";
     if (!strcmp(code, "ROOM_BUSY_OR_EMPTY") || !strcmp(code, "EMPTY_LOBBY"))
         return "Phòng đang xử lý yêu cầu hoặc chưa có thí sinh trong sảnh.";
@@ -57,7 +62,6 @@ static const char *error_text(const char *code) {
     if (!strcmp(code, "NOT_ENOUGH_QUESTIONS")) return "Chưa đủ câu thi đã duyệt theo từng mức độ khó.";
     if (!strcmp(code, "UNKNOWN_SUBJECT")) return "Mã môn học chưa có trong cơ sở dữ liệu.";
     if (!strcmp(code, "INVALID_STUDENTS")) return "Danh sách có thí sinh không còn hoạt động hoặc bị trùng.";
-    if (!strcmp(code, "INVALID_STATE")) return "Chỉ sửa danh sách khi phòng đang chờ và phải giữ thí sinh đã vào sảnh.";
     if (!strcmp(code, "PERMISSION_DENIED")) return "Tài khoản không có quyền thực hiện thao tác này.";
     if (!strcmp(code, "DB_DISABLED") || !strcmp(code, "DB_ERROR")) return "Máy chủ chưa truy cập được cơ sở dữ liệu.";
     if (!strcmp(code, "SERVER_BUSY")) return "Máy chủ đang bận. Thử lại sau.";
@@ -171,4 +175,21 @@ GPtrArray *ui_room_list(GtkWidget *parent, ClientSession *session, const char **
         }
         if (rooms->len - first < 50) return rooms;
     }
+}
+
+/* Tiện ích cho các màn hình dùng chung. ui_room_rpc đã thêm token và giải escape.
+ * Mỗi phần tử trả về là một trường, kể cả chuỗi rỗng. Giải phóng bằng g_strfreev. */
+const char *ui_query(GtkWidget *parent, ClientSession *session, uint8_t request, uint8_t response,
+                     const char *const *args, size_t count, char ***values) {
+    g_autoptr(GString) input = g_string_new(NULL);
+    g_autoptr(GString) output = g_string_new(NULL);
+    for (size_t i = 0; i < count; i++) ui_room_field(input, args[i]);
+    const char *error = ui_room_rpc(parent, session, request, response, input, output);
+    if (error || !values) return error;
+    GPtrArray *fields = g_ptr_array_new();
+    for (const char *p = output->str; p < output->str + output->len; p += strlen(p) + 1)
+        g_ptr_array_add(fields, g_strdup(p));
+    g_ptr_array_add(fields, NULL);
+    *values = (char **)g_ptr_array_free(fields, FALSE);
+    return NULL;
 }

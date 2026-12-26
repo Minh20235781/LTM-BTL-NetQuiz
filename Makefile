@@ -72,3 +72,8 @@ db-seed:
 
 clean:
 	rm -f bin/exam_server bin/exam_client build/test_core build/test_exam_gtk
+
+.PHONY: test-dashboard-db
+test-dashboard-db: bin/exam_server build/test_exam_gtk
+	@test -n "$$TEST_DATABASE_URL" || { echo 'Set TEST_DATABASE_URL to a disposable database'; exit 1; }
+	python3 tests/test_dashboard_db.py --gtk
