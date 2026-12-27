@@ -11,6 +11,32 @@ typedef struct {
     unsigned page;
 } LogView;
 
+static void sync_logs(gpointer data, char **fields) {
+    LogView *view = data;
+    if (!fields || g_strv_length(fields) % 7) return;
+    unsigned page = view->page;
+    g_ptr_array_set_size(view->cursors, page);
+    ui_clear_box(view->rows);
+    const char *last_id = NULL;
+    for (char **r = fields; *r; r += 7) {
+        GtkWidget *card = ui_dashboard_card();
+        gtk_widget_set_name(card, "log-entry");
+        g_autofree char *title = g_strdup_printf("%s   ·   %s   ·   %s", r[1], r[4], r[5]);
+        g_autofree char *info = g_strdup_printf("%s   ·   %s   ·   %s", *r[2] ? r[2] : "Chưa đăng nhập", r[3], r[6]);
+        gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(title, "card-title"));
+        gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(info, "muted"));
+        gtk_container_add(GTK_CONTAINER(view->rows), card);
+        last_id = r[0];
+    }
+    gtk_widget_show_all(view->rows);
+    if (last_id) g_ptr_array_add(view->cursors, g_strdup(last_id));
+    unsigned count = g_strv_length(fields) / 7;
+    g_autofree char *label = g_strdup_printf("Trang %u · %u bản ghi", page + 1, count);
+    gtk_label_set_text(GTK_LABEL(view->notice), count ? label : "Không có bản ghi phù hợp.");
+    gtk_widget_set_sensitive(view->prev, page > 0);
+    gtk_widget_set_sensitive(view->next, count == 20);
+}
+
 static void load_logs(GtkButton *button, gpointer data) {
     LogView *view = data;
     unsigned page = 0;
@@ -32,26 +58,8 @@ static void load_logs(GtkButton *button, gpointer data) {
         return;
     }
     view->page = page;
-    g_ptr_array_set_size(view->cursors, page);
-    ui_clear_box(view->rows);
-    const char *last_id = NULL;
-    for (char **r = fields; *r; r += 7) {
-        GtkWidget *card = ui_dashboard_card();
-        gtk_widget_set_name(card, "log-entry");
-        g_autofree char *title = g_strdup_printf("%s   ·   %s   ·   %s", r[1], r[4], r[5]);
-        g_autofree char *info = g_strdup_printf("%s   ·   %s   ·   %s", *r[2] ? r[2] : "Chưa đăng nhập", r[3], r[6]);
-        gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(title, "card-title"));
-        gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(info, "muted"));
-        gtk_container_add(GTK_CONTAINER(view->rows), card);
-        last_id = r[0];
-    }
-    gtk_widget_show_all(view->rows);
-    if (last_id) g_ptr_array_add(view->cursors, g_strdup(last_id));
-    unsigned count = g_strv_length(fields) / 7;
-    g_autofree char *label = g_strdup_printf("Trang %u · %u bản ghi", page + 1, count);
-    gtk_label_set_text(GTK_LABEL(view->notice), count ? label : "Không có bản ghi phù hợp.");
-    gtk_widget_set_sensitive(view->prev, page > 0);
-    gtk_widget_set_sensitive(view->next, count == 20);
+    ui_live_set(view->rows, args, 6, fields);
+    sync_logs(view, fields);
 }
 
 static void reset_log_cursor(GtkEditable *entry, gpointer data) {
@@ -87,7 +95,7 @@ GtkWidget *ui_logs_create(ClientSession *session) {
     }
     GtkWidget *search = ui_button(line, "Tra cứu", G_CALLBACK(load_logs), view);
     gtk_widget_set_name(search, "admin-search-logs");
-    view->notice = ui_dashboard_label("Để trống bộ lọc và bấm Tra cứu để xem nhật ký mới nhất.", "muted");
+    view->notice = ui_dashboard_label("Đang tải nhật ký mới nhất…", "muted");
     view->rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_container_add(GTK_CONTAINER(page), nav);
@@ -99,18 +107,19 @@ GtkWidget *ui_logs_create(ClientSession *session) {
     gtk_widget_set_sensitive(view->next, FALSE);
     gtk_container_add(GTK_CONTAINER(nav), view->notice);
     gtk_container_add(GTK_CONTAINER(page), view->rows);
+    const char *initial[] = {"", "", "", "", "", "0"};
+    ui_live_bind(view->rows, session, REQ_ADM_VIEW_LOGS, RES_ADM_VIEW_LOGS, sync_logs, view);
+    ui_live_set(view->rows, initial, 6, NULL);
     return page;
 }
 
-static void load_stats(GtkButton *button, gpointer data) {
-    GtkWidget *grid = g_object_get_data(G_OBJECT(button), "stats-grid");
-    g_auto(GStrv) fields = NULL;
-    const char *error = ui_query(GTK_WIDGET(button), data, REQ_ADM_STATS, RES_ADM_STATS, NULL, 0, &fields);
+static void sync_stats(gpointer data, char **fields) {
+    GtkWidget *grid = data;
     const char *titles[] = {"Quản trị viên", "Giảng viên", "Sinh viên", "Phiên online",
         "Phòng đang thi", "Bài nộp hôm nay", "Câu chờ duyệt"};
     ui_clear_box(grid);
-    if (error || g_strv_length(fields) != G_N_ELEMENTS(titles)) {
-        gtk_container_add(GTK_CONTAINER(grid), ui_dashboard_label(error ? error : "Không đọc được thống kê.", "muted"));
+    if (!fields || g_strv_length(fields) != G_N_ELEMENTS(titles)) {
+        gtk_container_add(GTK_CONTAINER(grid), ui_dashboard_label("Không đọc được thống kê.", "muted"));
     } else {
         for (int i = 0; fields[i]; i++) {
             GtkWidget *card = ui_dashboard_card();
@@ -123,17 +132,34 @@ static void load_stats(GtkButton *button, gpointer data) {
     gtk_widget_show_all(grid);
 }
 
+static void load_stats(GtkButton *button, gpointer data) {
+    GtkWidget *grid = g_object_get_data(G_OBJECT(button), "stats-grid");
+    g_auto(GStrv) fields = NULL;
+    const char *error = ui_query(GTK_WIDGET(button), data, REQ_ADM_STATS, RES_ADM_STATS, NULL, 0, &fields);
+    if (error) {
+        ui_clear_box(grid);
+        gtk_container_add(GTK_CONTAINER(grid), ui_dashboard_label(error, "muted"));
+        gtk_widget_show_all(grid);
+    } else {
+        ui_live_set(grid, NULL, 0, fields);
+        sync_stats(grid, fields);
+    }
+}
+
 GtkWidget *ui_stats_create(ClientSession *session) {
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_container_add(GTK_CONTAINER(page), ui_dashboard_label("Thống kê hệ thống", "page-title"));
     GtkWidget *load = ui_button(page, "Cập nhật thống kê", G_CALLBACK(load_stats), session);
     gtk_widget_set_name(load, "admin-load-stats");
+    gtk_widget_set_halign(load, GTK_ALIGN_START);
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
     gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
     gtk_container_add(GTK_CONTAINER(page), grid);
     g_object_set_data(G_OBJECT(load), "stats-grid", grid);
+    ui_live_bind(grid, session, REQ_ADM_STATS, RES_ADM_STATS, sync_stats, grid);
+    ui_live_set(grid, NULL, 0, NULL);
     gtk_container_add(GTK_CONTAINER(page), ui_dashboard_label(
         "Xem bảng điểm và phổ điểm tại Phòng thi → chọn phòng → Xem kết quả.", "muted"));
     return page;

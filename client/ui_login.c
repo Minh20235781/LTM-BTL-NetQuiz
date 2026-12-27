@@ -8,6 +8,17 @@
 #include <string.h>
 
 static const char login_css[] =
+    "#notifications { background: #ffffff; color: #234365; border: 1px solid #d3deea;"
+    " border-radius: 10px; padding: 1px 5px; box-shadow: none; }"
+    "#notifications:hover, #notifications:active { background: #e8f1ff; border-color: #9dbce1; }"
+    "#notification-count { background: #d52d48; color: white; font-weight: 800; font-size: 11px;"
+    " min-width: 12px; min-height: 18px; padding: 0 3px; border-radius: 10px; }"
+    "#inbox-panel { background: #fff; color: #17273b; }"
+    "#inbox-panel .inbox-title { font-weight: 800; font-size: 17px; padding: 12px 16px; }"
+    "#inbox-panel .inbox-row { border-top: 1px solid #e7edf5; padding: 11px 16px; }"
+    "#inbox-panel .unread { background: #edf5ff; }"
+    "#inbox-panel .unread .inbox-message { color: #143d75; font-weight: 600; }"
+    "#inbox-panel .inbox-time { color: #586f8b; font-size: 12px; }"
     "#netquiz-login { background-color: #f3f6fa; color: #17273b; }"
     "#netquiz-login .connection-panel { background-color: #14263d; color: #f8fbff; padding: 28px; }"
     "#netquiz-login .connection-panel .muted { color: #b6c8dc; }"
@@ -58,11 +69,7 @@ typedef struct {
 
 static void release_ui(LoginUi *ui) {
     if (g_atomic_int_dec_and_test(&ui->refs)) {
-        if (ui->client_sess) {
-            client_session_logout(ui->client_sess);
-            pthread_mutex_destroy(&ui->client_sess->io_lock);
-            g_free(ui->client_sess);
-        }
+        client_session_unref(ui->client_sess);
         g_free(ui);
     }
 }
@@ -373,7 +380,7 @@ typedef struct {
     LoginUi *ui;
     GtkWidget *button, *badge, *popover, *list;
     guint timer;
-    gboolean busy, closed;
+    gboolean busy, closed, loaded, paused;
     char token[33], newest[24];
 } Inbox;
 
@@ -399,6 +406,65 @@ static void fetch_inbox(GTask *task, gpointer source, gpointer data, GCancellabl
 
 static gboolean poll_inbox(gpointer data);
 
+static gboolean draw_bell(GtkWidget *area, cairo_t *cr, gpointer data) {
+    (void)data;
+    GdkRGBA color;
+    GtkStyleContext *style = gtk_widget_get_style_context(area);
+    gtk_style_context_get_color(style, gtk_style_context_get_state(style), &color);
+    gdk_cairo_set_source_rgba(cr, &color);
+    cairo_translate(cr, (gtk_widget_get_allocated_width(area) - 24) / 2.0,
+                        (gtk_widget_get_allocated_height(area) - 24) / 2.0);
+    cairo_set_line_width(cr, 1.8);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_move_to(cr, 12, 2);
+    cairo_line_to(cr, 12, 4);
+    cairo_move_to(cr, 3.5, 17);
+    cairo_curve_to(cr, 6, 14, 6, 13, 6, 10);
+    cairo_arc(cr, 12, 10, 6, G_PI, 2 * G_PI);
+    cairo_curve_to(cr, 18, 13, 18, 14, 20.5, 17);
+    cairo_close_path(cr);
+    cairo_move_to(cr, 10, 20);
+    cairo_curve_to(cr, 11, 22, 13, 22, 14, 20);
+    cairo_stroke(cr);
+    return FALSE;
+}
+
+static GtkWidget *inbox_label(const char *text, const char *style) {
+    GtkWidget *label = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+    gtk_style_context_add_class(gtk_widget_get_style_context(label), style);
+    return label;
+}
+
+static void render_inbox(Inbox *inbox, const char **fields, size_t count) {
+    guint64 unread = count ? g_ascii_strtoull(fields[3], NULL, 10) : 0;
+    g_autofree char *hint = unread ? g_strdup_printf("%s thông báo chưa đọc", fields[3]) : g_strdup("Thông báo");
+    gtk_widget_set_tooltip_text(inbox->button, hint);
+    atk_object_set_name(gtk_widget_get_accessible(inbox->button), hint);
+    gtk_label_set_text(GTK_LABEL(inbox->badge), unread > 99 ? "99+" : unread ? fields[3] : "");
+    gtk_widget_set_visible(inbox->badge, unread > 0);
+
+    const char *newest = count ? fields[0] : "";
+    if (inbox->loaded && !strcmp(newest, inbox->newest)) return;
+    inbox->loaded = TRUE;
+    g_strlcpy(inbox->newest, newest, sizeof(inbox->newest));
+    ui_clear_box(inbox->list);
+    if (!count) gtk_container_add(GTK_CONTAINER(inbox->list), inbox_label("Chưa có thông báo.", "inbox-row"));
+    for (size_t i = 0; i < count; i += 4) {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+        GtkStyleContext *style = gtk_widget_get_style_context(row);
+        gtk_style_context_add_class(style, "inbox-row");
+        if (i / 4 < unread) gtk_style_context_add_class(style, "unread");
+        gtk_container_add(GTK_CONTAINER(row), inbox_label(fields[i+2], "inbox-message"));
+        gtk_container_add(GTK_CONTAINER(row), inbox_label(fields[i+1], "inbox-time"));
+        gtk_container_add(GTK_CONTAINER(inbox->list), row);
+    }
+    gtk_widget_show_all(inbox->list);
+}
+
 static void inbox_done(GObject *source, GAsyncResult *result, gpointer data) {
     (void)source;
     Inbox *inbox = data;
@@ -411,41 +477,29 @@ static void inbox_done(GObject *source, GAsyncResult *result, gpointer data) {
     }
     char scratch[MAX_PAYLOAD_SIZE + 1];
     const char *fields[80];
-    size_t count;
+    size_t count = 0;
     if (!g_task_propagate_boolean(G_TASK(result), NULL) ||
-        protocol_unpack_fields((const uint8_t *)request->response, request->length, scratch,
-                               sizeof(scratch), fields, G_N_ELEMENTS(fields), &count) || count % 4) {
+        (request->length && protocol_unpack_fields((const uint8_t *)request->response, request->length, scratch,
+                               sizeof(scratch), fields, G_N_ELEMENTS(fields), &count)) || count % 4) {
         gtk_widget_set_tooltip_text(inbox->button, "Không tải được thông báo");
+        if (!inbox->loaded) {
+            ui_clear_box(inbox->list);
+            gtk_container_add(GTK_CONTAINER(inbox->list), inbox_label("Chưa tải được thông báo. Đang thử lại…", "inbox-row"));
+            gtk_widget_show_all(inbox->list);
+        }
         return;
     }
-    gtk_widget_set_tooltip_text(inbox->button, "Thông báo");
-    gtk_label_set_text(GTK_LABEL(inbox->badge), count && strcmp(fields[3], "0") ? fields[3] : "");
-    g_strlcpy(inbox->newest, count ? fields[0] : "", sizeof(inbox->newest));
-    ui_clear_box(inbox->list);
-    if (!count) gtk_container_add(GTK_CONTAINER(inbox->list), gtk_label_new("Chưa có thông báo."));
-    for (size_t i = 0; i < count; i += 4) {
-        g_autofree char *text = g_strdup_printf("%s · %s", fields[i+1], fields[i+2]);
-        GtkWidget *label = gtk_label_new(text);
-        gtk_label_set_xalign(GTK_LABEL(label), 0);
-        gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
-        gtk_container_add(GTK_CONTAINER(inbox->list), label);
-    }
-    gtk_widget_show_all(inbox->list);
+    render_inbox(inbox, fields, count);
     if (count && strcmp(fields[3], "0") && gtk_widget_get_visible(inbox->popover))
         poll_inbox(inbox);
 }
 
 static gboolean poll_inbox(gpointer data) {
     Inbox *inbox = data;
-    if (inbox->busy) return G_SOURCE_CONTINUE;
-    ClientSession *session = inbox->ui->client_sess;
-    if (pthread_mutex_trylock(&session->io_lock)) return G_SOURCE_CONTINUE;
-    gboolean available = session->sockfd >= 0;
-    pthread_mutex_unlock(&session->io_lock);
-    if (!available) return G_SOURCE_CONTINUE;
+    if (inbox->busy || inbox->paused) return G_SOURCE_CONTINUE;
     InboxRequest *request = g_new0(InboxRequest, 1);
     request->inbox = inbox;
-    if (gtk_widget_get_visible(inbox->popover))
+    if (gtk_widget_get_visible(inbox->popover) && *gtk_label_get_text(GTK_LABEL(inbox->badge)))
         g_strlcpy(request->through, inbox->newest, sizeof(request->through));
     inbox->busy = TRUE;
     GTask *task = g_task_new(NULL, NULL, inbox_done, inbox);
@@ -457,10 +511,10 @@ static gboolean poll_inbox(gpointer data) {
 
 static void refresh_inbox_on_return(GtkWidget *button, GParamSpec *prop, gpointer data) {
     (void)prop;
-    if (gtk_widget_get_sensitive(button)) {
-        Inbox *inbox = g_object_get_data(G_OBJECT(data), "inbox");
-        if (inbox) poll_inbox(inbox);
-    }
+    Inbox *inbox = g_object_get_data(G_OBJECT(data), "inbox");
+    if (!inbox) return;
+    inbox->paused = !gtk_widget_get_sensitive(button);
+    if (!inbox->paused) poll_inbox(inbox);
 }
 
 static void open_inbox(GtkButton *button, gpointer data) {
@@ -470,9 +524,21 @@ static void open_inbox(GtkButton *button, gpointer data) {
     poll_inbox(inbox);
 }
 
+static void dismiss_inbox(GtkPopover *popover, gpointer data) {
+    (void)popover;
+    Inbox *inbox = data;
+    if (!*gtk_label_get_text(GTK_LABEL(inbox->badge))) {
+        GList *rows = gtk_container_get_children(GTK_CONTAINER(inbox->list));
+        for (GList *row = rows; row; row = row->next)
+            gtk_style_context_remove_class(gtk_widget_get_style_context(row->data), "unread");
+        g_list_free(rows);
+    }
+}
+
 static void close_inbox(GtkWidget *widget, gpointer data) {
     Inbox *inbox = data;
     g_object_set_data(G_OBJECT(widget), "inbox", NULL);
+    g_signal_handlers_disconnect_by_data(inbox->popover, inbox);
     inbox->closed = TRUE;
     g_source_remove(inbox->timer);
     if (!inbox->busy) {
@@ -484,32 +550,48 @@ static void close_inbox(GtkWidget *widget, gpointer data) {
 static GtkWidget *notification_button(LoginUi *ui, GtkWidget *logout) {
     Inbox *inbox = g_new0(Inbox, 1);
     inbox->ui = ui;
+    inbox->paused = !gtk_widget_get_sensitive(logout);
     g_atomic_int_inc(&ui->refs);
     g_strlcpy(inbox->token, ui->client_sess->token, sizeof(inbox->token));
     inbox->button = gtk_button_new();
     g_object_set_data(G_OBJECT(inbox->button), "inbox", inbox);
     gtk_widget_set_name(inbox->button, "notifications");
     gtk_widget_set_tooltip_text(inbox->button, "Thông báo");
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
-    gtk_container_add(GTK_CONTAINER(inbox->button), box);
-    gtk_container_add(GTK_CONTAINER(box), gtk_label_new("🔔"));
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_container_add(GTK_CONTAINER(inbox->button), overlay);
+    GtkWidget *bell = gtk_drawing_area_new();
+    gtk_widget_set_size_request(bell, 42, 34);
+    g_signal_connect(bell, "draw", G_CALLBACK(draw_bell), NULL);
+    gtk_container_add(GTK_CONTAINER(overlay), bell);
     inbox->badge = gtk_label_new("");
     gtk_widget_set_name(inbox->badge, "notification-count");
-    gtk_container_add(GTK_CONTAINER(box), inbox->badge);
+    gtk_widget_set_no_show_all(inbox->badge, TRUE);
+    gtk_widget_set_halign(inbox->badge, GTK_ALIGN_END);
+    gtk_widget_set_valign(inbox->badge, GTK_ALIGN_START);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), inbox->badge);
+    gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(overlay), inbox->badge, TRUE);
     inbox->popover = gtk_popover_new(inbox->button);
     g_object_set_data(G_OBJECT(inbox->button), "inbox-popover", inbox->popover);
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
-    gtk_widget_set_size_request(scroll, 360, 280);
-    inbox->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_container_set_border_width(GTK_CONTAINER(inbox->list), 12);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 320);
+    gtk_widget_set_size_request(scroll, 360, -1);
+    GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_name(panel, "inbox-panel");
+    gtk_container_add(GTK_CONTAINER(panel), inbox_label("Thông báo", "inbox-title"));
+    inbox->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_container_add(GTK_CONTAINER(inbox->list), inbox_label("Đang tải…", "inbox-row"));
     gtk_container_add(GTK_CONTAINER(scroll), inbox->list);
-    gtk_container_add(GTK_CONTAINER(inbox->popover), scroll);
-    gtk_widget_show_all(scroll);
+    gtk_box_pack_start(GTK_BOX(panel), scroll, TRUE, TRUE, 0);
+    gtk_container_add(GTK_CONTAINER(inbox->popover), panel);
+    gtk_widget_show_all(panel);
+    g_signal_connect(inbox->popover, "closed", G_CALLBACK(dismiss_inbox), inbox);
     g_signal_connect(inbox->button, "clicked", G_CALLBACK(open_inbox), inbox);
     g_signal_connect(inbox->button, "destroy", G_CALLBACK(close_inbox), inbox);
     g_signal_connect_object(logout, "notify::sensitive", G_CALLBACK(refresh_inbox_on_return),
                             inbox->button, 0);
-    inbox->timer = g_timeout_add_seconds(5, poll_inbox, inbox);
+    inbox->timer = g_timeout_add_seconds(UI_REFRESH_SECONDS, poll_inbox, inbox);
     poll_inbox(inbox);
     return inbox->button;
 }
@@ -537,18 +619,14 @@ static void show_live_session_with_logout(LoginUi *ui) {
         dashboard = ui_teacher_live_create(ui->client_sess, rooms);
         break;
     case ROLE_STUDENT: {
-        GString *request = g_string_new(NULL);
-        GString *history = g_string_new(NULL);
-        const char *history_error = resume ? NULL : ui_room_rpc(GTK_WIDGET(ui->flow), ui->client_sess,
-            REQ_VIEW_HISTORY, RES_VIEW_HISTORY, request, history);
-        g_string_free(request, TRUE);
+        g_auto(GStrv) history = NULL;
+        const char *history_error = resume ? NULL : ui_query(GTK_WIDGET(ui->flow), ui->client_sess,
+            REQ_VIEW_HISTORY, RES_VIEW_HISTORY, NULL, 0, &history);
         if (ui->closed) {
-            g_string_free(history, TRUE);
             g_ptr_array_unref(rooms);
             return;
         }
         dashboard = ui_student_live_create(ui->client_sess, rooms, history, history_error);
-        g_string_free(history, TRUE);
         break;
     }
     default:
@@ -1007,8 +1085,8 @@ static GtkWidget *create_login(const char *host, unsigned short port, AuthPrevie
     LoginUi *ui = g_new0(LoginUi, 1);
     ui->refs = 1;
     if (!preview) {
-        ui->client_sess = g_new0(ClientSession, 1);
-        client_session_init(ui->client_sess, host, port);
+        ui->client_sess = client_session_new(host, port);
+        if (!ui->client_sess) g_error("Không đủ bộ nhớ để tạo phiên.");
     }
 
     GtkWidget *layout = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);

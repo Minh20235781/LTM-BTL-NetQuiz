@@ -19,7 +19,7 @@ typedef struct {
 } ClientPaper;
 
 typedef enum {
-    EXAM_LEFT, EXAM_JOINED, EXAM_READY, EXAM_PAUSED, EXAM_SAVED, EXAM_COLLECTING,
+    EXAM_LEFT, EXAM_JOINED, EXAM_PREPARING, EXAM_READY, EXAM_PAUSED, EXAM_SAVED, EXAM_COLLECTING,
     EXAM_SCORE, EXAM_CANCELLED, EXAM_FAILED
 } ExamEventType;
 
@@ -29,11 +29,13 @@ typedef struct {
     char message[128];
     unsigned correct, total, elapsed;
     double score;
+    gint64 ready_until;
 } ExamEvent;
 
 typedef struct ExamLink ExamLink;
-ExamLink *exam_link_start(ClientSession *session, const char *room);
+ExamLink *exam_link_start(ClientSession *session, const char *room, gboolean *busy);
 void exam_link_answer(ExamLink *link, unsigned index, char choice);
+void exam_link_ready(ExamLink *link);
 void exam_link_leave(ExamLink *link);
 void exam_link_submit(ExamLink *link);
 ExamEvent *exam_link_next(ExamLink *link);

@@ -6,7 +6,7 @@
 
 #define MAX_SESSIONS 256
 
-typedef enum { EXAM_IDLE, EXAM_ACTIVE, EXAM_SUBMITTED, EXAM_WAIT_ACK, EXAM_SUBMITTING } ExamStatus;
+typedef enum { EXAM_IDLE, EXAM_PREPARING, EXAM_ACTIVE, EXAM_SUBMITTED, EXAM_WAIT_ACK, EXAM_SUBMITTING } ExamStatus;
 
 typedef struct {
     int active;
@@ -23,6 +23,7 @@ typedef struct {
     time_t last_active_time;
     time_t disconnected_at;
     time_t exam_end_at;
+    time_t ready_until;
     ExamStatus exam_status;
     int remaining_sec;
     int paused;
@@ -48,6 +49,8 @@ typedef struct {
     UserSession items[MAX_SESSIONS];
     int restored;
     int restoring;
+    time_t next_cutoff;
+    int expiring;
 } SessionRegistry;
 
 int auth_can_execute(uint8_t opcode, UserRole role);

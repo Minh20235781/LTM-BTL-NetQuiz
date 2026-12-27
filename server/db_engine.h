@@ -65,6 +65,9 @@ typedef struct {
     RoomAudit audit;
     char audit_detail[160];
     int room_finished;
+    time_t ready_until;
+    char *join_reply;
+    size_t join_reply_len;
     char *payload;
     size_t payload_len;
 } DbResult;

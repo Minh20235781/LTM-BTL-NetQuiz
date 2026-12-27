@@ -718,6 +718,7 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     case REQ_LEAVE_ROOM:
     case REQ_JOIN_ROOM:
     case REQ_START_ROOM:
+    case REQ_EXAM_READY:
     case REQ_ADM_CLOSE_ROOM:
     case REQ_RECONNECT:
     case ACK_EXAM_RCV:
@@ -867,7 +868,8 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
                 time_t now = time(NULL);
                 if (role == ROLE_STUDENT && other->role == role && !atoi(f[4]) &&
                     !current && other->socket_fd < 0 && other->paused && other->paper &&
-                    ((other->exam_status == EXAM_ACTIVE && !session_autosubmit_due(other, now)) ||
+                    (other->exam_status == EXAM_PREPARING ||
+                     (other->exam_status == EXAM_ACTIVE && !session_autosubmit_due(other, now)) ||
                      (other->exam_status == EXAM_WAIT_ACK &&
                       difftime(now, other->disconnected_at) < SESSION_TTL_SEC))) {
                     char room[24], response[1024];

@@ -69,7 +69,8 @@ int auth_can_execute(uint8_t opcode, UserRole role) {
     case REQ_ASSIGN_STUDENTS: case REQ_LIST_STUDENTS:
     case REQ_ADD_QUESTION: case REQ_EDIT_QUESTION: case REQ_SUBMIT_REVIEW: return role == ROLE_TEACHER;
     case REQ_LIST_QUESTIONS: return role == ROLE_TEACHER || role == ROLE_ADMIN;
-    case REQ_LEAVE_ROOM: case REQ_JOIN_ROOM: case ACK_EXAM_RCV: return role == ROLE_STUDENT;
+    case REQ_LEAVE_ROOM: case REQ_JOIN_ROOM: case REQ_EXAM_READY: case ACK_EXAM_RCV:
+        return role == ROLE_STUDENT;
     case REQ_UPDATE_ANS: case REQ_SUBMIT_EXAM:
     case REQ_VIEW_HISTORY: case REQ_PRACTICE:
         return role == ROLE_STUDENT || role == ROLE_TEACHER;
@@ -107,7 +108,7 @@ int auth_check_request(uint8_t opcode, const UserSession *sess,
         if (err_code) *err_code = "MUST_CHANGE_PWD";
         return -1;
     }
-    if (opcode == ACK_EXAM_RCV || opcode == REQ_UPDATE_ANS || opcode == REQ_SUBMIT_EXAM) {
+    if (opcode == REQ_EXAM_READY || opcode == ACK_EXAM_RCV || opcode == REQ_UPDATE_ANS || opcode == REQ_SUBMIT_EXAM) {
         if (sess->exam_status != EXAM_ACTIVE && !sess->room_id) {
             if (err_code) *err_code = "INVALID_STATE";
             return -1;

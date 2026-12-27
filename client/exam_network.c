@@ -20,7 +20,7 @@ struct ExamLink {
     uint32_t seq;
     GAsyncQueue *commands, *events;
     gint refs, stop, finished;
-    gboolean resume;
+    gboolean resume, preparing;
     ExamEvent *restored;
 };
 
@@ -50,6 +50,21 @@ static unsigned parse_uint(const char *value, unsigned max) {
     if (!*value || strspn(value, "0123456789") != strlen(value)) return 0;
     guint64 n = g_ascii_strtoull(value, NULL, 10);
     return n <= max ? (unsigned)n : 0;
+}
+
+static int prepare(ExamLink *link, const char *data, gboolean resumed) {
+    g_auto(GStrv) fields = g_strsplit(data, "|", 4);
+    if (g_strv_length(fields) != (resumed ? 3u : 2u) ||
+        strcmp(fields[0], resumed ? "0" : link->room) ||
+        (resumed && strcmp(fields[2], "PREPARING"))) return -2;
+    unsigned seconds = parse_uint(fields[1], EXAM_PREP_SEC);
+    if (!seconds) return -2;
+    link->preparing = TRUE;
+    ExamEvent *event = g_new0(ExamEvent, 1);
+    event->type = EXAM_PREPARING;
+    event->ready_until = g_get_monotonic_time() + seconds * G_TIME_SPAN_SECOND;
+    g_async_queue_push(link->events, event);
+    return 0;
 }
 
 /* Kiểm tra đủ nhóm, chỉ số và UTF-8 trước khi xác nhận đề với server. */
@@ -109,6 +124,10 @@ static int exchange(ExamLink *link, uint8_t request, uint8_t expected,
     PacketHeader h;
     g_autofree char *start_paper = NULL;
     while (!receive_frame(link, &h, data)) {
+        if (request == REQ_LEAVE_ROOM && h.seq_id == 0 && h.opcode == NOTIFY_EXAM_PREP) {
+            if (prepare(link, data, FALSE)) return -2;
+            continue;
+        }
         if (request == REQ_LEAVE_ROOM && h.seq_id == 0 && h.opcode == NOTIFY_START_EXAM) {
             /* Đề có thể đến trước phản hồi từ chối rời phòng. Đọc xong phản hồi rồi mới ACK. */
             if (start_paper || memchr(data, 0, h.payload_len)) return -2;
@@ -137,6 +156,11 @@ static int exchange(ExamLink *link, uint8_t request, uint8_t expected,
 }
 
 static int accept_paper(ExamLink *link, char *data, size_t length, gboolean resumed) {
+    if (resumed && g_str_has_prefix(data, "0|")) {
+        const char *phase = strchr(data + 2, '|');
+        if (phase && !strcmp(phase, "|PREPARING")) return prepare(link, data, TRUE);
+    }
+    link->preparing = FALSE;
     const char *answers = NULL;
     unsigned remaining = 0;
     gboolean ack = TRUE;
@@ -162,12 +186,15 @@ static int accept_paper(ExamLink *link, char *data, size_t length, gboolean resu
         g_snprintf(total, sizeof(total), "%u", paper->count);
         g_snprintf(checksum, sizeof(checksum), "%u", protocol_checksum(data, length));
         int rc = exchange(link, ACK_EXAM_RCV, ACK_EXAM_RCV, total, checksum, reply);
-        if (rc || strcmp(reply, "0")) {
+        unsigned left = !rc && g_str_has_prefix(reply, "0|") ? parse_uint(reply + 2, G_MAXINT) : 0;
+        if (!rc && !strcmp(reply, "0")) left = paper->seconds;
+        if (rc || !left || left > paper->seconds) {
             g_free(paper);
             if (rc == 3 && strlen(reply) <= length) strcpy(data, reply);
             else if (rc == 3) return -2;
             return rc ? rc : -2;
         }
+        paper->seconds = left;
     }
     ExamEvent *event = g_new0(ExamEvent, 1);
     event->type = EXAM_READY;
@@ -202,11 +229,18 @@ static int reconnect(ExamLink *link, char *data, gboolean leaving) {
 }
 
 static int handle_command(ExamLink *link, ExamCommand *command, char *data) {
+    if (command->opcode == REQ_EXAM_READY) {
+        /* Đề đến qua NOTIFY_START_EXAM, kể cả lúc nút được bấm sát hạn. */
+        if (!link->preparing) return 0;
+        return send_request(link, REQ_EXAM_READY, NULL, NULL);
+    }
     if (command->opcode == REQ_LEAVE_ROOM) {
+        if (link->preparing) return 0;
         int rc = exchange(link, REQ_LEAVE_ROOM, RES_LEAVE_ROOM, NULL, NULL, data);
         if (rc == 5) return accept_paper(link, data, strlen(data), FALSE);
         if (!rc) return 4;
         if (rc == 1 && (!strcmp(data, "ROOM_BUSY_OR_EMPTY") || !strcmp(data, "INVALID_STATE"))) {
+            if (link->preparing) return 0;
             post(link, EXAM_JOINED, "Phòng đang chuyển trạng thái. Vui lòng chờ.");
             return 0;
         }
@@ -235,11 +269,17 @@ static int listen_for_notice(ExamLink *link, char *data) {
     int ready = poll(&socket, 1, 100);
     if (ready <= 0) return ready;
     PacketHeader h;
-    if (receive_frame(link, &h, data) || h.seq_id) return -1;
+    if (receive_frame(link, &h, data)) return -1;
+    if (h.seq_id && link->preparing && h.opcode == RES_ERROR && h.seq_id == link->seq) {
+        if (!strcmp(data, "ROOM_CLOSING")) return 0;
+        return 1;
+    }
+    if (h.seq_id) return -1;
     const char *action = room_action(h.opcode);
     if (h.opcode == RES_SUBMIT_EXAM) action = "AUTO_SUBMIT";
     if (h.opcode == RES_ADM_CLOSE_ROOM) action = !strcmp(data, "CANCELLED") ? "ADM_CANCEL_ROOM" : "ADM_CLOSE_ROOM";
     client_room_log(ROLE_STUDENT, link->username, action, h.seq_id, link->room, "RECEIVED");
+    if (h.opcode == NOTIFY_EXAM_PREP) return prepare(link, data, FALSE);
     if (h.opcode == NOTIFY_START_EXAM) return accept_paper(link, data, h.payload_len, FALSE);
     if (h.opcode == RES_SUBMIT_EXAM) return 3;
     if (h.opcode == RES_ADM_CLOSE_ROOM && !strcmp(data, "CANCELLED")) return 2;
@@ -266,7 +306,8 @@ static void finish(ExamLink *link, int status, const char *data) {
     } else {
         event->type = EXAM_FAILED;
         const char *message = status == -2 ? "Đề thi hoặc phản hồi không hợp lệ."
-            : status == 1 && !strcmp(data, "JOIN_DENIED") ? "Bạn chưa được chỉ định hoặc phòng đã đổi trạng thái."
+            : status == 1 && !strcmp(data, "JOIN_DENIED") ? "Bạn chưa được chỉ định, đã nộp bài hoặc đã hết thời gian vào sảnh."
+            : status == 1 && !strcmp(data, "ROOM_BUSY_OR_EMPTY") ? "Phòng đang chuyển trạng thái. Hãy thử vào lại."
             : status == 1 && !strcmp(data, "RESTORING") ? "Máy chủ đang khôi phục phiên thi. Hãy thử lại sau."
             : status == 1 && !strcmp(data, "EXAM_IN_PROGRESS") ? "Bạn đang tham gia một phòng thi khác."
             : status == 1 && !strcmp(data, "DB_ERROR") ? "Máy chủ chưa truy cập được cơ sở dữ liệu."
@@ -321,8 +362,9 @@ static gpointer exam_worker(gpointer data) {
     return NULL;
 }
 
-ExamLink *exam_link_start(ClientSession *session, const char *room) {
-    if (pthread_mutex_trylock(&session->io_lock)) return NULL;
+ExamLink *exam_link_start(ClientSession *session, const char *room, gboolean *busy) {
+    *busy = pthread_mutex_trylock(&session->io_lock) != 0;
+    if (*busy) return NULL;
     if (session->sockfd < 0 || !session->token[0]) {
         pthread_mutex_unlock(&session->io_lock);
         return NULL;
@@ -350,6 +392,12 @@ ExamLink *exam_link_start(ClientSession *session, const char *room) {
 void exam_link_answer(ExamLink *link, unsigned index, char choice) {
     ExamCommand *cmd = g_new0(ExamCommand, 1);
     *cmd = (ExamCommand){REQ_UPDATE_ANS, index, choice};
+    g_async_queue_push(link->commands, cmd);
+}
+
+void exam_link_ready(ExamLink *link) {
+    ExamCommand *cmd = g_new0(ExamCommand, 1);
+    cmd->opcode = REQ_EXAM_READY;
     g_async_queue_push(link->commands, cmd);
 }
 

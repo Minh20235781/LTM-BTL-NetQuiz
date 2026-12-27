@@ -24,7 +24,7 @@ make -j2
 
 Nếu máy chủ đã có `.env` kết nối Supabase, tiếp tục bước 3. Nếu chưa có, chạy `cp .env.example .env` rồi điền chuỗi kết nối PostgreSQL của dự án vào `DATABASE_URL` với `sslmode=require`. Giữ `.env` trên máy chủ và đặt quyền bằng `chmod 600 .env`.
 
-**Database đã chạy bản trước** cần chạy [003_notifications.sql](db/migrations/003_notifications.sql) trong SQL Editor để thêm thông báo. Nếu thiếu cột `subjects.hidden`, chạy [002_subject_visibility.sql](db/migrations/002_subject_visibility.sql) trước. Dùng lại dữ liệu hiện tại. Chỉ khi tạo cơ sở dữ liệu mới, chạy lần lượt `db/schema.sql` và `db/seed.sql` trong SQL Editor của Supabase.
+**Database đã chạy bản trước** cần chạy [003_notifications.sql](db/migrations/003_notifications.sql) trong SQL Editor để thêm thông báo. Nếu đã chạy bản cũ của file này, chạy lại bản mới để thông báo vắng mặt ghi rõ 0 điểm. Nếu thiếu cột `subjects.hidden`, chạy [002_subject_visibility.sql](db/migrations/002_subject_visibility.sql) trước. Dùng lại dữ liệu hiện tại. Chỉ khi tạo cơ sở dữ liệu mới, chạy lần lượt `db/schema.sql` và `db/seed.sql` trong SQL Editor của Supabase.
 
 **3. Khởi động server**
 
@@ -90,8 +90,8 @@ Bảng dưới đây giữ người thực hiện và điểm của nhóm, đồ
 | 6 | Tham gia chế độ luyện tập | 1 | Võ Huy Hoàng | Cho phép STUDENT và TEACHER chọn môn, độ khó, số câu và thời gian; chỉ bốc câu APPROVED có usage_type PRACTICE, không dùng câu EXAM. Chấm thang 10, trả số đúng và giải thích sau nộp; lưu mode PRACTICE, room_id NULL. Chi tiết opcode nộp bài cần chốt theo mục 13. | |
 | 7 | Tạo phòng thi | 2 | Nguyễn Nhật Minh | TEACHER tạo phòng và chọn danh sách STUDENT đang ACTIVE qua REQ_LIST_STUDENTS/REQ_ASSIGN_STUDENTS. Kiểm tra cơ cấu, đủ câu APPROVED loại EXAM; lưu phòng WAITING và room_participants với join_status ASSIGNED. Chỉ thao tác phòng do mình tạo. | |
 | 8 | Xem danh sách phòng thi | 1 | Nguyễn Nhật Minh | Server lọc theo danh tính trong session: STUDENT chỉ thấy phòng được chỉ định, TEACHER chỉ thấy phòng mình tạo, ADMIN thấy tất cả. Trả thông tin cấu hình, thành viên và trạng thái WAITING/RUNNING/FINISHED/CANCELLED. | |
-| 9 | Tham gia vào phòng thi | 2 | Nguyễn Nhật Minh | Chỉ STUDENT đã được chỉ định được vào phòng WAITING; cập nhật bản ghi room_participants từ ASSIGNED sang JOINED và thời điểm joined_at. Không tự thêm thí sinh ngoài danh sách khi có yêu cầu tham gia. | |
-| 10 | Bắt đầu bài thi | 1 | Nguyễn Nhật Minh | Chủ phòng chuyển WAITING sang RUNNING bằng cập nhật có điều kiện. Bốc câu APPROVED loại EXAM đúng cơ cấu, xáo câu/phương án riêng cho thí sinh đã vào sảnh, gửi TCP unicast; chỉ kích hoạt giờ cá nhân sau ACK hợp lệ. | |
+| 9 | Tham gia vào phòng thi | 2 | Nguyễn Nhật Minh | Sinh viên được chỉ định có thể vào phòng khi đang chờ hoặc trong 5 phút đầu kể từ lúc giảng viên bắt đầu. Server ghi nhận JOINED và joined_at. Không tự thêm thí sinh ngoài danh sách khi có yêu cầu tham gia. | |
+| 10 | Bắt đầu bài thi | 1 | Nguyễn Nhật Minh | Chủ phòng chuyển WAITING sang RUNNING bằng cập nhật có điều kiện. Bốc câu APPROVED loại EXAM đúng cơ cấu, xáo câu và phương án riêng rồi phát đề khi thí sinh sẵn sàng hoặc hết 5 phút chuẩn bị. | |
 | 11 | Thay đổi phương án trả lời trước đó | 1 | Nguyễn Nhật Minh | Xử lý REQ_UPDATE_ANS cho thí sinh thuộc phòng, còn thời gian và chưa nộp; cập nhật lựa chọn mới nhất trong Session Cache. Giữ nhất quán ánh xạ câu/phương án cá nhân và phối hợp snapshot để phục hồi bài thi. | |
 | 12 | Nộp bài và chấm điểm | 2 | Nguyễn Nhật Minh | Server chấm khi nộp sớm, hết giờ cá nhân, hết ân hạn hoặc quá số lần mất mạng; tính số đúng/tổng câu × 10. Ghi kết quả chống trùng; phòng chỉ FINISHED khi mọi phiên đã nộp hoặc tự nộp, không thu theo hạn phòng chung với phiên đang đóng băng. Hỗ trợ ADMIN đóng/hủy cưỡng chế. | |
 | 13 | Xem kết quả thi của các phòng thi | 1 | Lê Minh Trọng | Hiển thị điểm, số câu đúng/tổng câu và thời gian làm bài theo phạm vi: ADMIN xem mọi phòng, TEACHER xem phòng mình tạo, STUDENT chỉ xem kết quả cá nhân sau khi phòng kết thúc. Server lọc dữ liệu trước khi gửi, không phát bảng điểm chung cho mọi thí sinh. | |
@@ -133,7 +133,7 @@ Hệ thống có ba vai trò: **ADMIN**, **TEACHER**, **STUDENT**. Người chư
 | Tạo phòng và chỉ định thí sinh | Không | Chỉ phòng mình tạo | Không |
 | Bắt đầu ca thi | Không | Chỉ phòng mình tạo | Không |
 | Xem danh sách phòng | Tất cả | Phòng mình tạo | Phòng được chỉ định |
-| Vào sảnh và làm bài thi chính thức | Xem trạng thái | Giám sát phòng mình | Chỉ phòng được chỉ định, vào sảnh khi WAITING |
+| Vào sảnh và làm bài thi chính thức | Xem trạng thái | Giám sát phòng mình | Phòng được chỉ định khi WAITING hoặc trong 5 phút đầu RUNNING |
 | Luyện tập (chỉ câu PRACTICE) | Không | Có | Có |
 | Xem kết quả phòng | Tất cả phòng | Phòng mình tạo | Chỉ kết quả cá nhân, sau khi phòng kết thúc |
 | Lịch sử và đồ thị | Toàn hệ thống | Phổ điểm theo phòng | Tiến độ cá nhân |
@@ -147,12 +147,12 @@ ADMIN không được tự khóa, tự hạ quyền, hoặc khóa/hạ quyền A
 ### 4.1. Thi chính thức
 
 1. **Tạo phòng và chỉ định:** giảng viên cấu hình tên, môn, số câu, thời gian và cơ cấu độ khó; ngân hàng phải đủ câu `APPROVED` loại `EXAM`. Giảng viên tìm STUDENT đang ACTIVE và thêm/gỡ danh sách phòng của mình; server lưu `assigned_by`, `assigned_at`, `join_status = ASSIGNED`.
-2. **Tham gia:** STUDENT chỉ thấy phòng được chỉ định; TEACHER chỉ thấy phòng mình tạo; ADMIN thấy tất cả. Sinh viên được chỉ định vào phòng `WAITING` thì server cập nhật `join_status = JOINED` và `joined_at`. Sinh viên ngoài danh sách bị từ chối dù biết ID phòng.
-3. **Bắt đầu:** chủ phòng chuyển `WAITING` sang `RUNNING` bằng cập nhật có điều kiện, bốc câu `APPROVED` loại `EXAM`, xáo câu và phương án riêng cho từng thí sinh đã vào sảnh.
-4. **Phát đề:** server gửi `NOTIFY_START_EXAM` qua từng kết nối TCP. Client kiểm tra checksum, tổng số câu và chỉ số câu; nhận đủ thì gửi `ACK_EXAM_RCV`. Theo mục 2.3 của đặc tả, bộ đếm giờ của thí sinh chỉ được kích hoạt sau ACK hợp lệ.
+2. **Vào sảnh.** Sinh viên chỉ vào được phòng đã được chỉ định. Có thể rời sảnh trước khi giảng viên bắt đầu.
+3. **Chuẩn bị.** Chủ phòng có thể bắt đầu dù chưa ai vào sảnh. Hộp thoại đếm ngược 5 phút tính từ lúc phòng chuyển sang `RUNNING`. Sinh viên đến sau có thể vào sảnh trong khoảng này và dùng thời gian còn lại. Hết hạn, ai chưa vào sảnh sẽ bị từ chối và nhận 0 điểm.
+4. **Nhận đề.** Khi sinh viên bấm “Tôi đã sẵn sàng vào làm bài kiểm tra có tính giờ” hoặc thời gian chuẩn bị kết thúc, server phát đề riêng và bắt đầu tính giờ cho sinh viên đó. Client kiểm tra đề và gửi `ACK_EXAM_RCV` trước khi cho phép trả lời.
 5. **Làm bài:** `REQ_UPDATE_ANS` cập nhật Session Cache. Server giữ đồng hồ riêng; khi mất mạng, đồng hồ cá nhân đóng băng và tiếp tục từ `remaining_sec` khi nối lại. Vượt 300 giây ân hạn hoặc quá 3 lần mất kết nối thì tự nộp và ghi `AUTO_SUBMIT`.
 6. **Nộp/chấm:** sinh viên nộp sớm bằng `REQ_SUBMIT_EXAM`, hoặc server tự thu bài khi hết giờ và gửi `NOTIFY_TIME_OUT`. Điểm theo thang 10: `số câu đúng / tổng số câu × 10`.
-7. **Lưu và kết thúc:** kết quả lưu vào `exam_results`, tránh ghi trùng theo phòng/thí sinh. Phòng chỉ chuyển `FINISHED` khi mọi phiên đã nộp hoặc bị tự nộp; kiểm tra hết giờ bỏ qua phiên đang đóng băng. Quyền xem kết quả tuân theo mục 3.
+7. **Lưu và kết thúc:** kết quả lưu vào `exam_results`, tránh ghi trùng theo phòng/thí sinh. Phòng kết thúc khi tất cả sinh viên được chỉ định đã có kết quả, bao gồm các lượt vắng mặt, hoặc quản trị viên đóng phòng. Quyền xem kết quả tuân theo mục 3.
 
 Trạng thái phòng:
 
@@ -289,15 +289,17 @@ Bảng sau tóm tắt tên và giá trị theo mục 2.4 của PDF. Payload và 
 | `0x06` / `0x07` | `REQ_RECONNECT` / `RES_RECONNECT` | Khôi phục phiên bằng token và phòng; trả thời gian và trạng thái bài |
 | `0x10` / `0x11` | `REQ_CREATE_ROOM` / `RES_CREATE_ROOM` | Giảng viên tạo phòng |
 | `0x12` / `0x13` | `REQ_LIST_ROOMS` / `RES_LIST_ROOMS` | Lọc theo session: phòng được chỉ định/phòng mình tạo/tất cả |
-| `0x14` / `0x15` | `REQ_JOIN_ROOM` / `RES_JOIN_ROOM` | Sinh viên đã được chỉ định vào phòng WAITING |
+| `0x14` / `0x15` | `REQ_JOIN_ROOM` / `RES_JOIN_ROOM` | Vào phòng được chỉ định trước khi hết hạn chuẩn bị |
 | `0x16` | `REQ_START_ROOM` | Chủ phòng bắt đầu ca thi |
 | `0x17` | `NOTIFY_START_EXAM` | Server phát đề và thông tin ca thi |
 | `0x18` | `ACK_EXAM_RCV` | Xác nhận đã nhận đủ đề hợp lệ |
 | `0x19` / `0x1A` | `REQ_ASSIGN_STUDENTS` / `RES_ASSIGN_STUDENTS` | TEACHER thêm/gỡ danh sách thí sinh trong phòng mình tạo |
 | `0x1B` / `0x1C` | `REQ_LIST_STUDENTS` / `RES_LIST_STUDENTS` | TEACHER tìm STUDENT đang ACTIVE; chỉ trả username và họ tên, có phân trang |
+| `0x1F` | `NOTIFY_EXAM_PREP` | Số giây chuẩn bị còn lại của phòng |
 | `0x20` / `0x21` | `REQ_UPDATE_ANS` / `RES_UPDATE_ANS` | Cập nhật lựa chọn theo chỉ số câu |
 | `0x22` / `0x23` | `REQ_SUBMIT_EXAM` / `RES_SUBMIT_EXAM` | Nộp bài; trả điểm, số đúng, tổng câu, thời gian |
 | `0x24` | `NOTIFY_TIME_OUT` | Hết giờ, server tự thu bài |
+| `0x25` | `REQ_EXAM_READY` | Sinh viên sẵn sàng nhận đề và bắt đầu tính giờ |
 | `0x30` / `0x31` | `REQ_PRACTICE` / `RES_PRACTICE` | Luyện tập, chỉ câu APPROVED loại PRACTICE |
 | `0x40` / `0x41` | `REQ_VIEW_RESULTS` / `RES_VIEW_RESULTS` | Xem kết quả theo phạm vi vai trò và sở hữu |
 | `0x42` / `0x43` | `REQ_VIEW_HISTORY` / `RES_VIEW_HISTORY` | Lịch sử bài làm |

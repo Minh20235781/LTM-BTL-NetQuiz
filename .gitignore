@@ -11,3 +11,4 @@ logs/*
 *.core
 __pycache__/
 .vscode/*.log
+docs/van-dap-trong.md

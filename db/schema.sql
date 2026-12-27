@@ -206,7 +206,15 @@ BEGIN
     ELSIF TG_TABLE_NAME = 'exam_results' THEN
         SELECT name,created_by INTO room_title,owner_id FROM public.exam_rooms WHERE id=NEW.room_id;
         SELECT username INTO actor FROM public.users WHERE id=NEW.user_id;
-        INSERT INTO public.notifications(recipient,message) VALUES (owner_id,format('%s đã nộp bài · %s',actor,room_title));
+        -- Bài có đề luôn lưu một khóa cho mỗi câu, kể cả câu bỏ trống.
+        IF NEW.score = 0 AND NEW.time_taken_sec = 0 AND NEW.answers_detail = '{}'::jsonb THEN
+            INSERT INTO public.notifications(recipient,message) VALUES
+                (owner_id,format('%s vắng mặt · %s · 0 điểm',actor,room_title)),
+                (NEW.user_id,format('Phòng %s · Bạn không vào sảnh đúng hạn và nhận 0 điểm.',room_title));
+        ELSE
+            INSERT INTO public.notifications(recipient,message) VALUES
+                (owner_id,format('%s đã nộp bài · %s',actor,room_title));
+        END IF;
     END IF;
     RETURN NULL;
 END $$;

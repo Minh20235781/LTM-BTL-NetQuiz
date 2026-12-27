@@ -325,7 +325,10 @@ typedef struct {
 } AdminActions;
 
 static void release_admin_actions(AdminActions *ui) {
-    if (g_atomic_int_dec_and_test(&ui->refs)) g_free(ui);
+    if (g_atomic_int_dec_and_test(&ui->refs)) {
+        client_session_unref(ui->session);
+        g_free(ui);
+    }
 }
 
 static void on_admin_actions_destroy(GtkWidget *widget, gpointer data) {
@@ -389,6 +392,59 @@ static void set_admin_toolbar_busy(AdminActions *ui, gboolean busy) {
 
 static void start_live_reload_users(AdminActions *ui);
 
+static char *selected_key(GtkTreeView *table, int column) {
+    GtkTreeModel *model;
+    GtkTreeIter iter;
+    char *key = NULL;
+    if (gtk_tree_selection_get_selected(gtk_tree_view_get_selection(table), &model, &iter))
+        gtk_tree_model_get(model, &iter, column, &key, -1);
+    return key;
+}
+
+static void restore_key(GtkTreeView *table, int column, const char *key) {
+    if (!key) return;
+    GtkTreeModel *model = gtk_tree_view_get_model(table);
+    GtkTreeIter iter;
+    for (gboolean ok = gtk_tree_model_get_iter_first(model, &iter); ok; ok = gtk_tree_model_iter_next(model, &iter)) {
+        g_autofree char *value = NULL;
+        gtk_tree_model_get(model, &iter, column, &value, -1);
+        if (!g_strcmp0(value, key)) {
+            gtk_tree_selection_select_iter(gtk_tree_view_get_selection(table), &iter);
+            break;
+        }
+    }
+}
+
+static void sync_users(gpointer data, char **fields) {
+    AdminActions *ui = data;
+    enum { HEADER_F = 3, ROW_F = 8 };
+    if (!fields) return;
+    size_t count = g_strv_length(fields);
+    if (ui->busy || count < HEADER_F || strcmp(fields[0], "0")) return;
+    g_autofree char *selected = selected_key(ui->table, 0);
+    gtk_list_store_clear(ui->store);
+    int nrows = atoi(fields[2]);
+    if (nrows < 0) nrows = 0;
+    if ((size_t)(HEADER_F + nrows * ROW_F) > count)
+        nrows = (int)((count - HEADER_F) / ROW_F);
+    for (int i = 0; i < nrows; ++i) {
+        char **r = &fields[HEADER_F + i * ROW_F];
+        int group = 3;
+        const char *role_label = role_label_from_code(r[2], &group);
+        const char *status_label = status_label_from_code(r[3]);
+        const char *online_label = !g_strcmp0(r[4], "1") ? "Đang kết nối" : "Ngoại tuyến";
+        const char *temp_label = !g_strcmp0(r[5], "1") ? "Cần đổi" : "";
+        AdminRow row = {group, {r[0], r[1], role_label, status_label, online_label, temp_label}};
+        insert_admin_row(ui->store, &row, -1);
+    }
+    restore_key(ui->table, 0, selected);
+    gtk_widget_set_sensitive(ui->prev, ui->offset > 0);
+    gtk_widget_set_sensitive(ui->next, ui->offset + nrows < g_ascii_strtoull(fields[1], NULL, 10));
+    char *msg = g_strdup_printf("Trang %u · %d / %s tài khoản", ui->offset / 50 + 1, nrows, fields[1]);
+    gtk_label_set_text(ui->notice, msg);
+    g_free(msg);
+}
+
 static gboolean finish_admin_net_job(gpointer data) {
     AdminNetJob *job = data;
     AdminActions *ui = job->ui;
@@ -414,32 +470,15 @@ static gboolean finish_admin_net_job(gpointer data) {
     if (job->opcode == REQ_ADM_LIST_USERS && job->res_opcode == RES_ADM_LIST_USERS) {
         enum { HEADER_F = 3, ROW_F = 8, MAX_ROWS = 100 };
         char *scratch = g_malloc0(MAX_PAYLOAD_SIZE + 1);
-        const char **fields = g_new0(const char *, HEADER_F + MAX_ROWS * ROW_F);
+        const char **fields = g_new0(const char *, HEADER_F + MAX_ROWS * ROW_F + 1);
         size_t count = 0;
         if (protocol_unpack_fields((const uint8_t *)job->res_payload, job->res_len,
                                    scratch, MAX_PAYLOAD_SIZE + 1, fields,
                                    HEADER_F + MAX_ROWS * ROW_F, &count) == 0 &&
             count >= HEADER_F && !g_strcmp0(fields[0], "0")) {
-            gtk_list_store_clear(ui->store);
-            int nrows = atoi(fields[2]);
-            if (nrows < 0) nrows = 0;
-            if ((size_t)(HEADER_F + nrows * ROW_F) > count)
-                nrows = (int)((count - HEADER_F) / ROW_F);
-            for (int i = 0; i < nrows; ++i) {
-                const char **r = &fields[HEADER_F + i * ROW_F];
-                int group = 3;
-                const char *role_label = role_label_from_code(r[2], &group);
-                const char *status_label = status_label_from_code(r[3]);
-                const char *online_label = !g_strcmp0(r[4], "1") ? "Đang kết nối" : "Ngoại tuyến";
-                const char *temp_label = !g_strcmp0(r[5], "1") ? "Cần đổi" : "";
-                AdminRow row = {group, {r[0], r[1], role_label, status_label, online_label, temp_label}};
-                insert_admin_row(ui->store, &row, -1);
-            }
-            gtk_widget_set_sensitive(ui->prev, ui->offset > 0);
-            gtk_widget_set_sensitive(ui->next, ui->offset + nrows < g_ascii_strtoull(fields[1], NULL, 10));
-            char *msg = g_strdup_printf("Trang %u · %d / %s tài khoản", ui->offset / 50 + 1, nrows, fields[1]);
-            gtk_label_set_text(ui->notice, msg);
-            g_free(msg);
+            fields[count] = NULL;
+            ui_live_set(GTK_WIDGET(ui->table), (const char *const *)job->fields + 1, 5, (char **)fields);
+            sync_users(ui, (char **)fields);
         } else {
             gtk_label_set_text(ui->notice, "Không đọc được danh sách tài khoản từ máy chủ.");
         }
@@ -719,6 +758,7 @@ static void on_admin_action(GtkButton *button, gpointer data) {
                                                 RES_ADM_CLOSE_ROOM, request, NULL);
                 g_string_free(request, TRUE);
                 gtk_label_set_text(ui->notice, error ? error : cancel ? "Đã hủy phòng." : "Máy chủ đang thu bài.");
+                if (!error) ui_live_set(GTK_WIDGET(ui->table), NULL, 0, NULL);
                 if (!error && cancel) {
                     gtk_list_store_set(ui->store, &row, ADMIN_GROUP, ROOM_CANCELLED + 1, 3, "Đã hủy", -1);
                     update_running_stat(ui);
@@ -869,11 +909,23 @@ static size_t load_admin_rooms(GtkListStore *store, const GPtrArray *rooms) {
     return running;
 }
 
+static void sync_admin_rooms(gpointer data, char **fields) {
+    AdminActions *ui = data;
+    if (!fields) return;
+    g_autoptr(GPtrArray) rooms = ui_parse_rooms(fields);
+    if (!rooms) return;
+    g_autofree char *selected = selected_key(ui->table, 5);
+    load_admin_rooms(ui->store, rooms);
+    restore_key(ui->table, 5, selected);
+    update_running_stat(ui);
+}
+
 static void refresh_admin_rooms(GtkButton *button, gpointer data) {
     AdminActions *ui = data;
     const char *error = NULL;
     GPtrArray *rooms = ui_room_list(GTK_WIDGET(button), ui->session, &error);
     if (rooms) {
+        ui_live_set(GTK_WIDGET(ui->table), NULL, 0, NULL);
         load_admin_rooms(ui->store, rooms);
         update_running_stat(ui);
         g_ptr_array_unref(rooms);
@@ -894,7 +946,7 @@ static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard 
     ui->table = g_object_get_data(G_OBJECT(page), "admin-table-widget");
     ui->store = store;
     ui->board = board;
-    ui->session = session;
+    ui->session = session ? client_session_ref(session) : NULL;
     gtk_tree_selection_set_mode(gtk_tree_view_get_selection(ui->table), GTK_SELECTION_SINGLE);
     GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     ui->toolbar = toolbar;
@@ -936,7 +988,13 @@ static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard 
     gtk_widget_set_name(GTK_WIDGET(ui->notice), "admin-action-notice");
     gtk_box_pack_start(GTK_BOX(page), GTK_WIDGET(ui->notice), FALSE, FALSE, 0);
     g_signal_connect(page, "destroy", G_CALLBACK(on_admin_actions_destroy), ui);
-    if (session && !rooms) start_live_reload_users(ui);
+    if (session && rooms) {
+        ui_live_bind(GTK_WIDGET(ui->table), session, REQ_LIST_ROOMS, RES_LIST_ROOMS, sync_admin_rooms, ui);
+        ui_live_set(GTK_WIDGET(ui->table), NULL, 0, NULL);
+    } else if (session) {
+        ui_live_bind(GTK_WIDGET(ui->table), session, REQ_ADM_LIST_USERS, RES_ADM_LIST_USERS, sync_users, ui);
+        start_live_reload_users(ui);
+    }
 }
 
 static GtkWidget *stat_card(const char *title, GtkWidget *value) {

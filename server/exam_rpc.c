@@ -17,6 +17,8 @@ static long number(const char *text) {
 
 static void submit(UserSession *s, time_t now, uint32_t seq, const char *reason) {
     if (s->exam_status == EXAM_ACTIVE) s->remaining_sec = session_remaining(s,now);
+    if (s->exam_status == EXAM_WAIT_ACK)
+        s->remaining_sec = now < s->exam_end_at ? (int)(s->exam_end_at - now) : 0;
     s->exam_status = EXAM_SUBMITTING;
     s->submit_seq = seq;
     s->dirty = 1;
@@ -41,6 +43,23 @@ static int queue_record(DbEngine *db, UserSession *s, uint8_t opcode) {
     return 0;
 }
 
+/* Chỉ phát đề một lần. Chậm ACK hoặc kết nối lại không kéo dài giờ thi. */
+static void release_paper(NetworkServer *srv, DbEngine *db, UserSession *s, time_t now) {
+    time_t issued = now < s->ready_until ? now : s->ready_until;
+    s->exam_status = EXAM_WAIT_ACK;
+    s->disconnected_at = issued;
+    s->exam_end_at = issued + s->remaining_sec;
+    s->dirty = 1;
+    if (!s->saving) queue_record(db,s,EXAM_SAVE);
+    if (s->socket_fd < 0 || now >= s->exam_end_at) return;
+    RoomAudit delivery = room_audit_context(s,NULL,NOTIFY_START_EXAM,0);
+    delivery.room_id = s->room_id;
+    int queued = !network_send_packet(srv,s->socket_fd,s->socket_gen,
+                                      NOTIFY_START_EXAM,0,s->paper->data,s->paper->length);
+    room_audit_write(db,&delivery,queued ? "OK" : "FAIL",queued ? "unicast=QUEUED" : "unicast=FAILED");
+    if (!queued) network_close_client(srv,s->socket_fd,s->socket_gen);
+}
+
 static int reconnect(NetworkServer *srv, UserSession *s, int fd, uint64_t gen, uint32_t seq, time_t now) {
     if (s && s->exam_status == EXAM_IDLE && s->room_id && s->socket_fd < 0 && !s->pending &&
         s->role == ROLE_STUDENT && difftime(now,s->disconnected_at) < SESSION_TTL_SEC) {
@@ -48,12 +67,21 @@ static int reconnect(NetworkServer *srv, UserSession *s, int fd, uint64_t gen, u
         s->socket_gen = gen;
         return reply(srv,fd,gen,RES_RECONNECT,seq,"0|0|LOBBY");
     }
+    if (s && s->exam_status == EXAM_PREPARING && s->socket_fd < 0 && s->ready_until > now) {
+        char info[48];
+        snprintf(info,sizeof(info),"0|%ld|PREPARING",(long)(s->ready_until-now));
+        s->socket_fd = fd;
+        s->socket_gen = gen;
+        return reply(srv,fd,gen,RES_RECONNECT,seq,info);
+    }
     if (!s || s->socket_fd >= 0 || !s->paused ||
+        (s->exam_status == EXAM_WAIT_ACK && now >= s->exam_end_at) ||
         (s->exam_status != EXAM_WAIT_ACK && s->exam_status != EXAM_ACTIVE) ||
         difftime(now,s->disconnected_at) >= SESSION_TTL_SEC || session_autosubmit_due(s,now))
         return reply(srv,fd,gen,RES_ERROR,seq,"RECONNECT_DENIED");
     char data[MAX_PAYLOAD_SIZE];
-    int prefix = snprintf(data,sizeof(data),"0|%d|%s|",s->remaining_sec,
+    int remaining = s->exam_status == EXAM_WAIT_ACK ? (int)(s->exam_end_at-now) : s->remaining_sec;
+    int prefix = snprintf(data,sizeof(data),"0|%d|%s|",remaining,
                           s->exam_status == EXAM_WAIT_ACK ? "WAIT_ACK" : "ACTIVE");
     size_t length = (size_t)prefix + s->total_questions + 1 + s->paper->length;
     if (length > sizeof(data)) return reply(srv,fd,gen,RES_ERROR,seq,"PAPER_TOO_LARGE");
@@ -81,14 +109,23 @@ static int room_job(DbEngine *db, SessionRegistry *reg, UserSession *s, const Ro
     for (size_t i = 0; i < MAX_SESSIONS; ++i) {
         UserSession *member = &reg->items[i];
         if (!member->active || member->room_id != room) continue;
+        if (h->opcode == REQ_JOIN_ROOM) {
+            if (member->pending == REQ_ADM_CLOSE_ROOM || member->pending == REQ_START_ROOM) return -1;
+            continue;
+        }
         if (member->pending || member->exam_status == EXAM_SUBMITTING) return -1;
         if (member->role == ROLE_STUDENT && member->exam_status == EXAM_IDLE &&
-            member->socket_fd >= 0) lobby[count++] = *member;
+            (member->socket_fd >= 0 || difftime(time(NULL),member->disconnected_at) < SESSION_TTL_SEC))
+            lobby[count++] = *member;
     }
     if (h->opcode == REQ_START_ROOM) {
-        if (!count) return -1;
         job.payload = (char *)lobby;
         job.payload_len = count * sizeof(*lobby);
+    } else if (h->opcode == REQ_JOIN_ROOM) {
+        lobby[0] = *s;
+        lobby[0].room_id = room;
+        job.payload = (char *)lobby;
+        job.payload_len = sizeof(*lobby);
     } else if (h->opcode == REQ_ADM_CLOSE_ROOM && !strcmp(action,"CANCEL")) {
         job.audit.action = "ADM_CANCEL_ROOM";
         job.payload = "C";
@@ -132,6 +169,8 @@ int exam_request(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, UserSes
         if (s->room_id != room) return reject(srv,db,audit,fd,gen,"RECONNECT_DENIED");
         if (s->pending == REQ_LEAVE_ROOM && s->socket_fd < 0)
             return reject(srv,db,audit,fd,gen,"ROOM_BUSY_OR_EMPTY");
+        if (s->exam_status == EXAM_PREPARING && now >= s->ready_until)
+            release_paper(srv,db,s,now);
         int rc = reconnect(srv,s,fd,gen,seq,now);
         if (!rc && s->socket_fd == fd && s->socket_gen == gen)
             memcpy(s->ip, audit->ip, sizeof(s->ip));
@@ -179,20 +218,32 @@ int exam_request(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, UserSes
         if (admin->room_id == room && admin->pending == REQ_ADM_CLOSE_ROOM)
             return reject(srv,db,audit,fd,gen,"ROOM_CLOSING");
     }
+    if (h->opcode == REQ_EXAM_READY) {
+        if (n != 2) return reject(srv,db,audit,fd,gen,"INVALID_PAYLOAD");
+        /* Bấm đúng lúc hết giờ có thể đến sau gói phát đề tự động. */
+        if (s->exam_status == EXAM_WAIT_ACK || s->exam_status == EXAM_ACTIVE) return 0;
+        if (s->exam_status != EXAM_PREPARING) return reject(srv,db,audit,fd,gen,"INVALID_STATE");
+        room_audit_write(db,audit,"OK","state=READY");
+        release_paper(srv,db,s,now);
+        return 0;
+    }
     if (h->opcode == ACK_EXAM_RCV) {
-        if (s->exam_status != EXAM_WAIT_ACK || n != 4 || number(f[2]) != s->total_questions ||
+        if (s->exam_status != EXAM_WAIT_ACK || now >= s->exam_end_at || n != 4 || number(f[2]) != s->total_questions ||
             number(f[3]) != protocol_checksum(s->paper->data,s->paper->length) ||
             difftime(now,s->disconnected_at) >= SESSION_TTL_SEC)
             return reject(srv,db,audit,fd,gen,"INVALID_ACK");
         s->exam_status = EXAM_ACTIVE;
         s->paused = 0;
-        s->exam_end_at = now + s->remaining_sec;
+        s->saved_at = 0;
+        s->remaining_sec = session_remaining(s,now);
         s->dirty = 1;
-        if (!queue_record(db,s,EXAM_SAVE)) s->saved_at = now;
+        if (!s->saving && !queue_record(db,s,EXAM_SAVE)) s->saved_at = now;
         char detail[80];
         snprintf(detail,sizeof(detail),"state=ACTIVE questions=%d duration_sec=%d",s->total_questions,s->remaining_sec);
         room_audit_write(db,audit,"OK",detail);
-        return reply(srv,fd,gen,ACK_EXAM_RCV,seq,"0");
+        char response[24];
+        snprintf(response,sizeof(response),"0|%d",s->remaining_sec);
+        return reply(srv,fd,gen,ACK_EXAM_RCV,seq,response);
     }
     if (h->opcode == REQ_SUBMIT_EXAM && s->exam_status == EXAM_SUBMITTED) {
         room_audit_write(db,audit,"OK","duplicate=true cached_result=true");
@@ -228,9 +279,15 @@ void exam_disconnect(SessionRegistry *reg, UserSession *s) {
     else if (s->exam_status == EXAM_IDLE && s->room_id && s->role == ROLE_STUDENT) {
         s->socket_fd = -1;
         s->disconnected_at = time(NULL);
-    } else if (s->exam_status == EXAM_WAIT_ACK || s->exam_status == EXAM_SUBMITTING || s->pending)
+    } else if (s->exam_status == EXAM_PREPARING || s->exam_status == EXAM_WAIT_ACK ||
+               s->exam_status == EXAM_SUBMITTING || s->pending)
         s->socket_fd = -1;
     else session_registry_remove(reg,s);
+}
+
+static void schedule_cutoff(SessionRegistry *reg, time_t deadline) {
+    if (deadline && (!reg->next_cutoff || deadline < reg->next_cutoff))
+        reg->next_cutoff = deadline;
 }
 
 void exam_tick(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, time_t now) {
@@ -239,14 +296,24 @@ void exam_tick(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, time_t no
         DbJob job = {.type=DB_JOB_EXAM, .opcode=EXAM_RESTORE, .client_fd=-1};
         reg->restoring = !db_engine_submit(db,&job);
     }
+    if (reg->restored && !reg->expiring && reg->next_cutoff && now >= reg->next_cutoff) {
+        DbJob job = {.type=DB_JOB_EXAM, .opcode=EXAM_EXPIRE, .client_fd=-1};
+        if (!db_engine_submit(db,&job)) {
+            reg->expiring = 1;
+            reg->next_cutoff = 0;
+        }
+    }
     for (size_t i = 0; i < MAX_SESSIONS; ++i) {
         UserSession *s = &reg->items[i];
         if (s->active && s->exam_status == EXAM_IDLE && !s->pending && s->socket_fd < 0 &&
             difftime(now,s->disconnected_at) >= SESSION_TTL_SEC)
             session_registry_remove(reg,s);
         if (!s->active || !s->paper) continue;
+        if (s->exam_status == EXAM_PREPARING && now >= s->ready_until)
+            release_paper(srv,db,s,now);
         if (session_autosubmit_due(s,now) ||
-            (s->exam_status == EXAM_WAIT_ACK && difftime(now,s->disconnected_at) >= SESSION_TTL_SEC)) {
+            (s->exam_status == EXAM_WAIT_ACK && (now >= s->exam_end_at ||
+             difftime(now,s->disconnected_at) >= SESSION_TTL_SEC))) {
             char room[24];
             snprintf(room,sizeof(room),"%ld",s->room_id);
             if (s->socket_fd >= 0) reply(srv,s->socket_fd,s->socket_gen,NOTIFY_TIME_OUT,0,room);
@@ -257,6 +324,7 @@ void exam_tick(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, time_t no
         }
         if (s->saving) continue;
         if (s->exam_status == EXAM_SUBMITTING) queue_record(db,s,REQ_SUBMIT_EXAM);
+        else if (s->exam_status == EXAM_WAIT_ACK && s->dirty) queue_record(db,s,EXAM_SAVE);
         else if (s->exam_status == EXAM_ACTIVE && (s->dirty || !s->paused) &&
                  (s->paused || difftime(now,s->saved_at) >= SNAPSHOT_INTERVAL_SEC)) {
             s->remaining_sec = session_remaining(s,now);
@@ -291,14 +359,18 @@ static int install_papers(NetworkServer *srv, DbEngine *db, SessionRegistry *reg
         s->total_questions = rec->session.total_questions;
         s->paused = 1;
         s->disconnected_at = rec->session.disconnected_at;
-        if (res->opcode == REQ_START_ROOM) {
-            RoomAudit delivery = room_audit_context(s,NULL,REQ_START_ROOM,0);
-            delivery.action = "NOTIFY_START_EXAM";
-            delivery.room_id = s->room_id;
-            int queued = s->socket_fd >= 0 && !network_send_packet(srv,s->socket_fd,s->socket_gen,
-                NOTIFY_START_EXAM,0,s->paper->data,s->paper->length);
-            room_audit_write(db,&delivery,queued ? "OK" : "FAIL",queued ? "unicast=QUEUED" : "unicast=FAILED");
-            if (!queued && s->socket_fd >= 0) network_close_client(srv,s->socket_fd,s->socket_gen);
+        s->ready_until = rec->session.ready_until;
+        s->exam_end_at = rec->session.exam_end_at;
+        if (s->exam_status == EXAM_PREPARING && s->socket_fd >= 0) {
+            time_t now = time(NULL);
+            if (s->ready_until <= now) {
+                release_paper(srv,db,s,now);
+                continue;
+            }
+            char info[56];
+            snprintf(info,sizeof(info),"%ld|%ld",s->room_id,(long)(s->ready_until-now));
+            if (reply(srv,s->socket_fd,s->socket_gen,NOTIFY_EXAM_PREP,0,info))
+                network_close_client(srv,s->socket_fd,s->socket_gen);
         }
     }
     return 0;
@@ -306,6 +378,12 @@ static int install_papers(NetworkServer *srv, DbEngine *db, SessionRegistry *reg
 
 void exam_result(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, const DbResult *res) {
     UserSession *s = session_registry_find_by_token(reg,res->exam_token);
+    if (res->ok) schedule_cutoff(reg,res->ready_until);
+    if (res->opcode == EXAM_EXPIRE) {
+        reg->expiring = 0;
+        if (!res->ok) schedule_cutoff(reg,time(NULL)+1);
+        return;
+    }
     if (res->opcode == EXAM_RESTORE) {
         reg->restoring = 0;
         reg->restored = res->ok && !install_papers(srv,db,reg,res);
@@ -358,7 +436,8 @@ void exam_result(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, const D
         if (s) reply(srv,s->socket_fd,s->socket_gen,RES_LEAVE_ROOM,res->seq_id,"0");
     } else if (res->opcode == REQ_JOIN_ROOM) {
         if (s && s->socket_fd >= 0) network_send_packet(srv,s->socket_fd,s->socket_gen,RES_JOIN_ROOM,
-                                   res->seq_id,res->payload,res->payload_len);
+                                   res->seq_id,res->join_reply,res->join_reply_len);
+        if (res->payload_len && install_papers(srv,db,reg,res)) reg->restored = 0;
     } else if (res->opcode == REQ_START_ROOM) {
         if (install_papers(srv,db,reg,res)) reg->restored = 0;
         for (size_t i = 0; i < MAX_SESSIONS; ++i) {
@@ -380,6 +459,7 @@ void exam_result(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, const D
             else {
                 free(member->paper);
                 member->paper = NULL;
+                member->saving = member->dirty = member->paused = 0;
                 member->room_id = 0;
                 member->exam_status = EXAM_IDLE;
             }

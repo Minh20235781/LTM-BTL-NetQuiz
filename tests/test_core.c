@@ -123,9 +123,14 @@ int main(void) {
     assert(room_visible_to(ROLE_STUDENT, 0, 1));
     assert(!room_visible_to(ROLE_STUDENT, 1, 0));
     assert(!room_visible_to(ROLE_NONE, 1, 1));
-    assert(room_may_join(ROLE_STUDENT, ROOM_WAITING, 1));
-    assert(!room_may_join(ROLE_STUDENT, ROOM_WAITING, 0));
-    assert(!room_may_join(ROLE_STUDENT, ROOM_RUNNING, 1));
+    assert(room_may_join(ROLE_STUDENT, ROOM_WAITING, 1, 0));
+    assert(!room_may_join(ROLE_STUDENT, ROOM_WAITING, 0, 1));
+    assert(room_may_join(ROLE_STUDENT, ROOM_RUNNING, 1, 1));
+    assert(!room_may_join(ROLE_STUDENT, ROOM_RUNNING, 1, 0));
+    assert(!room_may_join(ROLE_STUDENT, ROOM_RUNNING, 0, 1));
+    assert(!room_may_join(ROLE_STUDENT, ROOM_FINISHED, 1, 1));
+    assert(auth_can_execute(REQ_EXAM_READY, ROLE_STUDENT));
+    assert(!auth_can_execute(REQ_EXAM_READY, ROLE_TEACHER));
     assert(room_may_assign(ROLE_TEACHER, ROOM_WAITING, 1));
     assert(!room_may_assign(ROLE_TEACHER, ROOM_RUNNING, 1));
     assert(!room_may_assign(ROLE_TEACHER, ROOM_WAITING, 0));

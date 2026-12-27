@@ -59,8 +59,8 @@ static const char *error_text(uint8_t request, const char *code) {
     }
     if (!strcmp(code, "INTERNAL_ERROR")) return "Máy chủ gặp lỗi khi xử lý yêu cầu. Hãy thử lại sau.";
     if (!strcmp(code, "JOIN_DENIED")) return "Phòng đã đổi trạng thái hoặc bạn chưa được chỉ định vào phòng.";
-    if (!strcmp(code, "ROOM_BUSY_OR_EMPTY") || !strcmp(code, "EMPTY_LOBBY"))
-        return "Phòng đang xử lý yêu cầu hoặc chưa có thí sinh trong sảnh.";
+    if (!strcmp(code, "ROOM_BUSY_OR_EMPTY"))
+        return "Phòng đang xử lý yêu cầu. Vui lòng thử lại.";
     if (!strcmp(code, "START_DENIED")) return "Chỉ chủ phòng đang chờ mới có thể bắt đầu ca thi.";
     if (!strcmp(code, "CLOSE_DENIED")) return "Phòng đã kết thúc hoặc đã bị hủy.";
     if (!strcmp(code, "INSUFFICIENT_QUESTIONS")) return "Ngân hàng câu hỏi chưa đủ theo cơ cấu phòng.";
@@ -141,14 +141,7 @@ static void free_room(gpointer data) {
     g_free(room);
 }
 
-static UiLiveRoom *read_room(const char **next, const char *end) {
-    const char *fields[12];
-    for (size_t i = 0; i < G_N_ELEMENTS(fields); ++i) {
-        fields[i] = *next;
-        const char *zero = memchr(*next, 0, (size_t)(end - *next));
-        if (!zero) return NULL;
-        *next = zero + 1;
-    }
+static UiLiveRoom *read_room(char **fields) {
     const char *states[] = {"WAITING", "RUNNING", "FINISHED", "CANCELLED"};
     guint state = 0;
     while (state < G_N_ELEMENTS(states) && strcmp(states[state], fields[8])) ++state;
@@ -165,37 +158,42 @@ static UiLiveRoom *read_room(const char **next, const char *end) {
     room->state = (RoomState)state;
     room->roster = g_strdup(fields[9]);
     room->owner = g_strdup(fields[10]);
-    room->submitted = g_strdup(fields[11]);
+    room->admission_open = !strcmp(fields[11], "OPEN");
+    room->submitted = g_strdup(room->admission_open ? "0" : fields[11]);
     return room;
+}
+
+GPtrArray *ui_parse_rooms(char **fields) {
+    if (g_strv_length(fields) % 12) return NULL;
+    GPtrArray *rooms = g_ptr_array_new_with_free_func(free_room);
+    for (char **row = fields; *row; row += 12) {
+        UiLiveRoom *room = read_room(row);
+        if (!room) {
+            g_ptr_array_unref(rooms);
+            return NULL;
+        }
+        g_ptr_array_add(rooms, room);
+    }
+    return rooms;
 }
 
 GPtrArray *ui_room_list(GtkWidget *parent, ClientSession *session, const char **error) {
     GPtrArray *rooms = g_ptr_array_new_with_free_func(free_room);
     for (int offset = 0;; offset += 50) {
-        GString *request = g_string_new(NULL);
-        GString *reply = g_string_new(NULL);
         char page[16];
         g_snprintf(page, sizeof(page), "%d", offset);
-        ui_room_field(request, page);
-        *error = ui_room_rpc(parent, session, REQ_LIST_ROOMS, RES_LIST_ROOMS, request, reply);
-        const char *next = reply->str;
-        const char *end = next + reply->len;
-        guint first = rooms->len;
-        while (!*error && next < end) {
-            UiLiveRoom *room = read_room(&next, end);
-            if (!room) {
-                *error = "Danh sách phòng từ máy chủ không hợp lệ.";
-                break;
-            }
-            g_ptr_array_add(rooms, room);
-        }
-        g_string_free(request, TRUE);
-        g_string_free(reply, TRUE);
-        if (*error) {
+        const char *args[] = {page};
+        g_auto(GStrv) fields = NULL;
+        *error = ui_query(parent, session, REQ_LIST_ROOMS, RES_LIST_ROOMS, args, 1, &fields);
+        GPtrArray *batch = *error ? NULL : ui_parse_rooms(fields);
+        if (!batch) {
+            if (!*error) *error = "Danh sách phòng từ máy chủ không hợp lệ.";
             g_ptr_array_unref(rooms);
             return NULL;
         }
-        if (rooms->len - first < 50) return rooms;
+        guint n = batch->len;
+        g_ptr_array_extend_and_steal(rooms, batch);
+        if (n < 50) return rooms;
     }
 }
 

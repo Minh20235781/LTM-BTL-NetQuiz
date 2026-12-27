@@ -1,5 +1,6 @@
 #include "room_rpc.h"
 #include "room_setup.h"
+#include "exam_manager.h"
 
 #include <inttypes.h>
 #include <limits.h>
@@ -90,7 +91,12 @@ static void load_rooms(PGconn *conn, const DbJob *job, DbResult *result, const c
         " COALESCE((SELECT string_agg(u.username, ',' ORDER BY u.username)"
         " FROM public.room_participants p JOIN public.users u ON u.id = p.user_id"
         " WHERE p.room_id = r.id), '') ELSE '' END, owner.full_name,"
-        " (SELECT count(*) FROM public.exam_results e WHERE e.room_id = r.id AND viewer.role = 'ADMIN')"
+        " CASE WHEN viewer.role='STUDENT' AND r.status='RUNNING' AND r.closed_by IS NULL"
+        " AND clock_timestamp() < " EXAM_CUTOFF_SQL
+        " AND NOT EXISTS(SELECT 1 FROM public.exam_results e WHERE e.room_id=r.id AND e.user_id=viewer.id)"
+        " AND NOT EXISTS(SELECT 1 FROM public.exam_session_snapshots x WHERE x.room_id=r.id AND x.user_id=viewer.id)"
+        " THEN 'OPEN' WHEN viewer.role='ADMIN' THEN"
+        " (SELECT count(*)::text FROM public.exam_results e WHERE e.room_id=r.id) ELSE '0' END"
         " FROM public.exam_rooms r JOIN public.subjects s ON s.code = r.subject_code"
         " JOIN public.users owner ON owner.id = r.created_by"
         " JOIN public.users viewer ON viewer.id = $1::uuid AND viewer.role = $3 AND viewer.status = 'ACTIVE'"

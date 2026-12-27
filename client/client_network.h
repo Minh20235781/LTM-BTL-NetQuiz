@@ -3,9 +3,11 @@
 #include "protocol.h"
 #include <pthread.h>
 #include <stddef.h>
+#include <stdatomic.h>
 
 /* Phiên kết nối TCP phía client (chia sẻ an toàn giữa các worker thread qua mutex io_lock). */
 typedef struct {
+    atomic_int refs;
     int sockfd;
     pthread_mutex_t io_lock;
     uint32_t next_seq;
@@ -29,7 +31,9 @@ int client_recv_frame(int fd, PacketHeader *header, void *payload_buf, size_t ca
 int client_ping(const char *ipv4, unsigned short port, char *message, size_t capacity);
 
 /* Quản lý phiên TCP dùng cho đăng nhập, đăng ký và các màn hình nghiệp vụ live. */
-void client_session_init(ClientSession *sess, const char *host, unsigned short port);
+ClientSession *client_session_new(const char *host, unsigned short port);
+ClientSession *client_session_ref(ClientSession *sess);
+void client_session_unref(ClientSession *sess);
 void client_session_disconnect(ClientSession *sess);
 /* Gửi 1 yêu cầu đồng bộ trên worker thread và nhận phản hồi; trả về 0 nếu nhận được khung phản hồi, -1 nếu lỗi mạng/giao thức. */
 int client_session_request(ClientSession *sess, uint8_t req_opcode,
