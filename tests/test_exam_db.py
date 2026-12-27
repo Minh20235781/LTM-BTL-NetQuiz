@@ -108,11 +108,12 @@ def check_preparation(url, names, password, subject):
         absent, missing = connect_user(4)
         room = unpack_fields(request(teacher, 0x10, 0x11, owner, "Late", subject, 3, 5, 1, 1, 1))[0]
         request(teacher, 0x19, 0x1a, owner, room, *names[2:5])
-        request(teacher, 0x16, 0x16, owner, room)  # Sảnh trống
-        assert can_join(first, token) and can_join(second, other)
         request(first, 0x14, 0x15, token, room)
+        # Chỉ một trong ba thí sinh đã vào sảnh khi giảng viên bắt đầu.
+        request(teacher, 0x16, 0x16, owner, room)
         seconds = countdown(first, room)
         assert 285 <= seconds <= 300
+        assert can_join(second, other) and can_join(absent, missing)
         paper = ready(first, token, room)
         fields = unpack_fields(paper)
         # Bấm hai lần không phát lại đề hay đặt lại thời gian.
@@ -130,7 +131,7 @@ def check_preparation(url, names, password, subject):
 
         empty = unpack_fields(request(teacher, 0x10, 0x11, owner, "Empty", subject, 3, 5, 1, 1, 1))[0]
         request(teacher, 0x19, 0x1a, owner, empty, names[4])
-        request(teacher, 0x16, 0x16, owner, empty)
+        request(teacher, 0x16, 0x16, owner, empty)  # Sảnh trống
 
     # Đưa hai mốc về sát hạn trong DB tạm, rồi khởi động lại server thật.
     psql_query(url, f"""UPDATE exam_rooms SET start_time=date_trunc('second',now()) -
