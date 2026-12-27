@@ -44,14 +44,15 @@ GtkWidget *ui_admin_create(void);
 GtkWidget *ui_admin_live_create(ClientSession *session, const GPtrArray *rooms);
 GtkWidget *ui_admin_preview_create(void);
 GtkWidget *ui_teacher_create(void);
-GtkWidget *ui_teacher_live_create(ClientSession *session, GString *subjects, const GPtrArray *rooms);
+GtkWidget *ui_teacher_live_create(ClientSession *session, const GPtrArray *rooms);
 GtkWidget *ui_teacher_preview_create(void);
 /* Results are ordered by submission time, from oldest to newest. */
 GtkWidget *ui_student_create(const UiStudentRoom *rooms, size_t room_count,
                              const UiStudentResult *results, size_t result_count);
 GtkWidget *ui_student_preview_create(void);
 GtkWidget *ui_student_preview_for(const char *student);
-GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms, const GString *history);
+GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms,
+                                  const GString *history, const char *history_error);
 GtkWidget *ui_exam_create(void);
 typedef void (*UiExamResultFunc)(const char *title, gboolean practice, unsigned correct, unsigned total, gpointer data);
 typedef void (*UiExamBackFunc)(gpointer data);
@@ -72,5 +73,11 @@ GtkWidget *ui_practice_launcher_create(ClientSession *session, GtkStack *flow,
 GtkWidget *ui_charts_create(const UiScorePoint *points, size_t count);
 GtkWidget *ui_distribution_create(void);
 void ui_distribution_set_scores(GtkWidget *chart, const double *scores, size_t count);
-/* TODO: select dashboard only after verified RES_LOGIN, never a local role toggle. */
+GtkWidget *ui_room_results(GtkWidget *parent, ClientSession *session, const char *id);
+void ui_results_dialog(GtkWidget *parent, ClientSession *session, const char *id, const char *name);
+GtkWidget *ui_logs_create(ClientSession *session);
+GtkWidget *ui_stats_create(ClientSession *session);
+const char *ui_subjects_load(GtkWidget *parent, ClientSession *session, GtkComboBoxText *combo);
+GtkWidget *ui_subjects_create(ClientSession *session);
+GtkWidget *ui_questions_create(ClientSession *session);
 #endif

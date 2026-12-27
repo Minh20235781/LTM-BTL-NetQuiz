@@ -54,11 +54,65 @@ static GtkWidget *login(const char *username, const char *password, unsigned sho
     return window;
 }
 
+static gboolean fill_draft(gpointer data) {
+    GList *windows = gtk_window_list_toplevels();
+    gboolean done = FALSE;
+    for (GList *p = windows; p; p = p->next) {
+        GtkWidget *dialog = p->data;
+        if (!GTK_IS_DIALOG(dialog) || !gtk_widget_get_visible(dialog)) continue;
+        GtkWidget *subject = find(dialog, "draft-subject");
+        if (!subject) continue;
+        assert(gtk_combo_box_set_active_id(GTK_COMBO_BOX(subject), data));
+        const char *names[] = {"draft-topic", "draft-content", "A", "B", "C", "D"};
+        for (int i = 0; i < 6; i++)
+            gtk_entry_set_text(GTK_ENTRY(find(dialog, names[i])), names[i]);
+        gtk_dialog_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+        done = TRUE;
+        break;
+    }
+    g_list_free(windows);
+    return !done;
+}
+
+static void test_dashboard(unsigned short port, char **argv) {
+    GtkWidget *teacher = login(argv[2], argv[4], port);
+    GtkWidget *admin = login(argv[3], argv[4], port);
+    GtkStack *tabs = GTK_STACK(wait_for(teacher, "teacher-pages"));
+    gtk_stack_set_visible_child_name(tabs, "questions");
+    g_timeout_add(30, fill_draft, argv[5]);
+    gtk_button_clicked(GTK_BUTTON(wait_for(teacher, "teacher-add-draft")));
+    GtkWidget *submit = wait_for(teacher, "SUBMIT");
+    g_idle_add(confirm, NULL);
+    gtk_button_clicked(GTK_BUTTON(submit));
+    tabs = GTK_STACK(wait_for(admin, "admin-pages"));
+    gtk_stack_set_visible_child_name(tabs, "review");
+    gtk_entry_set_text(GTK_ENTRY(wait_for(admin, "bank-subject")), argv[5]);
+    gtk_button_clicked(GTK_BUTTON(wait_for(admin, "bank-load")));
+    GtkWidget *approve = wait_for(admin, "APPROVED");
+    g_idle_add(confirm, NULL);
+    gtk_button_clicked(GTK_BUTTON(approve));
+    gtk_stack_set_visible_child_name(tabs, "subjects");
+    gtk_button_clicked(GTK_BUTTON(wait_for(admin, "admin-load-subjects")));
+    gtk_stack_set_visible_child_name(tabs, "logs");
+    gtk_button_clicked(GTK_BUTTON(wait_for(admin, "admin-search-logs")));
+    wait_for(admin, "log-entry");
+    gtk_stack_set_visible_child_name(tabs, "stats");
+    gtk_button_clicked(GTK_BUTTON(wait_for(admin, "admin-load-stats")));
+    wait_for(admin, "stat-card");
+    gtk_widget_destroy(admin);
+    gtk_widget_destroy(teacher);
+    g_print("GTK dashboard passed: draft, review, subjects, logs, stats.\n");
+}
+
 int main(int argc, char **argv) {
     gtk_init(&argc, &argv);
-    assert(argc == 5);
+    assert(argc == 5 || argc == 6);
     unsigned short port;
     assert(!protocol_parse_port(argv[1], &port));
+    if (argc == 6) {
+        test_dashboard(port, argv);
+        return 0;
+    }
     GtkWidget *teacher = login(argv[2], argv[4], port);
     GtkWidget *student = login(argv[3], argv[4], port);
     gtk_button_clicked(GTK_BUTTON(wait_for(student, "student-join")));
@@ -85,6 +139,24 @@ int main(int argc, char **argv) {
     assert(right >= 0);
     gtk_button_clicked(GTK_BUTTON(options[(right + 1) % 4]));
     gtk_button_clicked(GTK_BUTTON(options[right]));
+    deadline = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+    while (strcmp(gtk_label_get_text(GTK_LABEL(wait_for(student, "exam-save-status"))), "Đã lưu đáp án")) {
+        assert(g_get_monotonic_time() < deadline);
+        g_main_context_iteration(NULL, TRUE);
+    }
+    /* Đóng hẳn client, đăng nhập lại bằng mật khẩu và kiểm tra đề cùng đáp án đã lưu. */
+    char selected[20];
+    g_snprintf(selected, sizeof(selected), "exam-option-%d", right);
+    assert(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(wait_for(student, selected))));
+    prompt = wait_for(student, "exam-prompt");
+    char *question = g_strdup(gtk_label_get_text(GTK_LABEL(prompt)));
+    gtk_widget_destroy(student);
+    g_usleep(500000);
+    student = login(argv[3], argv[4], port);
+    prompt = wait_for(student, "exam-prompt");
+    assert(!strcmp(question, gtk_label_get_text(GTK_LABEL(prompt))));
+    g_free(question);
+    assert(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(wait_for(student, selected))));
     gtk_button_clicked(GTK_BUTTON(wait_for(student, "exam-next")));
     GtkWidget *submit = wait_for(student, "exam-submit");
     g_idle_add(confirm, NULL);
@@ -93,6 +165,11 @@ int main(int argc, char **argv) {
     assert(strstr(gtk_label_get_text(GTK_LABEL(score)), "3.33/10"));
     gtk_button_clicked(GTK_BUTTON(wait_for(student, "exam-back-dashboard")));
     wait_for(student, "student-pages");
+    gtk_button_clicked(GTK_BUTTON(wait_for(teacher, "teacher-results")));
+    GtkWidget *table = wait_for(teacher, "room-results");
+    GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(table));
+    assert(gtk_tree_model_iter_n_children(model, NULL) == 1);
+    wait_for(teacher, "teacher-score-chart");
     gtk_widget_destroy(student);
     gtk_widget_destroy(teacher);
     g_print("GTK live exam passed: login, lobby, start, answer change, submit and score.\n");

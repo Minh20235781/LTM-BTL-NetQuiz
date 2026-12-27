@@ -18,4 +18,7 @@ GtkSpinButton *ui_form_spin(UiForm *form, const char *label, int minimum, int ma
 gboolean ui_confirm(GtkWidget *parent, const char *title, const char *message, const char *accept);
 gboolean ui_username_valid(const char *username);
 
+GtkWidget *ui_button(GtkWidget *box, const char *label, GCallback action, gpointer data);
+GtkEntry *ui_filter(GtkWidget *box, const char *hint, int width);
+void ui_clear_box(GtkWidget *box);
 #endif

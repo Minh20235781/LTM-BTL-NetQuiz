@@ -4,7 +4,7 @@ Bài tập lớn môn **Lập trình mạng (IT4062)**. NetQuiz là hệ thống
 
 README này được cập nhật theo **bản đặc tả v2.0 mới nhất, 38 trang** (tệp `Đặc-tả-hệ-thống-thi-trực-tuyến-mạng-LAN-C-Socket-GTK3-Supabase-Admin (1).pdf`). Bản này thay quy tắc kiểm duyệt, phân loại mục đích câu hỏi, chỉ định phòng thi và xử lý đồng hồ khi mất kết nối so với bản 34 trang trước.
 
-> **Trạng thái kho mã:** GTK3 đã kết nối server cho đăng nhập, quản lý phòng, chỉ định thí sinh, vào sảnh, phát đề, sửa đáp án, nộp bài và xem điểm. ADMIN có thể đóng hoặc hủy phòng. Xem [hướng dẫn phát triển và kiểm thử](docs/development.md) và [giao thức thi](docs/protocol.md).
+> **Trạng thái kho mã:** GTK3 đã kết nối server cho đăng nhập, quản lý phòng, chỉ định thí sinh, vào sảnh, phát đề, sửa đáp án, nộp bài và xem điểm. Đã kết nối bảng điểm và biểu đồ, quản lý môn, soạn và duyệt câu hỏi, nhật ký, thống kê, ngắt phiên và đóng/hủy phòng. Xem [hướng dẫn phát triển và kiểm thử](docs/development.md) và [giao thức thi](docs/protocol.md).
 
 ## Hướng dẫn chạy NetQuiz với Supabase
 
@@ -24,7 +24,7 @@ make -j2
 
 Nếu máy chủ đã có `.env` kết nối Supabase, tiếp tục bước 3. Nếu chưa có, chạy `cp .env.example .env` rồi điền chuỗi kết nối PostgreSQL của dự án vào `DATABASE_URL` với `sslmode=require`. Giữ `.env` trên máy chủ và đặt quyền bằng `chmod 600 .env`.
 
-Với cơ sở dữ liệu đã có bảng NetQuiz, dùng lại dữ liệu hiện tại. Chỉ khi tạo cơ sở dữ liệu mới, chạy lần lượt `db/schema.sql` và `db/seed.sql` trong SQL Editor của Supabase.
+**Database đã chạy bản trước** cần chạy [002_subject_visibility.sql](db/migrations/002_subject_visibility.sql) trong SQL Editor để thêm cột `subjects.hidden` trước khi dùng bản mới. Dùng lại dữ liệu hiện tại. Chỉ khi tạo cơ sở dữ liệu mới, chạy lần lượt `db/schema.sql` và `db/seed.sql` trong SQL Editor của Supabase.
 
 **3. Khởi động server**
 
@@ -305,6 +305,9 @@ Bảng sau tóm tắt tên và giá trị theo mục 2.4 của PDF. Payload và 
 | `0x51` | `REQ_REVIEW_QUES` | Chỉ ADMIN duyệt/từ chối câu UNDER_REVIEW kèm ghi chú |
 | `0x52` / `0x53` | `REQ_LIST_QUESTIONS` / `RES_LIST_QUESTIONS` | Lọc môn/chủ đề/độ khó/usage_type/status, áp dụng phạm vi ADMIN/TEACHER |
 | `0x54` | `REQ_SUBMIT_REVIEW` | TEACHER gửi câu DRAFT của mình sang UNDER_REVIEW |
+| `0x55` | `REQ_EDIT_QUESTION` | Sửa câu nháp của chính mình |
+| `0x56` / `0x57` | `REQ_LIST_SUBJECTS` / `RES_LIST_SUBJECTS` | Danh mục môn theo quyền |
+| `0x58` / `0x59` | `REQ_ADM_SAVE_SUBJECT` / `RES_SAVED` | ADMIN cập nhật môn. RES_SAVED cũng xác nhận thao tác ghi câu hỏi |
 | `0x60` / `0x61` | `REQ_PING` / `RES_PONG` | Heartbeat |
 | `0x70` / `0x71` | `REQ_ADM_LIST_USERS` / `RES_ADM_LIST_USERS` | Danh sách người dùng có lọc và phân trang |
 | `0x72` / `0x73` | `REQ_ADM_CREATE_USER` / `RES_ADM_CREATE_USER` | ADMIN tạo tài khoản |
@@ -325,7 +328,7 @@ Khi phát đề, client kiểm tra `total_questions` và các `question_index` t
 | Bảng | Nội dung và ràng buộc quan trọng |
 |---|---|
 | `users` | UUID, username duy nhất (3-32 ký tự chữ/số/`_`/`.`/`-`), Salt, hash, họ tên, vai trò, trạng thái, số lần đăng nhập sai, `must_change_pwd` |
-| `subjects` | Mã môn `code` là khóa chính, tên môn |
+| `subjects` | Mã môn `code` là khóa chính, tên môn, cờ ẩn `hidden` |
 | `questions` | Môn, chủ đề, độ khó, usage_type PRACTICE/EXAM, A-D, đáp án/giải thích, trạng thái, review_note; trigger bắt buộc người duyệt APPROVED là ADMIN |
 | `exam_rooms` | Mã phòng duy nhất, môn, số câu, thời gian, cơ cấu độ khó, trạng thái, người tạo/đóng; tổng cơ cấu bằng số câu |
 | `room_participants` | Khóa `(room_id, user_id)`; assigned_by, assigned_at, join_status ASSIGNED/JOINED, joined_at có thể NULL |
@@ -427,7 +430,7 @@ LTM-BTL-NetQuiz/
 
 ## 10. Kế hoạch cài đặt và chạy
 
-> Có thể build và chạy chế độ kiểm tra kết nối ngay. Kết nối Supabase cần tự tạo project và điền cấu hình thật; không có thông tin truy cập mặc định. Lệnh CLI tạo ADMIN đã có, nhưng ứng dụng chưa có luồng đăng nhập/đổi mật khẩu hoặc nghiệp vụ thi. Hướng dẫn chi tiết cho Windows/WSL ở [docs/development.md](docs/development.md).
+> Có thể build và chạy chế độ kiểm tra kết nối ngay. Kết nối Supabase cần tự tạo project và điền cấu hình thật; không có thông tin truy cập mặc định. Ứng dụng hỗ trợ tạo ADMIN bằng CLI, đăng nhập và đổi mật khẩu tạm. Hướng dẫn chi tiết cho Windows/WSL ở [docs/development.md](docs/development.md).
 
 ### 10.1. Cài thư viện trên Ubuntu 22.04
 
@@ -540,15 +543,13 @@ Bảng này đối chiếu riêng theo PDF v2.0. Bảng phân công của nhóm 
 
 ## 13. Các điểm cần chốt khi triển khai
 
-PDF có một số chỗ chưa thống nhất hoặc chưa mô tả đủ. README giữ nguyên yêu cầu và ghi rõ giới hạn thay vì tự gán thêm mã lệnh:
-
 - **Tạo ADMIN bổ sung:** mục 4.3 ghi không có opcode tạo ADMIN từ xa, trong khi catalog `REQ_ADM_CREATE_USER` có trường role và mục 6.5 cho phép ADMIN tạo ADMIN khác. Cách tạo ADMIN đầu tiên bằng CLI đã rõ; chính sách tạo ADMIN bổ sung cần thống nhất.
-- **Opcode còn thiếu:** chưa gán mã cho gửi lại đề/câu, đổi mật khẩu lần đầu, một số thao tác sửa câu hỏi và quản lý môn học. Không tự dùng lại opcode cũ hoặc tự coi chức năng đã có.
+- **Opcode bổ sung.** Các mã 0x55–0x59 cho sửa câu hỏi, môn học và xác nhận ghi được mô tả trong [docs/protocol.md](docs/protocol.md). Cần dùng cùng phiên bản client và server.
 - **Payload luyện tập:** catalog mô tả `RES_PRACTICE` chứa đề kèm đáp án/giải thích, còn luồng nghiệp vụ mô tả nhận giải thích sau khi nộp. Cần chốt thời điểm gửi và giao thức nộp bài luyện tập.
 - **Thời gian thi:** server chờ ACK tối đa 300 giây. Khi khởi động lại, phiên đang chạy được đóng băng từ mốc snapshot cuối. Phiên đã đóng băng dùng mốc `disconnected_at`.
 - **Khôi phục đề cá nhân:** server đọc `question_ids`, `option_order` và `answers` để dựng lại đề theo thứ tự của thí sinh từ ngân hàng câu hỏi.
-- **Quản lý môn học:** `subjects` hiện có `code`, `name`; cần bổ sung trạng thái để triển khai ẩn môn. Handler/giao diện quản lý môn chưa triển khai.
-- **Chi tiết mã hóa:** header/checksum của bộ khung đã thống nhất big-endian, có vector kiểm thử tại `docs/protocol.md`. Định dạng payload nghiệp vụ, escape ký tự phân cách và cách gắn token vẫn cần chốt; chưa gán thêm opcode nghiệp vụ ngoài đặc tả.
+- **Quản lý môn học.** ADMIN thêm, đổi tên, ẩn và hiện lại môn. Giữ nguyên mã môn để bảo toàn liên kết với câu hỏi và lịch sử.
+- **Mã hóa trường.** Header dùng big-endian. Mỗi yêu cầu đã đăng nhập đặt token ở đầu. Xem cách escape trong [docs/protocol.md](docs/protocol.md).
 
 Khi triển khai cần xác nhận việc dùng Supabase phù hợp yêu cầu môn học, vì đề gốc được tài liệu nhắc đến sử dụng file text. Các khuyến nghị vận hành trong PDF là nội dung tham khảo cho nhóm, không phải các thao tác đã được thực hiện trong kho mã này.
 

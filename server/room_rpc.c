@@ -13,7 +13,7 @@ static int64_t number(const char *value, int64_t maximum) {
     return parsed <= (uintmax_t)maximum ? (int64_t)parsed : -1;
 }
 
-static void room_error(DbResult *result, const char *code) {
+void rpc_error(DbResult *result, const char *code) {
     result->payload = strdup(code);
     if (!result->payload) return;
     result->opcode = RES_ERROR;
@@ -25,7 +25,7 @@ static void room_reply(DbResult *result, uint8_t opcode, const char *const *fiel
     char buffer[MAX_PAYLOAD_SIZE + 1];
     size_t length;
     if (protocol_pack_fields(buffer, sizeof(buffer), fields, count, &length)) {
-        room_error(result, "RESPONSE_TOO_LARGE");
+        rpc_error(result, "RESPONSE_TOO_LARGE");
         return;
     }
     result->payload = strdup(buffer);
@@ -35,18 +35,23 @@ static void room_reply(DbResult *result, uint8_t opcode, const char *const *fiel
     result->ok = 1;
 }
 
-static void reply_rows(DbResult *result, uint8_t opcode, PGresult *rows) {
+void rpc_rows(DbResult *result, uint8_t opcode, PGresult *rows) {
     enum { CAPACITY = 12 * 50 };
     const char *fields[CAPACITY];
     size_t count = 0;
     if (PQresultStatus(rows) != PGRES_TUPLES_OK) {
-        room_error(result, "DB_ERROR");
+        rpc_error(result, "DB_ERROR");
         return;
+    }
+    char total[16];
+    if (opcode == RES_LIST_QUESTIONS) {
+        snprintf(total, sizeof(total), "%d", PQntuples(rows));
+        fields[count++] = total;
     }
     for (int row = 0; row < PQntuples(rows); ++row) {
         for (int column = 0; column < PQnfields(rows); ++column) {
             if (count == CAPACITY) {
-                room_error(result, "RESPONSE_TOO_LARGE");
+                rpc_error(result, "RESPONSE_TOO_LARGE");
                 return;
             }
             fields[count++] = PQgetvalue(rows, row, column);
@@ -67,14 +72,14 @@ static const char *role_name(UserRole role) {
 static void load_rooms(PGconn *conn, const DbJob *job, DbResult *result, const char *page) {
     if (!strcmp(page, "SUBJECTS") && job->room_role == ROLE_TEACHER) {
         result->audit.action = "LIST_SUBJECTS";
-        PGresult *subjects = PQexec(conn, "SELECT code, name FROM public.subjects ORDER BY name, code");
+        PGresult *subjects = PQexec(conn, "SELECT code, name FROM public.subjects WHERE NOT hidden ORDER BY name, code");
         snprintf(result->audit_detail, sizeof(result->audit_detail), "subjects=%d", PQntuples(subjects));
-        reply_rows(result, RES_LIST_ROOMS, subjects);
+        rpc_rows(result, RES_LIST_ROOMS, subjects);
         PQclear(subjects);
         return;
     }
     if (number(page, INT_MAX) < 0) {
-        room_error(result, "INVALID_PAYLOAD");
+        rpc_error(result, "INVALID_PAYLOAD");
         return;
     }
     const char *params[] = {job->room_user_id, page, role_name(job->room_role)};
@@ -99,7 +104,7 @@ static void load_rooms(PGconn *conn, const DbJob *job, DbResult *result, const c
                         job->room_role == ROLE_TEACHER ? "OWNED" : "ASSIGNED";
     snprintf(result->audit_detail, sizeof(result->audit_detail), "scope=%s offset=%d rooms=%d",
              scope, (int)number(page, INT_MAX), PQntuples(rows));
-    reply_rows(result, RES_LIST_ROOMS, rows);
+    rpc_rows(result, RES_LIST_ROOMS, rows);
     PQclear(rows);
 }
 
@@ -115,10 +120,10 @@ static const char *setup_error(RoomSetupStatus status) {
     }
 }
 
-static void load_results(PGconn *conn, const DbJob *job, DbResult *result, const char *room) {
-    const char *params[] = {job->room_user_id, role_name(job->room_role), room};
+static void load_results(PGconn *conn, const DbJob *job, DbResult *result, const char *room, const char *offset) {
+    const char *params[] = {job->room_user_id, role_name(job->room_role), room, offset};
     PGresult *rows = PQexecParams(conn,
-        "SELECT r.id,r.name,u.username,to_char(e.submitted_at,'YYYY-MM-DD'),"
+        "SELECT r.id,r.name,u.username,to_char(e.submitted_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD'),"
         " e.correct_count,e.total_questions,e.score,e.time_taken_sec"
         " FROM public.exam_results e JOIN public.exam_rooms r ON r.id=e.room_id"
         " JOIN public.users u ON u.id=e.user_id"
@@ -127,8 +132,8 @@ static void load_results(PGconn *conn, const DbJob *job, DbResult *result, const
         " WHERE r.id=$3::bigint"
         " AND (viewer.role='ADMIN' OR (viewer.role='TEACHER' AND r.created_by=viewer.id)"
         " OR (viewer.role='STUDENT' AND viewer.id=e.user_id AND r.status='FINISHED'))"
-        " ORDER BY e.submitted_at DESC,e.id DESC LIMIT 50", 3, NULL, params, NULL, NULL, 0);
-    reply_rows(result, RES_VIEW_RESULTS, rows);
+        " ORDER BY e.id LIMIT 50 OFFSET $4::int", 4, NULL, params, NULL, NULL, 0);
+    rpc_rows(result, RES_VIEW_RESULTS, rows);
     PQclear(rows);
 }
 
@@ -139,12 +144,13 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
     if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
                                scratch, sizeof(scratch), fields,
                                sizeof(fields) / sizeof(fields[0]), &count)) {
-        room_error(result, "INVALID_PAYLOAD");
+        rpc_error(result, "INVALID_PAYLOAD");
         return;
     }
     RoomSetupStatus status = ROOM_SETUP_INVALID_INPUT;
-    if (job->opcode == REQ_VIEW_RESULTS && count == 1 && number(fields[0], INT64_MAX) > 0) {
-        load_results(conn, job, result, fields[0]);
+    if (job->opcode == REQ_VIEW_RESULTS && (count == 1 || count == 2) &&
+        number(fields[0], INT64_MAX) > 0 && (count == 1 || number(fields[1], INT_MAX) >= 0)) {
+        load_results(conn, job, result, fields[0], count == 2 ? fields[1] : "0");
         return;
     }
     if (job->opcode == REQ_LIST_ROOMS && count == 1) {
@@ -161,7 +167,7 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
             char message[96];
             snprintf(message, sizeof(message), "NOT_ENOUGH_QUESTIONS|%d|%d|%d",
                      created.available_easy, created.available_medium, created.available_hard);
-            room_error(result, message);
+            rpc_error(result, message);
             return;
         }
         if (status == ROOM_SETUP_OK) {
@@ -181,7 +187,7 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
         if (status == ROOM_SETUP_OK) {
             snprintf(result->audit_detail, sizeof(result->audit_detail), "scope=ACTIVE_STUDENT students=%d",
                      PQntuples(students));
-            reply_rows(result, RES_LIST_STUDENTS, students);
+            rpc_rows(result, RES_LIST_STUDENTS, students);
             PQclear(students);
         }
     } else if (job->opcode == REQ_ASSIGN_STUDENTS) {
@@ -191,5 +197,5 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
                                    fields + 1, count - 1);
         if (status == ROOM_SETUP_OK) room_reply(result, RES_ASSIGN_STUDENTS, NULL, 0);
     }
-    if (status != ROOM_SETUP_OK) room_error(result, setup_error(status));
+    if (status != ROOM_SETUP_OK) rpc_error(result, setup_error(status));
 }

@@ -95,6 +95,14 @@ static int error_packet(Client *c, uint32_t seq, const char *message) {
     return queue_packet(c, RES_ERROR, seq, message, strlen(message));
 }
 
+/* Trước đăng nhập chỉ biết địa chỉ IP. Nhật ký DB được ghi qua hàng đợi. */
+static void log_connection(NetworkServer *srv, const char *ip, const char *action,
+                           const char *result, const char *detail) {
+    logger_write(action, result, detail);
+    if (srv->db && db_engine_submit_log(srv->db, ip, NULL, action, result, detail))
+        logger_write("LOG", "FAIL", "DB_QUEUE_UNAVAILABLE");
+}
+
 static void disconnect_client(NetworkServer *srv, Client *c) {
     if (!c || c->fd < 0) return;
     int old_fd = c->fd;
@@ -112,7 +120,7 @@ static void disconnect_client(NetworkServer *srv, Client *c) {
     parser_reset(&c->parser);
     if (srv->active_clients > 0) --srv->active_clients;
 
-    logger_write("DISCONNECT", "OK", detail);
+    log_connection(srv, ip_copy, "DISCONNECT", "OK", detail);
     if (srv->callbacks && srv->callbacks->on_disconnect)
         srv->callbacks->on_disconnect(srv, old_fd, old_gen, ip_copy, srv->callbacks->user_data);
 }
@@ -306,7 +314,7 @@ int network_run_with_callbacks(const char *host, unsigned short port, DbEngine *
                 size_t slot;
                 for (slot = 0; slot < MAX_CLIENTS && clients[slot].fd >= 0; ++slot) {}
                 if (slot == MAX_CLIENTS || fd >= FD_SETSIZE || nonblock(fd)) {
-                    logger_write("CONNECT", "REJECTED", "Server capacity or FD_SETSIZE limit");
+                    log_connection(&srv, NULL, "CONNECT", "REJECTED", "Server capacity or FD_SETSIZE limit");
                     close(fd);
                     continue;
                 }
@@ -322,7 +330,7 @@ int network_run_with_callbacks(const char *host, unsigned short port, DbEngine *
                 ++srv.active_clients;
                 char detail[96];
                 snprintf(detail, sizeof(detail), "%s:%u accepted", c->ip, c->peer_port);
-                logger_write("CONNECT", "OK", detail);
+                log_connection(&srv, c->ip, "CONNECT", "OK", detail);
             }
         }
         /* 4. Tác vụ định kỳ đúng mỗi 1 giây theo đồng hồ đơn điệu (không bị trễ/lặp khi select() dậy sớm). */

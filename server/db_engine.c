@@ -1,5 +1,6 @@
 #include "db_engine.h"
 #include "room_rpc.h"
+#include "dashboard_rpc.h"
 #include "exam_rpc.h"
 #include "logger.h"
 #include "admin_manager.h"
@@ -109,7 +110,7 @@ int db_check(const char *url) {
             "('room_participants','assigned_by'),('room_participants','assigned_at'),('room_participants','join_status'),"
             "('exam_session_snapshots','remaining_sec'),('exam_session_snapshots','paused'),"
             "('exam_session_snapshots','disconnect_count'),('exam_session_snapshots','option_order'),"
-            "('exam_session_snapshots','disconnected_at'))) = 10 "
+            "('exam_session_snapshots','disconnected_at'),('subjects','hidden'))) = 11 "
             "AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.questions'::regclass "
             "AND tgname='trg_question_approver' AND tgenabled <> 'D')",
             0, NULL, NULL, NULL, NULL, 0);
@@ -557,7 +558,7 @@ static int run_adm_list_users_job(PGconn *conn, const DbJob *job, DbResult *resu
         "WHERE ($1 = '' OR $1 = 'ALL' OR role = $1) "
         "  AND ($2 = '' OR $2 = 'ALL' OR status = $2) "
         "  AND ($3 = '' OR username ILIKE '%' || $3 || '%' OR full_name ILIKE '%' || $3 || '%') "
-        "ORDER BY CASE role WHEN 'ADMIN' THEN 1 WHEN 'TEACHER' THEN 2 ELSE 3 END, created_at DESC "
+        "ORDER BY CASE role WHEN 'ADMIN' THEN 1 WHEN 'TEACHER' THEN 2 ELSE 3 END, created_at DESC, id "
         "LIMIT $4::int OFFSET $5::int",
         5, NULL, q_params, NULL, NULL, 0);
     if (!qr || PQresultStatus(qr) != PGRES_TUPLES_OK) {
@@ -827,7 +828,7 @@ static int run_list_subjects_job(PGconn *conn, DbResult *result) {
         "       count(q.id) FILTER (WHERE q.usage_type = 'PRACTICE' AND q.status = 'APPROVED')::int "
         "FROM public.subjects s "
         "LEFT JOIN public.questions q ON q.subject_code = s.code "
-        "GROUP BY s.code, s.name ORDER BY s.code",
+        "WHERE NOT s.hidden GROUP BY s.code, s.name ORDER BY s.code",
         0, NULL, NULL, NULL, NULL, 0);
     if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
         if (r) PQclear(r);
@@ -878,7 +879,7 @@ static int run_start_practice_job(PGconn *conn, const DbJob *job, DbResult *resu
     PGresult *r = PQexecParams(conn,
         "SELECT id::text, content, opt_a, opt_b, opt_c, opt_d, correct_opt "
         "FROM public.questions "
-        "WHERE subject_code = $1 "
+        "WHERE subject_code = $1 AND EXISTS (SELECT 1 FROM public.subjects WHERE code=$1 AND NOT hidden) "
         "  AND ($2::int = 0 OR difficulty = $2::int) "
         "  AND usage_type = 'PRACTICE' AND status = 'APPROVED' "
         "ORDER BY random() LIMIT $3::int",
@@ -1000,24 +1001,24 @@ static int run_submit_practice_job(PGconn *conn, const DbJob *job, DbResult *res
 
 static int run_view_history_job(PGconn *conn, const DbJob *job, DbResult *result) {
     char scratch[128];
-    const char *f[1];
+    const char *f[2];
     size_t n = 0;
     if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
-                               scratch, sizeof(scratch), f, 1, &n) != 0 || n != 1) {
+                               scratch, sizeof(scratch), f, 2, &n) != 0 || n != 2) {
         const char *err[] = {"1", "INVALID_PAYLOAD"};
         return set_result_fields(result, 1, err, 2);
     }
-    const char *params[1] = {f[0]};
+    /* Chọn trang mới nhất trước, rồi sắp xếp lại theo thời gian để vẽ biểu đồ. */
     PGresult *r = PQexecParams(conn,
-        "SELECT COALESCE(r.name, 'Luyện tập'), er.mode, "
-        "       to_char(er.submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), "
+        "SELECT COALESCE(er.name, 'Luyện tập'), er.mode, "
+        "       to_char(er.submitted_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD'), "
         "       er.correct_count::text, er.total_questions::text, "
         "       to_char(er.score, 'FM990.00') "
-        "FROM public.exam_results er "
-        "LEFT JOIN public.exam_rooms r ON r.id = er.room_id "
-        "WHERE er.user_id = $1::uuid AND (er.mode='PRACTICE' OR r.status='FINISHED') "
-        "ORDER BY er.submitted_at ASC LIMIT 50",
-        1, NULL, params, NULL, NULL, 0);
+        "FROM (SELECT e.*,room.name FROM public.exam_results e LEFT JOIN public.exam_rooms room ON room.id=e.room_id "
+        "WHERE e.user_id=$1::uuid AND (e.mode='PRACTICE' OR room.status='FINISHED') "
+        "ORDER BY e.submitted_at DESC,e.id DESC LIMIT 50 OFFSET $2::int) er "
+        "ORDER BY er.submitted_at,er.id",
+        2, NULL, f, NULL, NULL, 0);
     if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
         if (r) PQclear(r);
         return -1;
@@ -1077,6 +1078,8 @@ static void execute_db_job(DbEngine *db, PGconn **conn_ptr, DbJob *job, DbResult
             rc = run_adm_update_user_job(conn, job, result);
         } else if (job->type == DB_JOB_ADM_RESET_PWD) {
             rc = run_adm_reset_pwd_job(conn, job, result);
+        } else if (job->type == DB_JOB_DASHBOARD) {
+            dashboard_rpc_run(conn, job, result);
         } else if (job->type == DB_JOB_ROOM) {
             room_rpc_run(conn, job, result);
         } else if (job->type == DB_JOB_EXAM) {

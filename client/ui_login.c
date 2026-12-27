@@ -173,6 +173,27 @@ static GtkWidget *add_field(GtkBox *form, const char *name, const char *label_te
     return entry;
 }
 
+static void save_endpoint(GtkButton *button, gpointer data) {
+    (void)button;
+    LoginUi *ui = data;
+    const char *host = gtk_entry_get_text(GTK_ENTRY(ui->host));
+    unsigned short port;
+    struct in_addr address;
+    if (inet_pton(AF_INET, host, &address) != 1 ||
+        protocol_parse_port(gtk_entry_get_text(GTK_ENTRY(ui->port)), &port)) {
+        set_status(ui, "Kiểm tra lại IPv4 và cổng.", "failed");
+        return;
+    }
+    g_autofree char *folder = g_build_filename(g_get_user_config_dir(), "netquiz", NULL);
+    g_autofree char *file = g_build_filename(folder, "server.ini", NULL);
+    g_autoptr(GKeyFile) config = g_key_file_new();
+    g_key_file_set_string(config, "server", "ip", host);
+    g_key_file_set_integer(config, "server", "port", port);
+    if (g_mkdir_with_parents(folder, 0700) || !g_key_file_save_to_file(config, file, NULL))
+        set_status(ui, "Không lưu được cấu hình.", "failed");
+    else set_status(ui, "Đã lưu địa chỉ và cổng.", "connected");
+}
+
 static GtkWidget *create_connection_panel(LoginUi *ui, const char *host, unsigned short port) {
     GtkWidget *panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
     gtk_widget_set_size_request(panel, 294, -1);
@@ -200,6 +221,7 @@ static GtkWidget *create_connection_panel(LoginUi *ui, const char *host, unsigne
     gtk_label_set_line_wrap(GTK_LABEL(ui->status), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(ui->status), 25);
     gtk_box_pack_start(GTK_BOX(connection), ui->button, FALSE, FALSE, 0);
+    ui_button(connection, "Lưu địa chỉ và cổng", G_CALLBACK(save_endpoint), ui);
     gtk_box_pack_start(GTK_BOX(connection), ui->status, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(panel), connection, FALSE, FALSE, 0);
 
@@ -354,7 +376,8 @@ static void show_live_session_with_logout(LoginUi *ui) {
         ui->session_page = NULL;
     }
     const char *error = NULL;
-    GPtrArray *rooms = ui_room_list(GTK_WIDGET(ui->flow), ui->client_sess, &error);
+    gboolean resume = ui->client_sess->resume_room[0] != '\0';
+    GPtrArray *rooms = resume ? NULL : ui_room_list(GTK_WIDGET(ui->flow), ui->client_sess, &error);
     if (!rooms) rooms = g_ptr_array_new();
     if (ui->closed) {
         g_ptr_array_unref(rooms);
@@ -365,26 +388,13 @@ static void show_live_session_with_logout(LoginUi *ui) {
     case ROLE_ADMIN:
         dashboard = ui_admin_live_create(ui->client_sess, rooms);
         break;
-    case ROLE_TEACHER: {
-        GString *subjects = g_string_new(NULL);
-        GString *request = g_string_new(NULL);
-        ui_room_field(request, "SUBJECTS");
-        const char *subject_error = ui_room_rpc(GTK_WIDGET(ui->flow), ui->client_sess,
-            REQ_LIST_ROOMS, RES_LIST_ROOMS, request, subjects);
-        g_string_free(request, TRUE);
-        if (ui->closed) {
-            g_string_free(subjects, TRUE);
-            g_ptr_array_unref(rooms);
-            return;
-        }
-        if (!error) error = subject_error;
-        dashboard = ui_teacher_live_create(ui->client_sess, subjects, rooms);
+    case ROLE_TEACHER:
+        dashboard = ui_teacher_live_create(ui->client_sess, rooms);
         break;
-    }
     case ROLE_STUDENT: {
         GString *request = g_string_new(NULL);
         GString *history = g_string_new(NULL);
-        const char *history_error = ui_room_rpc(GTK_WIDGET(ui->flow), ui->client_sess,
+        const char *history_error = resume ? NULL : ui_room_rpc(GTK_WIDGET(ui->flow), ui->client_sess,
             REQ_VIEW_HISTORY, RES_VIEW_HISTORY, request, history);
         g_string_free(request, TRUE);
         if (ui->closed) {
@@ -392,8 +402,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
             g_ptr_array_unref(rooms);
             return;
         }
-        if (!error) error = history_error;
-        dashboard = ui_student_live_create(ui->client_sess, rooms, history);
+        dashboard = ui_student_live_create(ui->client_sess, rooms, history, history_error);
         g_string_free(history, TRUE);
         break;
     }
@@ -413,6 +422,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
     GtkWidget *logout = gtk_button_new_with_label("Đăng xuất");
     gtk_widget_set_name(logout, "live-logout");
     g_object_set_data(G_OBJECT(dashboard), "live-logout", logout);
+    if (resume) gtk_widget_set_sensitive(logout, FALSE);
     g_signal_connect(logout, "clicked", G_CALLBACK(on_live_logout_clicked), ui);
     gtk_box_pack_end(GTK_BOX(bar), logout, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ui->session_page), bar, FALSE, FALSE, 0);
@@ -623,7 +633,8 @@ static gboolean finish_live_auth_job(gpointer data) {
     }
 
     /* Kết quả đăng nhập (RES_LOGIN): 0 | token | role | must_change_pwd | full_name */
-    if (job->res_opcode == RES_LOGIN && !g_strcmp0(f[0], "0") && n == 5) {
+    if (job->res_opcode == RES_LOGIN && !g_strcmp0(f[0], "0") && (n == 5 || n == 6)) {
+        g_strlcpy(ui->client_sess->resume_room, n == 6 ? f[5] : "", sizeof(ui->client_sess->resume_room));
         snprintf(ui->client_sess->token, sizeof(ui->client_sess->token), "%s", f[1]);
         snprintf(ui->client_sess->username, sizeof(ui->client_sess->username), "%s", job->username);
         snprintf(ui->client_sess->full_name, sizeof(ui->client_sess->full_name), "%s", f[4]);
@@ -896,7 +907,17 @@ static GtkWidget *create_login(const char *host, unsigned short port, AuthPrevie
 }
 
 GtkWidget *ui_login_create(const char *host, unsigned short port) {
-    return create_login(host, port, NULL);
+    if (host) return create_login(host, port, NULL);
+    g_autofree char *file = g_build_filename(g_get_user_config_dir(), "netquiz", "server.ini", NULL);
+    g_autoptr(GKeyFile) config = g_key_file_new();
+    if (g_key_file_load_from_file(config, file, G_KEY_FILE_NONE, NULL)) {
+        g_autofree char *ip = g_key_file_get_string(config, "server", "ip", NULL);
+        int saved_port = g_key_file_get_integer(config, "server", "port", NULL);
+        struct in_addr address;
+        if (ip && inet_pton(AF_INET, ip, &address) == 1 && saved_port > 0 && saved_port <= 65535)
+            return create_login(ip, (unsigned short)saved_port, NULL);
+    }
+    return create_login("127.0.0.1", 8888, NULL);
 }
 
 static void free_auth_preview(gpointer data) {
