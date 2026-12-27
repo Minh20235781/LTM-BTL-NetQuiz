@@ -1,6 +1,6 @@
 # Giao thức nền tảng
 
-Tài liệu này ghi hợp đồng đã hiện thực trong bộ khung. Các opcode nghiệp vụ trong `common/protocol.h` giữ giá trị của README, nhưng chưa có handler đăng ký/đăng nhập/thi.
+Các mã lệnh ở đây dùng chung cho client GTK3 và server C, khai báo trong `common/protocol.h`.
 
 ## Wire format
 
@@ -24,7 +24,7 @@ Vector: `REQ_PING`, seq `01020304`, payload ASCII `abc` có toàn bộ khung:
 54 45 01 60 01 02 03 04 00 00 00 03 3b 9d 00 00 61 62 63
 ```
 
-Sai header hoặc checksum làm server đóng kết nối. Không xác định payload là JSON cho mọi opcode. Cách escape, token và cấu trúc payload nghiệp vụ cần nhóm chốt trước khi triển khai.
+Sai header hoặc checksum làm server đóng kết nối. Không xác định payload là JSON cho mọi opcode. Các mục dưới mô tả thứ tự trường và cách escape.
 
 ## Các handler có thể chạy
 
@@ -79,8 +79,8 @@ Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng �
 | `REQ_SUBMIT_EXAM` | `token\|room_id` hoặc `token\|room_id\|chuỗi đáp án` | `RES_SUBMIT_EXAM` với `điểm\|số đúng\|tổng câu\|số giây làm bài` |
 | `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` |
 | `REQ_ADM_CLOSE_ROOM` | `token\|room_id\|CLOSE` hoặc `token\|room_id\|CANCEL` | `RES_ADM_CLOSE_ROOM` với `0` |
-| `REQ_VIEW_HISTORY` | `token` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
-| `REQ_VIEW_RESULTS` | `token\|room_id` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |
+| `REQ_VIEW_HISTORY` | `token` hoặc `token, offset` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
+| `REQ_VIEW_RESULTS` | `token, room_id[, offset]` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |
 
 `RES_VIEW_RESULTS` trả 8 trường cho mỗi bài theo thứ tự ID phòng, tên phòng, username, ngày nộp, số đúng, tổng câu, điểm và số giây làm bài. Giảng viên chỉ xem phòng mình tạo. ADMIN xem mọi phòng. Sinh viên chỉ nhận kết quả của chính mình trong phòng đã kết thúc. Điểm trả trực tiếp khi nộp có thể xem ngay trong phiên.
 
@@ -94,6 +94,21 @@ Nếu nối lại khi vẫn ở sảnh, server trả `0|0|LOBBY`. Trạng thái 
 
 ADMIN có thể bỏ trường hành động để dùng `CLOSE`. Với phòng đang thi, `CLOSE` thu bài của mọi phiên còn lại. Với phòng chờ, `CLOSE` chuyển sang `CANCELLED`. `CANCEL` hủy các phiên chưa nộp. Các kết quả đã ghi vẫn được giữ.
 
-## Phần cần triển khai tiếp
+## Kết quả, ngân hàng câu hỏi và quản trị
 
-Xem mục 13 README về cấp ADMIN từ xa, luyện tập và các opcode còn lại.
+Mỗi yêu cầu bắt đầu bằng token. Trong bảng dưới, các trường còn lại được liệt kê theo thứ tự, ngăn cách trên mạng bằng `|`. Offset bắt đầu từ 0. Lịch sử và bảng điểm mặc định dùng offset 0. Ngày hiển thị theo giờ Việt Nam.
+
+| Opcode hex | Trường sau token | Kết quả |
+|---|---|---|
+| 50 | Mã môn, chủ đề, độ khó 1–3, EXAM/PRACTICE, nội dung, A, B, C, D, đáp án đúng, giải thích | 59 và ID nháp |
+| 55 | ID nháp rồi 11 trường như 50 | 59 và ID |
+| 54 | ID nháp | 59 và ID câu chờ duyệt |
+| 51 | ID, APPROVED/REJECTED, ghi chú (bắt buộc khi trả lại) | 59 và ID |
+| 52 | Mã môn, chuỗi tìm trong chủ đề, độ khó, loại, trạng thái, offset. Để trống bộ lọc nếu bỏ qua | 53 và số câu, sau đó tối đa 5 nhóm 15 trường |
+| 56 | Offset | 57 và tối đa 50 nhóm mã, tên, cờ ẩn t/f |
+| 58 | ADD/RENAME/HIDE/SHOW, mã môn, tên (để trống khi ẩn hoặc hiện) | 59 và mã môn |
+| 78 | Từ ngày, đến ngày (YYYY-MM-DD), username, action, result, ID cuối trang trước (0 khi bắt đầu). Để trống bộ lọc nếu bỏ qua | 79 và tối đa 20 nhóm ID, thời điểm, username, IP, action, result, detail |
+| 7A | Không có trường nào sau token | 7B và số ADMIN, TEACHER, STUDENT, phiên online, phòng đang thi, bài nộp hôm nay, câu chờ duyệt |
+| 7E | Username cần ngắt | 7F và hai trường 0, OK hoặc 1, OFFLINE |
+
+Mỗi dòng câu hỏi gồm ID, 11 trường như khi soạn, trạng thái, ghi chú từ chối và username tác giả. Chỉ ADMIN xem được mọi câu. TEACHER nhận câu của mình và câu đã duyệt. Lệnh sửa hoặc duyệt sai trạng thái trả `RES_ERROR` với `INVALID_STATE`. Mã 55–59 là phần bổ sung của NetQuiz. Client và server cần cập nhật cùng nhau.

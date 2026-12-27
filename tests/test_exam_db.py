@@ -171,6 +171,7 @@ def main():
             request(first, 0x20, 0xff, token, room, 1, "A")
             assert psql_query(url, f"SELECT status FROM exam_rooms WHERE id={room}") == "RUNNING"
             assert unpack_fields(request(first, 0x42, 0x43, token)) == ["0", "0"]
+            assert not request(first, 0x40, 0x41, token, room)
             resumed = stack.enter_context(connect(port))
             restored = request(resumed, 0x06, 0x07, other, room).split(b"|", 4)
             assert restored[2:] == [b"ACTIVE", (correct + "--").encode(), paper]
@@ -180,6 +181,11 @@ def main():
             assert not request(teacher2, 0x40, 0x41, other_owner, room)
             assert len(unpack_fields(request(teacher, 0x40, 0x41, owner, room))) == 16
             assert len(unpack_fields(request(admin, 0x40, 0x41, admin_token, room))) == 16
+            mine = unpack_fields(request(first, 0x40, 0x41, token, room, 0))
+            assert len(mine) == 8 and mine[2] == names[2]
+            assert not request(first, 0x40, 0x41, token, room, 50)
+            assert not request(teacher, 0x40, 0x41, owner, room, 50)
+            assert len(unpack_fields(request(teacher, 0x40, 0x41, owner, room, 1))) == 8
             history = unpack_fields(request(first, 0x42, 0x43, token))
             assert len(history) == 8 and history[:4] == ["0", "1", "Test", "EXAM"]
             assert history[5:] == ["1", "3", "3.33"]

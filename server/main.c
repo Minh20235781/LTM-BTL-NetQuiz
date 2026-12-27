@@ -194,6 +194,37 @@ static void revoke_user_connections(ServerApp *app, NetworkServer *srv, const ch
         network_close_client(srv, fds[i], gens[i]);
 }
 
+/* Ngắt phiên theo username. Chỉ luồng chính truy cập danh sách phiên. */
+static int kick_session(ServerApp *app, NetworkServer *srv, UserSession *admin,
+                        const char *ip, uint32_t seq, const uint8_t *payload, size_t len) {
+    char scratch[80];
+    const char *fields[2];
+    size_t count;
+    if (protocol_unpack_fields(payload, len, scratch, sizeof(scratch), fields, 2, &count) ||
+        count != 2 || !auth_username_valid(fields[1])) {
+        audit_log_both(app, ip, admin->username, "ADM_KICK_SESSION", "FAIL", "INVALID_PAYLOAD");
+        return send_error(srv, admin->socket_fd, admin->socket_gen, seq, "INVALID_PAYLOAD");
+    }
+    const char *target = fields[1];
+    if (!strcmp(target, admin->username)) {
+        audit_log_both(app, ip, admin->username, "ADM_KICK_SESSION", "DENIED", "SELF");
+        return send_error(srv, admin->socket_fd, admin->socket_gen, seq, "PERMISSION_DENIED");
+    }
+    char id[37] = "";
+    for (int i = 0; i < MAX_SESSIONS; ++i) {
+        UserSession *s = &app->sessions.items[i];
+        if (s->active && !strcmp(s->username, target)) {
+            memcpy(id, s->user_id, sizeof(id));
+            break;
+        }
+    }
+    if (*id) revoke_user_connections(app, srv, id);
+    audit_log_both(app, ip, admin->username, "ADM_KICK_SESSION", *id ? "OK" : "FAIL", target);
+    const char *status = *id ? "0|OK" : "1|OFFLINE";
+    return network_send_packet(srv, admin->socket_fd, admin->socket_gen, RES_ADM_KICK_SESSION,
+                               seq, status, strlen(status));
+}
+
 static int handle_register(ServerApp *app, NetworkServer *srv, int fd, uint64_t gen,
                            const char *ip, uint32_t seq, const uint8_t *payload, size_t len) {
     char scratch[2048];
@@ -559,10 +590,18 @@ static int handle_submit_exam(ServerApp *app, NetworkServer *srv, UserSession *s
 }
 
 static int handle_view_history(ServerApp *app, NetworkServer *srv, UserSession *sess,
-                               const char *ip, uint32_t seq) {
-    const char *job_f[1] = {sess->user_id};
+                               const char *ip, uint32_t seq, const uint8_t *payload, size_t len) {
+    char scratch[48];
+    const char *fields[2];
+    size_t count;
+    if (protocol_unpack_fields(payload, len, scratch, sizeof(scratch), fields, 2, &count))
+        return send_error(srv, sess->socket_fd, sess->socket_gen, seq, "INVALID_PAYLOAD");
+    const char *offset = count == 2 ? fields[1] : "0";
+    if (!*offset || strlen(offset) > 9 || strspn(offset, "0123456789") != strlen(offset))
+        return send_error(srv, sess->socket_fd, sess->socket_gen, seq, "INVALID_PAYLOAD");
+    const char *job_f[] = {sess->user_id, offset};
     return submit_packed_job(app, srv, sess->socket_fd, sess->socket_gen, seq,
-                             REQ_VIEW_HISTORY, DB_JOB_VIEW_HISTORY, ip, sess->username, job_f, 1);
+                             REQ_VIEW_HISTORY, DB_JOB_VIEW_HISTORY, ip, sess->username, job_f, 2);
 }
 
 static int extract_leading_token(const uint8_t *payload, size_t len, char token_out[33]) {
@@ -575,6 +614,38 @@ static int extract_leading_token(const uint8_t *payload, size_t len, char token_
     if (tok_len != 32) return -1;
     memcpy(token_out, payload, 32);
     token_out[32] = '\0';
+    return 0;
+}
+
+static int submit_rpc(ServerApp *app, NetworkServer *srv, UserSession *sess,
+                      const PacketHeader *h, const uint8_t *payload,
+                      const RoomAudit *audit, DbJobType type) {
+    int fd = sess->socket_fd;
+    uint64_t gen = sess->socket_gen;
+    size_t token_size = strlen(sess->token);
+    /* auth_check_request đã kiểm tra token. Phần còn lại chỉ chứa dữ liệu nghiệp vụ. */
+    if (type == DB_JOB_ROOM && h->payload_len == token_size) {
+        room_audit_error(app->db, audit, "INVALID_PAYLOAD");
+        return send_error(srv, fd, gen, h->seq_id, "INVALID_PAYLOAD");
+    }
+    size_t start = token_size + (h->payload_len > token_size);
+    DbJob job = {.type = type, .client_fd = fd, .client_generation = gen,
+        .seq_id = h->seq_id, .opcode = h->opcode, .room_role = sess->role,
+        .payload = (char *)payload + start,
+        .payload_len = h->payload_len - start};
+    memcpy(job.exam_token, sess->token, sizeof(job.exam_token));
+    if (h->opcode == REQ_ADM_STATS) {
+        for (int i = 0; i < MAX_SESSIONS; i++) {
+            UserSession *s = &app->sessions.items[i];
+            if (s->active && s->socket_fd >= 0) job.online_sessions++;
+        }
+    }
+    job.audit = *audit;
+    memcpy(job.room_user_id, sess->user_id, sizeof(job.room_user_id));
+    if (db_engine_submit(app->db, &job)) {
+        room_audit_error(app->db, audit, "SERVER_BUSY");
+        return send_error(srv, fd, gen, h->seq_id, "SERVER_BUSY");
+    }
     return 0;
 }
 
@@ -654,29 +725,22 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
             return send_error(srv,fd,gen,h->seq_id,"RESTORING");
         }
         return exam_request(srv,app->db,&app->sessions,sess,fd,gen,h,payload,&audit);
+    case REQ_LIST_SUBJECTS:
+    case REQ_ADM_SAVE_SUBJECT:
+    case REQ_LIST_QUESTIONS:
+    case REQ_ADD_QUESTION:
+    case REQ_EDIT_QUESTION:
+    case REQ_SUBMIT_REVIEW:
+    case REQ_REVIEW_QUES:
+    case REQ_ADM_VIEW_LOGS:
+    case REQ_ADM_STATS:
+        return submit_rpc(app, srv, sess, h, payload, &audit, DB_JOB_DASHBOARD);
     case REQ_LIST_ROOMS:
     case REQ_VIEW_RESULTS:
     case REQ_CREATE_ROOM:
     case REQ_LIST_STUDENTS:
-    case REQ_ASSIGN_STUDENTS: {
-        size_t token_size = strlen(sess->token);
-        if ((h->payload_len <= token_size || payload[token_size] != '|') ||
-            memcmp(payload, sess->token, token_size)) {
-            room_audit_error(app->db, &audit, "INVALID_TOKEN");
-            return send_error(srv, fd, gen, h->seq_id, "INVALID_TOKEN");
-        }
-        DbJob job = {.type = DB_JOB_ROOM, .client_fd = fd, .client_generation = gen,
-            .seq_id = h->seq_id, .opcode = h->opcode, .room_role = sess->role,
-            .payload = (char *)payload + token_size + 1,
-            .payload_len = h->payload_len - token_size - 1};
-        job.audit = audit;
-        memcpy(job.room_user_id, sess->user_id, sizeof(job.room_user_id));
-        if (db_engine_submit(app->db, &job)) {
-            room_audit_error(app->db, &audit, "SERVER_BUSY");
-            return send_error(srv, fd, gen, h->seq_id, "SERVER_BUSY");
-        }
-        return 0;
-    }
+    case REQ_ASSIGN_STUDENTS:
+        return submit_rpc(app, srv, sess, h, payload, &audit, DB_JOB_ROOM);
     case REQ_REGISTER:
         return handle_register(app, srv, fd, gen, ip, h->seq_id, payload, h->payload_len);
     case REQ_LOGIN:
@@ -686,7 +750,9 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     case REQ_PRACTICE:
         return handle_practice(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
     case REQ_VIEW_HISTORY:
-        return handle_view_history(app, srv, sess, ip, h->seq_id);
+        return handle_view_history(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
+    case REQ_ADM_KICK_SESSION:
+        return kick_session(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
     case REQ_ADM_LIST_USERS:
         return handle_adm_list_users(app, srv, sess, ip, h->seq_id, payload, h->payload_len);
     case REQ_ADM_CREATE_USER:
@@ -721,7 +787,7 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
                             res->ok ? RES_PONG : RES_ERROR, res->seq_id, text, strlen(text));
         return;
     }
-    if (res->type == DB_JOB_ROOM && res->audit.action) {
+    if ((res->type == DB_JOB_ROOM || res->type == DB_JOB_DASHBOARD) && res->audit.action) {
         if (!res->ok || !res->payload) room_audit_error(app->db, &res->audit, "DB_ERROR");
         else if (res->opcode == RES_ERROR) room_audit_error(app->db, &res->audit, res->payload);
         else room_audit_write(app->db, &res->audit, "OK", res->audit_detail);
@@ -733,8 +799,9 @@ static void app_on_db_result(NetworkServer *srv, const DbResult *res, void *user
         send_error(srv, res->client_fd, res->client_generation, res->seq_id, "DB_ERROR");
         return;
     }
-    if (res->type == DB_JOB_ROOM) {
-        if (session_registry_find_by_fd(&app->sessions, res->client_fd, res->client_generation)) {
+    if (res->type == DB_JOB_ROOM || res->type == DB_JOB_DASHBOARD) {
+        UserSession *viewer = session_registry_find_by_fd(&app->sessions, res->client_fd, res->client_generation);
+        if (viewer && !strcmp(viewer->token, res->exam_token)) {
             network_send_packet(srv, res->client_fd, res->client_generation,
                                 res->opcode, res->seq_id, res->payload, res->payload_len);
         }
