@@ -276,7 +276,7 @@ static int handle_login(ServerApp *app, NetworkServer *srv, int fd, uint64_t gen
 
 static int handle_change_pwd(ServerApp *app, NetworkServer *srv, UserSession *sess,
                            const char *ip, uint32_t seq, const uint8_t *payload, size_t len) {
-    char scratch[1024];
+    char scratch[1152];
     const char *f[3];
     size_t count = 0;
     if (protocol_unpack_fields(payload, len, scratch, sizeof(scratch), f, 3, &count) != 0 || count != 3) {
@@ -713,6 +713,7 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     }
 
     switch (h->opcode) {
+    case REQ_LEAVE_ROOM:
     case REQ_JOIN_ROOM:
     case REQ_START_ROOM:
     case REQ_ADM_CLOSE_ROOM:
@@ -725,6 +726,7 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
             return send_error(srv,fd,gen,h->seq_id,"RESTORING");
         }
         return exam_request(srv,app->db,&app->sessions,sess,fd,gen,h,payload,&audit);
+    case REQ_NOTIFICATIONS:
     case REQ_LIST_SUBJECTS:
     case REQ_ADM_SAVE_SUBJECT:
     case REQ_LIST_QUESTIONS:

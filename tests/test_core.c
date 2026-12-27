@@ -181,6 +181,8 @@ int main(void) {
 
     /* Test password/fullname validation, role helpers and SessionRegistry. */
     assert(auth_password_valid("12345678") && !auth_password_valid("1234567"));
+    assert(auth_password_valid("đăngnhập") && !auth_password_valid("đăngnhề"));
+    assert(!auth_password_valid("12345678\xc0\x80"));
     char trimmed[101];
     assert(auth_fullname_valid("  Nguyen Van A \n", trimmed, sizeof(trimmed)) && !strcmp(trimmed, "Nguyen Van A"));
     assert(!auth_fullname_valid("   \t\n ", trimmed, sizeof(trimmed)));

@@ -105,16 +105,25 @@ static GtkWidget *create_history_page(const UiStudentResult *results, size_t cou
     }
 
     UiScorePoint *points = g_new(UiScorePoint, count);
-    for (size_t i = 0; i < count; ++i) {
-        points[i].score = results[i].score;
-        g_strlcpy(points[i].label, results[i].submitted_on, sizeof(points[i].label));
+    for (int practice = 0; practice < 2; ++practice) {
+        size_t total = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const UiStudentResult *result = &results[i];
+            if (result->practice != practice) continue;
+            points[total].score = result->score;
+            g_strlcpy(points[total].label, result->submitted_on, sizeof(points[total].label));
+            ++total;
+        }
+        GtkWidget *progress = ui_dashboard_card();
+        const char *title = practice ? "Điểm luyện tập" : "Điểm thi";
+        gtk_container_add(GTK_CONTAINER(progress), ui_dashboard_label(title, "card-title"));
+        GtkWidget *chart = total ? ui_charts_create(points, total)
+                                 : ui_dashboard_label("Chưa có kết quả trên trang này.", "muted");
+        gtk_widget_set_name(chart, practice ? "practice-score-chart" : "exam-score-chart");
+        gtk_container_add(GTK_CONTAINER(progress), chart);
+        gtk_box_pack_start(GTK_BOX(page), progress, FALSE, FALSE, 0);
     }
-    GtkWidget *chart = ui_charts_create(points, count);
     g_free(points);
-    GtkWidget *progress = ui_dashboard_card();
-    gtk_box_pack_start(GTK_BOX(progress), ui_dashboard_label("Tiến độ điểm", "card-title"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(progress), chart, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(page), progress, FALSE, FALSE, 0);
 
     GtkWidget *history = ui_dashboard_card();
     gtk_box_pack_start(GTK_BOX(history), ui_dashboard_label("Bài đã nộp", "card-title"), FALSE, FALSE, 0);
@@ -207,7 +216,7 @@ typedef struct {
     GArray *results;
     ExamLink *link;
     unsigned offset;
-    GtkWidget *history_notice;
+    GtkWidget *history_notice, *leave;
     guint source;
     char *title;
     gboolean resumed;
@@ -248,7 +257,20 @@ static gboolean live_events(gpointer data) {
     LiveStudent *ui = data;
     ExamEvent *event;
     while ((event = exam_link_next(ui->link))) {
+        if (event->type == EXAM_LEFT) {
+            exam_link_stop(ui->link, ui->session);
+            ui->link = NULL;
+            ui->source = 0;
+            ui->joined = NULL;
+            exam_event_free(event);
+            live_back(ui);
+            return G_SOURCE_REMOVE;
+        }
+        gtk_widget_set_sensitive(ui->leave, event->type == EXAM_JOINED && !ui->exam);
+        if (event->type == EXAM_FAILED || event->type == EXAM_CANCELLED)
+            gtk_widget_hide(ui->leave);
         if (event->type == EXAM_READY) {
+            gtk_widget_hide(ui->leave);
             if (ui->exam) gtk_widget_destroy(ui->exam);
             ui->exam = ui_exam_live_create(ui->title, ui->session->full_name, event->paper,
                                           ui->link, live_back, ui);
@@ -288,6 +310,12 @@ static gboolean live_events(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+static void leave_lobby(GtkButton *button, gpointer data) {
+    LiveStudent *ui = data;
+    gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+    exam_link_leave(ui->link);
+}
+
 static void enter_room(LiveStudent *ui, const char *id, const char *title, GtkWidget *button) {
     if (ui->link) return;
     ui->link = exam_link_start(ui->session, id);
@@ -307,9 +335,15 @@ static void enter_room(LiveStudent *ui, const char *id, const char *title, GtkWi
     ui->status = ui_dashboard_label(button ? "Đang tham gia phòng…" : "Đang khôi phục bài thi…", "muted");
     gtk_widget_set_name(ui->status, "student-lobby");
     gtk_box_pack_start(GTK_BOX(card), ui->status, FALSE, FALSE, 0);
+    ui->leave = gtk_button_new_with_label("Rời phòng");
+    gtk_widget_set_name(ui->leave, "student-leave");
+    gtk_widget_set_sensitive(ui->leave, FALSE);
+    g_signal_connect(ui->leave, "clicked", G_CALLBACK(leave_lobby), ui);
+    gtk_container_add(GTK_CONTAINER(card), ui->leave);
     gtk_box_pack_start(GTK_BOX(ui->stage), card, FALSE, FALSE, 0);
     gtk_stack_add_named(ui->flow, ui->stage, "stage");
     gtk_widget_show_all(ui->stage);
+    if (!button) gtk_widget_hide(ui->leave);
     gtk_stack_set_visible_child(ui->flow, ui->stage);
     ui->source = g_timeout_add(50, live_events, ui);
 }

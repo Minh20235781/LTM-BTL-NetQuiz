@@ -297,8 +297,8 @@ static gboolean change_temporary_password(GtkWidget *parent, PreviewAccount *acc
     gboolean changed = FALSE;
     while (gtk_dialog_run(GTK_DIALOG(form.dialog)) == GTK_RESPONSE_ACCEPT) {
         const char *value = gtk_entry_get_text(password);
-        if (strlen(value) < 8 || strlen(value) > 128) {
-            gtk_label_set_text(form.status, "Mật khẩu phải dài 8–128 byte.");
+        if (g_utf8_strlen(value, -1) < 8 || g_utf8_strlen(value, -1) > 128) {
+            gtk_label_set_text(form.status, "Mật khẩu phải dài 8–128 ký tự.");
             continue;
         }
         if (strcmp(value, gtk_entry_get_text(confirm))) {
@@ -369,6 +369,140 @@ static void on_live_logout_clicked(GtkButton *button, gpointer data) {
     }
 }
 
+typedef struct {
+    LoginUi *ui;
+    GtkWidget *button, *badge, *popover, *list;
+    guint timer;
+    gboolean busy, closed;
+    char token[33], newest[24];
+} Inbox;
+
+typedef struct {
+    Inbox *inbox;
+    char through[24];
+    char response[MAX_PAYLOAD_SIZE + 1];
+    size_t length;
+    uint8_t opcode;
+} InboxRequest;
+
+static void fetch_inbox(GTask *task, gpointer source, gpointer data, GCancellable *cancel) {
+    (void)source;
+    (void)cancel;
+    InboxRequest *request = data;
+    Inbox *inbox = request->inbox;
+    const char *fields[] = {inbox->token, request->through};
+    int rc = client_session_request(inbox->ui->client_sess, REQ_NOTIFICATIONS, fields,
+        request->through[0] ? 2 : 1, &request->opcode, request->response,
+        sizeof(request->response), &request->length);
+    g_task_return_boolean(task, rc == 0 && request->opcode == RES_NOTIFICATIONS);
+}
+
+static gboolean poll_inbox(gpointer data);
+
+static void inbox_done(GObject *source, GAsyncResult *result, gpointer data) {
+    (void)source;
+    Inbox *inbox = data;
+    InboxRequest *request = g_task_get_task_data(G_TASK(result));
+    inbox->busy = FALSE;
+    if (inbox->closed) {
+        release_ui(inbox->ui);
+        g_free(inbox);
+        return;
+    }
+    char scratch[MAX_PAYLOAD_SIZE + 1];
+    const char *fields[80];
+    size_t count;
+    if (!g_task_propagate_boolean(G_TASK(result), NULL) ||
+        protocol_unpack_fields((const uint8_t *)request->response, request->length, scratch,
+                               sizeof(scratch), fields, G_N_ELEMENTS(fields), &count) || count % 4) {
+        gtk_widget_set_tooltip_text(inbox->button, "Không tải được thông báo");
+        return;
+    }
+    gtk_widget_set_tooltip_text(inbox->button, "Thông báo");
+    gtk_label_set_text(GTK_LABEL(inbox->badge), count && strcmp(fields[3], "0") ? fields[3] : "");
+    g_strlcpy(inbox->newest, count ? fields[0] : "", sizeof(inbox->newest));
+    ui_clear_box(inbox->list);
+    if (!count) gtk_container_add(GTK_CONTAINER(inbox->list), gtk_label_new("Chưa có thông báo."));
+    for (size_t i = 0; i < count; i += 4) {
+        g_autofree char *text = g_strdup_printf("%s · %s", fields[i+1], fields[i+2]);
+        GtkWidget *label = gtk_label_new(text);
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+        gtk_container_add(GTK_CONTAINER(inbox->list), label);
+    }
+    gtk_widget_show_all(inbox->list);
+    if (count && strcmp(fields[3], "0") && gtk_widget_get_visible(inbox->popover))
+        poll_inbox(inbox);
+}
+
+static gboolean poll_inbox(gpointer data) {
+    Inbox *inbox = data;
+    if (inbox->busy) return G_SOURCE_CONTINUE;
+    ClientSession *session = inbox->ui->client_sess;
+    if (pthread_mutex_trylock(&session->io_lock)) return G_SOURCE_CONTINUE;
+    gboolean available = session->sockfd >= 0;
+    pthread_mutex_unlock(&session->io_lock);
+    if (!available) return G_SOURCE_CONTINUE;
+    InboxRequest *request = g_new0(InboxRequest, 1);
+    request->inbox = inbox;
+    if (gtk_widget_get_visible(inbox->popover))
+        g_strlcpy(request->through, inbox->newest, sizeof(request->through));
+    inbox->busy = TRUE;
+    GTask *task = g_task_new(NULL, NULL, inbox_done, inbox);
+    g_task_set_task_data(task, request, g_free);
+    g_task_run_in_thread(task, fetch_inbox);
+    g_object_unref(task);
+    return G_SOURCE_CONTINUE;
+}
+
+static void open_inbox(GtkButton *button, gpointer data) {
+    (void)button;
+    Inbox *inbox = data;
+    gtk_popover_popup(GTK_POPOVER(inbox->popover));
+    poll_inbox(inbox);
+}
+
+static void close_inbox(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    Inbox *inbox = data;
+    inbox->closed = TRUE;
+    g_source_remove(inbox->timer);
+    if (!inbox->busy) {
+        release_ui(inbox->ui);
+        g_free(inbox);
+    }
+}
+
+static GtkWidget *notification_button(LoginUi *ui) {
+    Inbox *inbox = g_new0(Inbox, 1);
+    inbox->ui = ui;
+    g_atomic_int_inc(&ui->refs);
+    g_strlcpy(inbox->token, ui->client_sess->token, sizeof(inbox->token));
+    inbox->button = gtk_button_new();
+    gtk_widget_set_name(inbox->button, "notifications");
+    gtk_widget_set_tooltip_text(inbox->button, "Thông báo");
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+    gtk_container_add(GTK_CONTAINER(inbox->button), box);
+    gtk_container_add(GTK_CONTAINER(box), gtk_label_new("🔔"));
+    inbox->badge = gtk_label_new("");
+    gtk_widget_set_name(inbox->badge, "notification-count");
+    gtk_container_add(GTK_CONTAINER(box), inbox->badge);
+    inbox->popover = gtk_popover_new(inbox->button);
+    g_object_set_data(G_OBJECT(inbox->button), "inbox-popover", inbox->popover);
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_widget_set_size_request(scroll, 360, 280);
+    inbox->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_container_set_border_width(GTK_CONTAINER(inbox->list), 12);
+    gtk_container_add(GTK_CONTAINER(scroll), inbox->list);
+    gtk_container_add(GTK_CONTAINER(inbox->popover), scroll);
+    gtk_widget_show_all(scroll);
+    g_signal_connect(inbox->button, "clicked", G_CALLBACK(open_inbox), inbox);
+    g_signal_connect(inbox->button, "destroy", G_CALLBACK(close_inbox), inbox);
+    inbox->timer = g_timeout_add_seconds(5, poll_inbox, inbox);
+    poll_inbox(inbox);
+    return inbox->button;
+}
+
 static void show_live_session_with_logout(LoginUi *ui) {
     if (!ui || !ui->client_sess || !ui->flow) return;
     if (ui->session_page) {
@@ -425,6 +559,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
     if (resume) gtk_widget_set_sensitive(logout, FALSE);
     g_signal_connect(logout, "clicked", G_CALLBACK(on_live_logout_clicked), ui);
     gtk_box_pack_end(GTK_BOX(bar), logout, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(bar), notification_button(ui), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ui->session_page), bar, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ui->session_page), dashboard, TRUE, TRUE, 0);
     gtk_container_add(GTK_CONTAINER(ui->flow), ui->session_page);
@@ -517,8 +652,8 @@ static gboolean prompt_live_change_password(GtkWidget *parent, LoginUi *ui, cons
         }
         if (in_flight) continue;
         const char *val = gtk_entry_get_text(password);
-        if (strlen(val) < 8 || strlen(val) > 128) {
-            gtk_label_set_text(form.status, "Mật khẩu mới phải dài 8–128 byte.");
+        if (g_utf8_strlen(val, -1) < 8 || g_utf8_strlen(val, -1) > 128) {
+            gtk_label_set_text(form.status, "Mật khẩu mới phải dài 8–128 ký tự.");
             continue;
         }
         if (strcmp(val, gtk_entry_get_text(confirm)) != 0) {
@@ -597,7 +732,9 @@ static gboolean finish_live_auth_job(gpointer data) {
         return G_SOURCE_REMOVE;
     }
     if (job->res_opcode == RES_ERROR) {
-        if (!g_strcmp0(job->res_payload, "DB_DISABLED"))
+        if (!g_strcmp0(job->res_payload, "ROOM_BUSY_OR_EMPTY"))
+            auth_status(form, "Phòng đang bắt đầu. Vui lòng đăng nhập lại sau ít giây.");
+        else if (!g_strcmp0(job->res_payload, "DB_DISABLED"))
             auth_status(form, "Máy chủ đang chạy chế độ --no-db (chưa bật Supabase).");
         else if (!g_strcmp0(job->res_payload, "INVALID_PAYLOAD"))
             auth_status(form, "Dữ liệu gửi lên không hợp lệ.");
@@ -696,8 +833,8 @@ static void on_auth_submit(GtkWidget *widget, gpointer data) {
         auth_status(form, "Tên đăng nhập phải có 3–32 ký tự A–Z, a–z, chữ số, dấu chấm, gạch dưới hoặc gạch ngang.");
         return;
     }
-    if (strlen(password) < 8 || strlen(password) > 128) {
-        auth_status(form, "Mật khẩu phải dài 8–128 byte.");
+    if (g_utf8_strlen(password, -1) < 8 || g_utf8_strlen(password, -1) > 128) {
+        auth_status(form, "Mật khẩu phải dài 8–128 ký tự.");
         return;
     }
     if (form->registration) {
@@ -801,6 +938,7 @@ static GtkWidget *create_auth_form(gboolean registration, AuthPreview *preview, 
     GtkWidget *password = add_field(GTK_BOX(form),
                                     registration ? "register-password" : "login-password", "Mật khẩu");
     mark_password_field(GTK_ENTRY(password));
+    gtk_entry_set_placeholder_text(GTK_ENTRY(password), "8–128 ký tự");
     gtk_entry_set_max_length(GTK_ENTRY(password), 128);
     auth->username = username;
     auth->password = password;

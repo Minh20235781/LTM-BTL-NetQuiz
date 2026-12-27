@@ -6,16 +6,19 @@
 typedef struct {
     ClientSession *session;
     GtkEntry *filters[5];
-    GtkWidget *rows, *notice, *more;
-    char last_id[24];
+    GtkWidget *rows, *notice, *next, *prev;
+    GPtrArray *cursors;
+    unsigned page;
 } LogView;
 
 static void load_logs(GtkButton *button, gpointer data) {
     LogView *view = data;
-    gboolean more = GTK_WIDGET(button) == view->more;
+    unsigned page = 0;
+    if (GTK_WIDGET(button) == view->next) page = view->page + 1;
+    if (GTK_WIDGET(button) == view->prev && view->page) page = view->page - 1;
     const char *args[6];
     for (int i = 0; i < 5; i++) args[i] = gtk_entry_get_text(view->filters[i]);
-    args[5] = more ? view->last_id : "0";
+    args[5] = page ? g_ptr_array_index(view->cursors, page - 1) : "0";
     g_auto(GStrv) fields = NULL;
     const char *error = ui_query(GTK_WIDGET(button), view->session, REQ_ADM_VIEW_LOGS,
                                  RES_ADM_VIEW_LOGS, args, 6, &fields);
@@ -23,7 +26,15 @@ static void load_logs(GtkButton *button, gpointer data) {
         gtk_label_set_text(GTK_LABEL(view->notice), error ? error : "Dữ liệu nhật ký không hợp lệ.");
         return;
     }
-    if (!more) ui_clear_box(view->rows);
+    if (page && !fields[0]) {
+        gtk_widget_set_sensitive(view->next, FALSE);
+        gtk_label_set_text(GTK_LABEL(view->notice), "Đã đến trang cuối.");
+        return;
+    }
+    view->page = page;
+    g_ptr_array_set_size(view->cursors, page);
+    ui_clear_box(view->rows);
+    const char *last_id = NULL;
     for (char **r = fields; *r; r += 7) {
         GtkWidget *card = ui_dashboard_card();
         gtk_widget_set_name(card, "log-entry");
@@ -32,24 +43,37 @@ static void load_logs(GtkButton *button, gpointer data) {
         gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(title, "card-title"));
         gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(info, "muted"));
         gtk_container_add(GTK_CONTAINER(view->rows), card);
-        g_strlcpy(view->last_id, r[0], sizeof(view->last_id));
+        last_id = r[0];
     }
     gtk_widget_show_all(view->rows);
-    gtk_label_set_text(GTK_LABEL(view->notice), fields[0] ? "" : "Không còn bản ghi phù hợp.");
-    gtk_widget_set_sensitive(view->more, g_strv_length(fields) == 20 * 7);
+    if (last_id) g_ptr_array_add(view->cursors, g_strdup(last_id));
+    unsigned count = g_strv_length(fields) / 7;
+    g_autofree char *label = g_strdup_printf("Trang %u · %u bản ghi", page + 1, count);
+    gtk_label_set_text(GTK_LABEL(view->notice), count ? label : "Không có bản ghi phù hợp.");
+    gtk_widget_set_sensitive(view->prev, page > 0);
+    gtk_widget_set_sensitive(view->next, count == 20);
 }
 
 static void reset_log_cursor(GtkEditable *entry, gpointer data) {
     (void)entry;
     LogView *view = data;
-    gtk_widget_set_sensitive(view->more, FALSE);
+    gtk_widget_set_sensitive(view->next, FALSE);
+    gtk_widget_set_sensitive(view->prev, FALSE);
+    gtk_label_set_text(GTK_LABEL(view->notice), "Bấm Tra cứu để áp dụng bộ lọc.");
+}
+
+static void free_logs(gpointer data) {
+    LogView *view = data;
+    g_ptr_array_unref(view->cursors);
+    g_free(view);
 }
 
 GtkWidget *ui_logs_create(ClientSession *session) {
     LogView *view = g_new0(LogView, 1);
     view->session = session;
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    g_object_set_data_full(G_OBJECT(page), "log-view", view, g_free);
+    view->cursors = g_ptr_array_new_with_free_func(g_free);
+    g_object_set_data_full(G_OBJECT(page), "log-view", view, free_logs);
     gtk_container_add(GTK_CONTAINER(page), ui_dashboard_label("Nhật ký hoạt động", "page-title"));
     const char *names[] = {"Từ ngày YYYY-MM-DD", "Đến ngày YYYY-MM-DD", "Tài khoản", "Hành động (LOGIN)", "Kết quả (OK)"};
     GtkWidget *line = NULL;
@@ -65,10 +89,16 @@ GtkWidget *ui_logs_create(ClientSession *session) {
     gtk_widget_set_name(search, "admin-search-logs");
     view->notice = ui_dashboard_label("Để trống bộ lọc và bấm Tra cứu để xem nhật ký mới nhất.", "muted");
     view->rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_container_add(GTK_CONTAINER(page), nav);
+    view->prev = ui_button(nav, "Trang trước", G_CALLBACK(load_logs), view);
+    view->next = ui_button(nav, "Trang sau", G_CALLBACK(load_logs), view);
+    gtk_widget_set_name(view->prev, "admin-logs-prev");
+    gtk_widget_set_name(view->next, "admin-logs-next");
+    gtk_widget_set_sensitive(view->prev, FALSE);
+    gtk_widget_set_sensitive(view->next, FALSE);
+    gtk_container_add(GTK_CONTAINER(nav), view->notice);
     gtk_container_add(GTK_CONTAINER(page), view->rows);
-    gtk_container_add(GTK_CONTAINER(page), view->notice);
-    view->more = ui_button(page, "Xem thêm", G_CALLBACK(load_logs), view);
-    gtk_widget_set_sensitive(view->more, FALSE);
     return page;
 }
 

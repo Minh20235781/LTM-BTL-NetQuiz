@@ -188,6 +188,15 @@ static int reconnect(ExamLink *link, char *data) {
 }
 
 static int handle_command(ExamLink *link, ExamCommand *command, char *data) {
+    if (command->opcode == REQ_LEAVE_ROOM) {
+        int rc = exchange(link, REQ_LEAVE_ROOM, RES_LEAVE_ROOM, NULL, NULL, data);
+        if (!rc) return 4;
+        if (rc == 1 && (!strcmp(data, "ROOM_BUSY_OR_EMPTY") || !strcmp(data, "INVALID_STATE"))) {
+            post(link, EXAM_JOINED, "Phòng đang chuyển trạng thái. Vui lòng chờ.");
+            return 0;
+        }
+        return rc;
+    }
     if (command->opcode == REQ_SUBMIT_EXAM) {
         int rc = exchange(link, REQ_SUBMIT_EXAM, RES_SUBMIT_EXAM, NULL, NULL, data);
         return rc ? rc : 3;
@@ -234,6 +243,8 @@ static void finish(ExamLink *link, int status, const char *data) {
         event->score >= 0 && event->score <= 10 && event->total > 0 &&
         event->total <= 100 && event->correct <= event->total) {
         event->type = EXAM_SCORE;
+    } else if (status == 4) {
+        event->type = EXAM_LEFT;
     } else if (status == 2) {
         event->type = EXAM_CANCELLED;
         strcpy(event->message, "Quản trị viên đã hủy phòng thi.");
@@ -322,6 +333,12 @@ ExamLink *exam_link_start(ClientSession *session, const char *room) {
 void exam_link_answer(ExamLink *link, unsigned index, char choice) {
     ExamCommand *cmd = g_new0(ExamCommand, 1);
     *cmd = (ExamCommand){REQ_UPDATE_ANS, index, choice};
+    g_async_queue_push(link->commands, cmd);
+}
+
+void exam_link_leave(ExamLink *link) {
+    ExamCommand *cmd = g_new0(ExamCommand, 1);
+    cmd->opcode = REQ_LEAVE_ROOM;
     g_async_queue_push(link->commands, cmd);
 }
 

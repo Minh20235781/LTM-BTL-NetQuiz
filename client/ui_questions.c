@@ -261,6 +261,23 @@ static void refresh(Bank *bank, unsigned offset) {
     gtk_widget_set_sensitive(bank->next, !strcmp(bank->fields[0], "5"));
 }
 
+static void approve_all(GtkButton *button, gpointer data) {
+    Bank *bank = data;
+    GtkWidget *parent = GTK_WIDGET(button);
+    if (!ui_confirm(parent, "Phê duyệt tất cả câu hỏi?",
+        "Áp dụng cho mọi câu đang chờ duyệt của người khác, kể cả ngoài bộ lọc hiện tại.", "Phê duyệt tất cả")) return;
+    const char *args[] = {"APPROVE_ALL"};
+    g_auto(GStrv) fields = NULL;
+    const char *error = ui_query(parent, bank->session, REQ_REVIEW_QUES, RES_SAVED, args, 1, &fields);
+    if (error || g_strv_length(fields) != 1) {
+        gtk_label_set_text(GTK_LABEL(bank->notice), error ? error : "Kết quả duyệt không hợp lệ.");
+        return;
+    }
+    refresh(bank, 0);
+    g_autofree char *message = g_strdup_printf("Đã phê duyệt %s câu hỏi.", fields[0]);
+    gtk_label_set_text(GTK_LABEL(bank->notice), message);
+}
+
 static void browse(GtkButton *button, gpointer data) {
     Bank *bank = data;
     unsigned offset = 0;
@@ -303,6 +320,10 @@ GtkWidget *ui_questions_create(ClientSession *session) {
     bank->next = ui_button(bar, "Trang sau", G_CALLBACK(browse), bank);
     gtk_widget_set_sensitive(bank->prev, FALSE);
     gtk_widget_set_sensitive(bank->next, FALSE);
+    if (session->role == ROLE_ADMIN) {
+        GtkWidget *approve = ui_button(bar, "Phê duyệt tất cả", G_CALLBACK(approve_all), bank);
+        gtk_widget_set_name(approve, "admin-approve-all");
+    }
     if (session->role == ROLE_TEACHER) {
         GtkWidget *add = ui_button(bar, "Soạn câu hỏi", G_CALLBACK(edit_question), bank);
         gtk_widget_set_name(add, "teacher-add-draft");

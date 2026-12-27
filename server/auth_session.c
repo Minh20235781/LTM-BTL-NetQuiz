@@ -19,8 +19,18 @@ int auth_username_valid(const char *username) {
 
 int auth_password_valid(const char *password) {
     if (!password) return 0;
-    size_t n = strlen(password);
-    return n >= 8 && n <= 128;
+    size_t count = 0;
+    for (const unsigned char *p = (const unsigned char *)password; *p;) {
+        unsigned char lead = *p++;
+        if (++count > 128) return 0;
+        if (lead < 0x80) continue;
+        if (lead < 0xc2 || lead > 0xf4) return 0;
+        int extra = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        if ((lead == 0xe0 && *p < 0xa0) || (lead == 0xed && *p >= 0xa0) ||
+            (lead == 0xf0 && *p < 0x90) || (lead == 0xf4 && *p >= 0x90)) return 0;
+        while (extra--) if ((*p++ & 0xc0) != 0x80) return 0;
+    }
+    return count >= 8;
 }
 
 int auth_fullname_valid(const char *fullname, char *trimmed_out, size_t capacity) {
@@ -52,13 +62,14 @@ int auth_can_execute(uint8_t opcode, UserRole role) {
     switch (opcode) {
     case REQ_PING: return 1;
     case REQ_REGISTER: case REQ_LOGIN: case REQ_RECONNECT: return role == ROLE_NONE;
+    case REQ_NOTIFICATIONS:
     case REQ_LOGOUT: case REQ_CHANGE_PWD:
     case REQ_LIST_ROOMS: case REQ_LIST_SUBJECTS: case REQ_VIEW_RESULTS: return role != ROLE_NONE;
     case REQ_CREATE_ROOM: case REQ_START_ROOM:
     case REQ_ASSIGN_STUDENTS: case REQ_LIST_STUDENTS:
     case REQ_ADD_QUESTION: case REQ_EDIT_QUESTION: case REQ_SUBMIT_REVIEW: return role == ROLE_TEACHER;
     case REQ_LIST_QUESTIONS: return role == ROLE_TEACHER || role == ROLE_ADMIN;
-    case REQ_JOIN_ROOM: case ACK_EXAM_RCV: return role == ROLE_STUDENT;
+    case REQ_LEAVE_ROOM: case REQ_JOIN_ROOM: case ACK_EXAM_RCV: return role == ROLE_STUDENT;
     case REQ_UPDATE_ANS: case REQ_SUBMIT_EXAM:
     case REQ_VIEW_HISTORY: case REQ_PRACTICE:
         return role == ROLE_STUDENT || role == ROLE_TEACHER;

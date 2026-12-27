@@ -219,6 +219,15 @@ void question_bank_run(PGconn *conn, const DbJob *job, DbResult *out, const char
         }
         break;
     case REQ_REVIEW_QUES:
+        if (n == 1 && !strcmp(f[0], "APPROVE_ALL")) {
+            const char *params[] = {job->room_user_id};
+            PGresult *rows = PQexecParams(conn,
+                "WITH approved AS (UPDATE public.questions SET status='APPROVED',approved_by=$1::uuid,"
+                " approved_at=now(),review_note=NULL WHERE status='UNDER_REVIEW' AND created_by<>$1::uuid"
+                " RETURNING id) SELECT count(*) FROM approved", 1, NULL, params, NULL, NULL, 0);
+            saved(out, rows, "APPROVE_ALL", "INVALID_STATE");
+            return;
+        }
         if (n == 3 && number(f[0], 19)) {
             review(conn, job, out, f);
             return;

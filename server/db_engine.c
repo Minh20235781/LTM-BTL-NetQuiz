@@ -111,6 +111,7 @@ int db_check(const char *url) {
             "('exam_session_snapshots','remaining_sec'),('exam_session_snapshots','paused'),"
             "('exam_session_snapshots','disconnect_count'),('exam_session_snapshots','option_order'),"
             "('exam_session_snapshots','disconnected_at'),('subjects','hidden'))) = 11 "
+            "AND to_regclass('public.notifications') IS NOT NULL "
             "AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.questions'::regclass "
             "AND tgname='trg_question_approver' AND tgenabled <> 'D')",
             0, NULL, NULL, NULL, NULL, 0);
@@ -118,7 +119,7 @@ int db_check(const char *url) {
             !strcmp(PQgetvalue(r, 0, 0), "t");
         PQclear(r);
     }
-    printf("Database connection: OK; latest (38-page) schema: %s\n", ok ? "OK" : "MISSING/OUTDATED (see db/schema.sql and migrations)");
+    printf("Database connection: OK; latest schema: %s\n", ok ? "OK" : "MISSING/OUTDATED (see db/schema.sql and migrations)");
     PQfinish(conn);
     return ok ? 0 : 1;
 }
@@ -129,7 +130,7 @@ int db_create_admin(const char *url, const char *username) {
         fprintf(stderr, "Use an interactive terminal to enter the password.\n"); return 1;
     }
     hidden = original; hidden.c_lflag &= (tcflag_t)~ECHO;
-    char password[256] = {0}, confirm[256] = {0}, salt[17], hash[65];
+    char password[514] = {0}, confirm[514] = {0}, salt[17], hash[65];
     sigset_t blocked, previous;
     sigemptyset(&blocked);
     sigaddset(&blocked, SIGINT); sigaddset(&blocked, SIGTERM);
@@ -148,7 +149,7 @@ int db_create_admin(const char *url, const char *username) {
     fprintf(stderr, "\n");
     password[strcspn(password, "\r\n")] = '\0';
     confirm[strcspn(confirm, "\r\n")] = '\0';
-    ok = ok && strlen(password) >= 8 && strlen(password) <= 128 && secure_equal(password, confirm);
+    ok = ok && auth_password_valid(password) && secure_equal(password, confirm);
     if (!ok || random_hex(8, salt, sizeof(salt)) || password_hash(password, salt, hash)) {
         OPENSSL_cleanse(password, sizeof(password)); OPENSSL_cleanse(confirm, sizeof(confirm));
         fprintf(stderr, "Password validation failed.\n"); return 1;
@@ -539,7 +540,7 @@ static int run_adm_list_users_job(PGconn *conn, const DbJob *job, DbResult *resu
     PGresult *cr = PQexecParams(conn,
         "SELECT count(*) FROM public.users "
         "WHERE ($1 = '' OR $1 = 'ALL' OR role = $1) "
-        "  AND ($2 = '' OR $2 = 'ALL' OR status = $2) "
+        "  AND status IN ('ACTIVE','LOCKED') AND ($2 = '' OR $2 = 'ALL' OR status = $2) "
         "  AND ($3 = '' OR username ILIKE '%' || $3 || '%' OR full_name ILIKE '%' || $3 || '%')",
         3, NULL, c_params, NULL, NULL, 0);
     if (!cr || PQresultStatus(cr) != PGRES_TUPLES_OK || PQntuples(cr) != 1) {
@@ -556,7 +557,7 @@ static int run_adm_list_users_job(PGconn *conn, const DbJob *job, DbResult *resu
         "       COALESCE(to_char(last_login_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), '') "
         "FROM public.users "
         "WHERE ($1 = '' OR $1 = 'ALL' OR role = $1) "
-        "  AND ($2 = '' OR $2 = 'ALL' OR status = $2) "
+        "  AND status IN ('ACTIVE','LOCKED') AND ($2 = '' OR $2 = 'ALL' OR status = $2) "
         "  AND ($3 = '' OR username ILIKE '%' || $3 || '%' OR full_name ILIKE '%' || $3 || '%') "
         "ORDER BY CASE role WHEN 'ADMIN' THEN 1 WHEN 'TEACHER' THEN 2 ELSE 3 END, created_at DESC, id "
         "LIMIT $4::int OFFSET $5::int",

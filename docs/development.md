@@ -105,7 +105,7 @@ bash scripts/run-server.sh 8888
 
 RLS bật trên cả tám bảng; không có policy API công khai. Kết nối libpq phải dùng owner/role được cấu hình quyền PostgreSQL phù hợp; tạo role riêng cần cấu hình quyền và RLS tương ứng, không chỉ cấp tên đăng nhập.
 
-`db/seed.sql` chỉ thêm môn học, không tạo tài khoản demo hoặc đáp án giả được duyệt. `db/sample-questions.sql` theo bản đặc tả mới cần một TEACHER tạo câu và một ADMIN duyệt; thêm 60 câu mẫu, gồm 30 EXAM và 30 PRACTICE (10/mức cho mỗi loại). Script ghi trực tiếp APPROVED để tạo fixture, không thay luồng gửi duyệt/phê duyệt của ứng dụng và không dùng cho đề thi thật:
+`db/seed.sql` chỉ thêm môn học, không tạo tài khoản demo hoặc đáp án giả được duyệt. `db/sample-questions.sql` theo bản đặc tả mới cần một TEACHER tạo câu và một ADMIN duyệt; thêm 120 câu mẫu cho IT4062 và IT3080, mỗi môn gồm 30 EXAM và 30 PRACTICE (10/mức cho mỗi loại). Có thể chạy lại để bổ sung các câu còn thiếu. Script ghi trực tiếp APPROVED để tạo fixture, không thay luồng gửi duyệt/phê duyệt của ứng dụng và không dùng cho đề thi thật:
 
 ```bash
 PGDATABASE="$DATABASE_URL" psql -X -v ON_ERROR_STOP=1 \
@@ -142,6 +142,8 @@ Lệnh `--check-db` kiểm tra cả các cột và trigger mới để phát hi�
 | GTK3 | Màn hình ba vai trò, quản trị môn, duyệt câu hỏi và bảng điểm | Thử trên màn hình và độ phân giải của máy demo |
 
 ## Cập nhật và kiểm thử phần Trọng
+
+Chạy `db/migrations/003_notifications.sql` trên DB hiện có trước khi cập nhật server. Chuông tải 20 thông báo gần nhất, cập nhật mỗi 5 giây và đánh dấu đã đọc khi mở.
 
 Với DB đang dùng schema của bản 65133cb, áp dụng [migration 002](../db/migrations/002_subject_visibility.sql) một lần trước khi chạy server mới. Với DB trống, dùng schema.sql mới. Kiểm tra bằng `bash scripts/run-server.sh --check-db`. Không chạy lại schema khởi tạo trên DB đang có dữ liệu.
 

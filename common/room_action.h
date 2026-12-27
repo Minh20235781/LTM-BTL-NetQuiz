@@ -18,6 +18,7 @@ static inline const char *room_action(uint8_t opcode) {
     case REQ_LIST_STUDENTS: return "LIST_STUDENTS";
     case REQ_ASSIGN_STUDENTS: return "ASSIGN_STUDENTS";
     case REQ_LIST_ROOMS: return "LIST_ROOMS";
+    case REQ_LEAVE_ROOM: return "LEAVE_ROOM";
     case REQ_JOIN_ROOM: return "JOIN_ROOM";
     case REQ_START_ROOM: return "START_ROOM";
     case NOTIFY_START_EXAM: return "NOTIFY_START_EXAM";

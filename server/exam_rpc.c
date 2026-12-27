@@ -131,6 +131,13 @@ int exam_request(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, UserSes
     }
     if (!s || strcmp(f[0],s->token)) return reject(srv,db,audit,fd,gen,"INVALID_TOKEN");
     memcpy(s->ip, audit->ip, sizeof(s->ip));
+    if (h->opcode == REQ_LEAVE_ROOM) {
+        if (n != 2 || s->room_id != room || s->exam_status != EXAM_IDLE || s->paper)
+            return reject(srv,db,audit,fd,gen,"INVALID_STATE");
+        if (s->pending || room_job(db,reg,s,audit,h,"LEAVE"))
+            return reject(srv,db,audit,fd,gen,"ROOM_BUSY_OR_EMPTY");
+        return 0;
+    }
     if (h->opcode == REQ_JOIN_ROOM || h->opcode == REQ_START_ROOM || h->opcode == REQ_ADM_CLOSE_ROOM) {
         const char *action = n == 3 ? f[2] : "CLOSE";
         if (n > 2 && (h->opcode != REQ_ADM_CLOSE_ROOM || n != 3 ||
@@ -323,8 +330,10 @@ void exam_result(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, const D
     }
     if (s) {
         s->pending = 0;
-        if (!res->ok || res->opcode != REQ_JOIN_ROOM) s->room_id = 0;
-        if (s->socket_fd < 0 && (!res->ok || res->opcode != REQ_JOIN_ROOM)) {
+        int in_lobby = res->opcode == REQ_LEAVE_ROOM ? !res->ok :
+                       res->opcode == REQ_JOIN_ROOM && res->ok;
+        if (!in_lobby) s->room_id = 0;
+        if (s->socket_fd < 0 && !in_lobby) {
             session_registry_remove(reg,s);
             s = NULL;
         }
@@ -334,7 +343,9 @@ void exam_result(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, const D
                      res->exam_error ? res->exam_error : "DB_ERROR");
         return;
     }
-    if (res->opcode == REQ_JOIN_ROOM) {
+    if (res->opcode == REQ_LEAVE_ROOM) {
+        if (s) reply(srv,s->socket_fd,s->socket_gen,RES_LEAVE_ROOM,res->seq_id,"0");
+    } else if (res->opcode == REQ_JOIN_ROOM) {
         if (s && s->socket_fd >= 0) network_send_packet(srv,s->socket_fd,s->socket_gen,RES_JOIN_ROOM,
                                    res->seq_id,res->payload,res->payload_len);
     } else if (res->opcode == REQ_START_ROOM) {
