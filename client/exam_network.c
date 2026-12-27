@@ -256,6 +256,7 @@ static gpointer exam_worker(gpointer data) {
     ExamLink *link = data;
     char payload[MAX_PAYLOAD_SIZE + 1] = {0};
     int rc;
+    gboolean replayed_answer = FALSE;
     if (link->resume) {
         rc = exchange(link, REQ_RECONNECT, RES_RECONNECT, NULL, NULL, payload);
         if (!rc) rc = accept_paper(link, payload, strlen(payload), TRUE);
@@ -269,6 +270,8 @@ static gpointer exam_worker(gpointer data) {
         if (link->restored && !g_async_queue_length(link->commands)) {
             g_async_queue_push(link->events, link->restored);
             link->restored = NULL;
+            if (replayed_answer) post(link, EXAM_SAVED, "Đã lưu đáp án");
+            replayed_answer = FALSE;
         }
         ExamCommand *command = g_async_queue_try_pop(link->commands);
         rc = command ? handle_command(link, command, payload) : listen_for_notice(link, payload);
@@ -278,8 +281,10 @@ static gpointer exam_worker(gpointer data) {
         }
         if (link->restored && command && command->opcode == REQ_UPDATE_ANS && !rc) {
             ClientPaper *paper = link->restored->paper;
-            if (command->index && command->index <= paper->count)
+            if (command->index && command->index <= paper->count) {
                 paper->answers[command->index - 1] = command->choice - 'A';
+                replayed_answer = TRUE;
+            }
         }
         g_free(command);
     }

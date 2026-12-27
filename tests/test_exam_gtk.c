@@ -139,13 +139,16 @@ int main(int argc, char **argv) {
     assert(right >= 0);
     gtk_button_clicked(GTK_BUTTON(options[(right + 1) % 4]));
     gtk_button_clicked(GTK_BUTTON(options[right]));
-    GtkWidget *saved = wait_for(student, "exam-save-status");
     deadline = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
-    while (strcmp(gtk_label_get_text(GTK_LABEL(saved)), "Đã lưu đáp án")) {
+    while (strcmp(gtk_label_get_text(GTK_LABEL(wait_for(student, "exam-save-status"))), "Đã lưu đáp án")) {
         assert(g_get_monotonic_time() < deadline);
         g_main_context_iteration(NULL, TRUE);
     }
     /* Đóng hẳn client, đăng nhập lại bằng mật khẩu và kiểm tra đề cùng đáp án đã lưu. */
+    char selected[20];
+    g_snprintf(selected, sizeof(selected), "exam-option-%d", right);
+    assert(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(wait_for(student, selected))));
+    prompt = wait_for(student, "exam-prompt");
     char *question = g_strdup(gtk_label_get_text(GTK_LABEL(prompt)));
     gtk_widget_destroy(student);
     g_usleep(500000);
@@ -153,8 +156,6 @@ int main(int argc, char **argv) {
     prompt = wait_for(student, "exam-prompt");
     assert(!strcmp(question, gtk_label_get_text(GTK_LABEL(prompt))));
     g_free(question);
-    char selected[20];
-    g_snprintf(selected, sizeof(selected), "exam-option-%d", right);
     assert(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(wait_for(student, selected))));
     gtk_button_clicked(GTK_BUTTON(wait_for(student, "exam-next")));
     GtkWidget *submit = wait_for(student, "exam-submit");
