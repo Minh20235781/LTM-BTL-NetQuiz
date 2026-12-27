@@ -24,7 +24,8 @@ typedef enum {
     DB_JOB_SUBMIT_PRACTICE = 11,/* Lưu kết quả luyện tập / auto-submit vào exam_results và lấy giải thích */
     DB_JOB_VIEW_HISTORY = 12,   /* Lấy lịch sử điểm và bài nộp của người dùng */
     DB_JOB_ROOM = 13,
-    DB_JOB_EXAM = 14
+    DB_JOB_EXAM = 14,
+    DB_JOB_DASHBOARD = 15
 } DbJobType;
 
 /* Công việc đẩy vào hàng đợi để luồng DB xử lý; mang kèm client_fd + generation để đối chiếu khi trả kết quả. */
@@ -41,6 +42,7 @@ typedef struct {
     size_t payload_len;
     char room_user_id[37];
     UserRole room_role;
+    int online_sessions;
     RoomAudit audit;
     long exam_room;
     char exam_token[33];

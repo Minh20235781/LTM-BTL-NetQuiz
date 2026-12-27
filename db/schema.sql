@@ -18,7 +18,8 @@ CREATE TABLE public.users (
 );
 CREATE TABLE public.subjects (
     code text PRIMARY KEY,
-    name text NOT NULL
+    name text NOT NULL,
+    hidden boolean NOT NULL DEFAULT false
 );
 CREATE TABLE public.questions (
     id bigserial PRIMARY KEY,

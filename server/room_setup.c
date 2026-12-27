@@ -67,7 +67,7 @@ RoomSetupStatus room_setup_create(PGconn *conn, const char *teacher_id,
         "        count(*) FILTER (WHERE difficulty = 2) AS medium,"
         "        count(*) FILTER (WHERE difficulty = 3) AS hard"
         " FROM public.questions WHERE subject_code = $3 AND usage_type = 'EXAM' AND status = 'APPROVED'"
-        "), subject AS (SELECT code FROM public.subjects WHERE code = $3), created AS ("
+        "), subject AS (SELECT code FROM public.subjects WHERE code = $3 AND NOT hidden), created AS ("
         " INSERT INTO public.exam_rooms"
         " (room_code, name, subject_code, num_questions, duration_min, easy_count, med_count, hard_count,"
         "  status, created_by)"

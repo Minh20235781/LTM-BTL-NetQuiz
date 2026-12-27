@@ -75,3 +75,26 @@ gboolean ui_username_valid(const char *username) {
     size_t length = strlen(username);
     return length >= 3 && length <= 32 && strspn(username, allowed) == length;
 }
+
+GtkWidget *ui_button(GtkWidget *box, const char *label, GCallback action, gpointer data) {
+    GtkWidget *button = gtk_button_new_with_label(label);
+    g_signal_connect(button, "clicked", action, data);
+    gtk_box_pack_start(GTK_BOX(box), button, FALSE, FALSE, 0);
+    return button;
+}
+
+GtkEntry *ui_filter(GtkWidget *box, const char *hint, int width) {
+    GtkWidget *entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), hint);
+    gtk_widget_set_tooltip_text(entry, hint);
+    gtk_entry_set_width_chars(GTK_ENTRY(entry), width);
+    gtk_entry_set_max_length(GTK_ENTRY(entry), 100);
+    gtk_box_pack_start(GTK_BOX(box), entry, TRUE, TRUE, 0);
+    return GTK_ENTRY(entry);
+}
+
+void ui_clear_box(GtkWidget *box) {
+    GList *children = gtk_container_get_children(GTK_CONTAINER(box));
+    for (GList *it = children; it; it = it->next) gtk_widget_destroy(it->data);
+    g_list_free(children);
+}
