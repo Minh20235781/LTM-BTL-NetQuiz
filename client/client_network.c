@@ -266,14 +266,18 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
             action = NULL;
     }
     /* A queued dashboard read must never run on a subsequent login's socket. */
-    if (req_opcode != REQ_LOGIN && req_opcode != REQ_REGISTER && req_opcode != REQ_RECONNECT &&
+    if (req_opcode != REQ_LOGIN && req_opcode != REQ_REGISTER &&
         (!field_count || strcmp(fields[0], sess->token))) {
         pthread_mutex_unlock(&sess->io_lock);
         free(req_buf);
         return -1;
     }
+    if (req_opcode == REQ_RECONNECT && sess->sockfd >= 0) {
+        close(sess->sockfd);
+        sess->sockfd = -1;
+    }
     if (sess->sockfd < 0) {
-        /* Phiên đã xác thực gắn với socket cũ. Chỉ đăng nhập hoặc đăng ký mới mở socket khác. */
+        /* Chỉ đăng nhập, đăng ký hoặc khôi phục phiên mới mở socket khác. */
         if (req_opcode != REQ_LOGIN && req_opcode != REQ_REGISTER && req_opcode != REQ_RECONNECT) {
             pthread_mutex_unlock(&sess->io_lock);
             free(req_buf);
@@ -304,6 +308,12 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
         return -1;
     }
     out_payload[hdr.payload_len] = '\0';
+    /* Socket mới chỉ được xác thực khi máy chủ chấp nhận khôi phục phiên. */
+    if (req_opcode == REQ_RECONNECT &&
+        (hdr.opcode != RES_RECONNECT || strncmp(out_payload, "0|", 2) != 0)) {
+        close(sess->sockfd);
+        sess->sockfd = -1;
+    }
     char created[24] = {0};
     if (req_opcode == REQ_CREATE_ROOM && hdr.opcode == RES_CREATE_ROOM) {
         size_t n = strspn(out_payload, "0123456789");

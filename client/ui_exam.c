@@ -4,7 +4,6 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 /* Difficulty 0 belongs to the official preview. Levels 1–3 belong to practice. */
 static const ExamQuestion questions[] = {
@@ -73,7 +72,7 @@ typedef struct {
     GtkWidget *live_status;
     gint refs;
     gboolean closed;
-    gboolean reconnecting;
+    gboolean reconnecting, session_expired;
     gboolean submitting;
     gint64 last_ping_at;
     gint64 last_retry_at;
@@ -291,6 +290,7 @@ static gboolean finish_exam_net_job(gpointer data) {
                     ui->remaining = srv_rem;
                     ui->deadline = g_get_monotonic_time() + (gint64)srv_rem * G_TIME_SPAN_SECOND;
                     ui->paused = FALSE;
+                    ui->last_ping_at = g_get_monotonic_time();
                     if (ui->warning) gtk_widget_hide(ui->warning);
                     if (ui->reconnect_btn) gtk_widget_hide(ui->reconnect_btn);
                     if (ui->live_status) gtk_label_set_text(GTK_LABEL(ui->live_status), "Đã kết nối lại thành công.");
@@ -301,8 +301,12 @@ static gboolean finish_exam_net_job(gpointer data) {
                     show_question(ui);
                     return G_SOURCE_REMOVE;
                 }
-                if (ui->live_status)
-                    gtk_label_set_text(GTK_LABEL(ui->live_status), "Phiên đã hết hạn ân hạn hoặc quá số lần mất kết nối.");
+                if (!g_strcmp0(f[1], "SESSION_EXPIRED")) {
+                    ui->session_expired = TRUE;
+                    gtk_widget_hide(ui->reconnect_btn);
+                    gtk_label_set_text(GTK_LABEL(ui->warning), "Phiên luyện tập đã hết hạn.");
+                    gtk_label_set_text(GTK_LABEL(ui->live_status), "Vui lòng đăng xuất và đăng nhập lại.");
+                }
             }
         }
         return G_SOURCE_REMOVE;
@@ -344,18 +348,6 @@ static void *exam_net_worker(void *data) {
     const char *f[4];
     for (size_t i = 0; i < job->field_count; ++i) f[i] = job->fields[i];
     job->res_payload = g_malloc0(MAX_PAYLOAD_SIZE + 1);
-    if (job->opcode == REQ_RECONNECT) {
-        /* Đóng socket cũ trước khi thử nối TCP mới + REQ_RECONNECT. */
-        int old_fd = job->ui->session->sockfd;
-        if (old_fd >= 0) {
-            pthread_mutex_lock(&job->ui->session->io_lock);
-            if (job->ui->session->sockfd >= 0) {
-                close(job->ui->session->sockfd);
-                job->ui->session->sockfd = -1;
-            }
-            pthread_mutex_unlock(&job->ui->session->io_lock);
-        }
-    }
     job->net_rc = client_session_request(job->ui->session, job->opcode, f, job->field_count,
                                          &job->res_opcode, job->res_payload,
                                          MAX_PAYLOAD_SIZE + 1, &job->res_len);
@@ -391,7 +383,7 @@ static void build_answers_csv(const ExamUi *ui, char *out, size_t cap) {
 static void on_live_reconnect_clicked(GtkButton *button, gpointer data) {
     (void)button;
     ExamUi *ui = data;
-    if (!ui->session || !ui->paused || ui->reconnecting || ui->submitted) return;
+    if (!ui->session || !ui->paused || ui->reconnecting || ui->submitted || ui->session_expired) return;
     ui->reconnecting = TRUE;
     if (ui->reconnect_btn) gtk_widget_set_sensitive(ui->reconnect_btn, FALSE);
     if (ui->live_status) gtk_label_set_text(GTK_LABEL(ui->live_status), "Đang kết nối lại máy chủ...");
@@ -539,12 +531,16 @@ static gboolean update_remaining(ExamUi *ui, gint64 now) {
 
 static gboolean tick_exam(gpointer data) {
     ExamUi *ui = data;
+    if (ui->session_expired) {
+        ui->timer = 0;
+        return G_SOURCE_REMOVE;
+    }
     if (ui->link && ui->paused) return G_SOURCE_CONTINUE;
     gint64 now = g_get_monotonic_time();
     if (ui->session && !ui->submitted) {
         if (!ui->paused && now - ui->last_ping_at >= 10 * G_TIME_SPAN_SECOND) {
             ui->last_ping_at = now;
-            const char *pf[1] = {"hb"};
+            const char *pf[1] = {ui->session->token};
             submit_exam_net_job(ui, REQ_PING, pf, 1);
         } else if (ui->paused && !ui->reconnecting &&
                    now - ui->last_retry_at >= 3 * G_TIME_SPAN_SECOND) {
