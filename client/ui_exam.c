@@ -291,6 +291,9 @@ static gboolean finish_exam_net_job(gpointer data) {
                     if (ui->warning) gtk_widget_hide(ui->warning);
                     if (ui->reconnect_btn) gtk_widget_hide(ui->reconnect_btn);
                     if (ui->live_status) gtk_label_set_text(GTK_LABEL(ui->live_status), "Đã kết nối lại thành công.");
+                    char rdetail[64];
+                    snprintf(rdetail, sizeof(rdetail), "remaining=%us", srv_rem);
+                    client_log("EXAM_RESUME", "OK", rdetail);
                     update_clock(ui);
                     show_question(ui);
                     return G_SOURCE_REMOVE;
@@ -304,12 +307,16 @@ static gboolean finish_exam_net_job(gpointer data) {
 
     if (job->net_rc != 0) {
         if (job->opcode == REQ_SUBMIT_EXAM) ui->submitting = FALSE;
+        char fdetail[64];
+        snprintf(fdetail, sizeof(fdetail), "remaining=%us", ui->remaining);
+        client_log("EXAM_PAUSED", "NET_LOST", fdetail);
         live_enter_paused(ui, "Mất kết nối tới máy chủ. Đồng hồ đã tạm dừng và đáp án được giữ.");
         return G_SOURCE_REMOVE;
     }
 
     if (job->res_opcode == NOTIFY_TIME_OUT) {
         ui->submitting = FALSE;
+        client_log("EXAM_TIMEOUT", "AUTO_SUBMIT", "Server notified timeout");
         live_show_submit_result(ui, "", 0);
         return G_SOURCE_REMOVE;
     }

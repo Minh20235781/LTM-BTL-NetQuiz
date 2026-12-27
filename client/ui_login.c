@@ -649,6 +649,9 @@ static gboolean finish_live_auth_job(gpointer data) {
             return G_SOURCE_REMOVE;
         }
         auth_status(form, "");
+        char nav_detail[96];
+        snprintf(nav_detail, sizeof(nav_detail), "user=%s role=%d", ui->client_sess->username, (int)ui->client_sess->role);
+        client_log("OPEN_DASHBOARD", "OK", nav_detail);
         show_live_session_with_logout(ui);
     } else if (!g_strcmp0(f[0], "2")) {
         gtk_entry_set_text(GTK_ENTRY(form->password), "");

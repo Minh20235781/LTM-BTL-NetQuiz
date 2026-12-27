@@ -1,6 +1,5 @@
 #include "client_network.h"
 #include "room_action.h"
-#include <time.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -10,7 +9,104 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
+
+static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct {
+    uint8_t opcode;
+    const char *name;
+} OpcodeLabel;
+
+static const OpcodeLabel k_opcode_labels[] = {
+    {REQ_REGISTER, "REGISTER"}, {RES_REGISTER, "REGISTER"},
+    {REQ_LOGIN, "LOGIN"}, {RES_LOGIN, "LOGIN"}, {REQ_LOGOUT, "LOGOUT"},
+    {REQ_RECONNECT, "RECONNECT"}, {RES_RECONNECT, "RECONNECT"},
+    {REQ_CHANGE_PWD, "CHANGE_PWD"}, {RES_CHANGE_PWD, "CHANGE_PWD"},
+    {REQ_CREATE_ROOM, "CREATE_ROOM"}, {RES_CREATE_ROOM, "CREATE_ROOM"},
+    {REQ_LIST_ROOMS, "LIST_ROOMS"}, {RES_LIST_ROOMS, "LIST_ROOMS"},
+    {REQ_JOIN_ROOM, "JOIN_ROOM"}, {RES_JOIN_ROOM, "JOIN_ROOM"},
+    {REQ_START_ROOM, "START_ROOM"}, {NOTIFY_START_EXAM, "NOTIFY_START_EXAM"},
+    {ACK_EXAM_RCV, "ACK_EXAM_RCV"},
+    {REQ_ASSIGN_STUDENTS, "ASSIGN_STUDENTS"}, {RES_ASSIGN_STUDENTS, "ASSIGN_STUDENTS"},
+    {REQ_LIST_STUDENTS, "LIST_STUDENTS"}, {RES_LIST_STUDENTS, "LIST_STUDENTS"},
+    {REQ_UPDATE_ANS, "UPDATE_ANS"}, {RES_UPDATE_ANS, "UPDATE_ANS"},
+    {REQ_SUBMIT_EXAM, "SUBMIT_EXAM"}, {RES_SUBMIT_EXAM, "SUBMIT_EXAM"},
+    {NOTIFY_TIME_OUT, "NOTIFY_TIME_OUT"},
+    {REQ_PRACTICE, "PRACTICE"}, {RES_PRACTICE, "PRACTICE"},
+    {REQ_VIEW_RESULTS, "VIEW_RESULTS"}, {RES_VIEW_RESULTS, "VIEW_RESULTS"},
+    {REQ_VIEW_HISTORY, "VIEW_HISTORY"}, {RES_VIEW_HISTORY, "VIEW_HISTORY"},
+    {REQ_ADD_QUESTION, "ADD_QUESTION"}, {REQ_REVIEW_QUES, "REVIEW_QUES"},
+    {REQ_LIST_QUESTIONS, "LIST_QUESTIONS"}, {RES_LIST_QUESTIONS, "LIST_QUESTIONS"},
+    {REQ_SUBMIT_REVIEW, "SUBMIT_REVIEW"}, {REQ_EDIT_QUESTION, "EDIT_QUESTION"},
+    {REQ_LIST_SUBJECTS, "LIST_SUBJECTS"}, {RES_LIST_SUBJECTS, "LIST_SUBJECTS"},
+    {REQ_ADM_SAVE_SUBJECT, "ADM_SAVE_SUBJECT"}, {RES_SAVED, "SAVED"},
+    {REQ_PING, "PING"}, {RES_PONG, "PONG"},
+    {REQ_ADM_LIST_USERS, "ADM_LIST_USERS"}, {RES_ADM_LIST_USERS, "ADM_LIST_USERS"},
+    {REQ_ADM_CREATE_USER, "ADM_CREATE_USER"}, {RES_ADM_CREATE_USER, "ADM_CREATE_USER"},
+    {REQ_ADM_UPDATE_USER, "ADM_UPDATE_USER"}, {RES_ADM_UPDATE_USER, "ADM_UPDATE_USER"},
+    {REQ_ADM_RESET_PWD, "ADM_RESET_PWD"}, {RES_ADM_RESET_PWD, "ADM_RESET_PWD"},
+    {REQ_ADM_VIEW_LOGS, "ADM_VIEW_LOGS"}, {RES_ADM_VIEW_LOGS, "ADM_VIEW_LOGS"},
+    {REQ_ADM_STATS, "ADM_STATS"}, {RES_ADM_STATS, "ADM_STATS"},
+    {REQ_ADM_CLOSE_ROOM, "ADM_CLOSE_ROOM"}, {RES_ADM_CLOSE_ROOM, "ADM_CLOSE_ROOM"},
+    {REQ_ADM_KICK_SESSION, "ADM_KICK_SESSION"}, {RES_ADM_KICK_SESSION, "ADM_KICK_SESSION"},
+    {RES_ERROR, "ERROR"},
+};
+
+static const char *opcode_name(uint8_t op) {
+    for (size_t i = 0; i < sizeof(k_opcode_labels) / sizeof(k_opcode_labels[0]); ++i) {
+        if (k_opcode_labels[i].opcode == op) return k_opcode_labels[i].name;
+    }
+    return "UNKNOWN";
+}
+
+void client_log(const char *action, const char *result, const char *detail) {
+    char timestamp[32];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%S%z", &tm);
+    pthread_mutex_lock(&log_lock);
+    fprintf(stderr, "%s [CLIENT] [%s] %s %s\n",
+            timestamp, result ? result : "INFO",
+            action ? action : "EVENT", detail ? detail : "");
+    pthread_mutex_unlock(&log_lock);
+}
+
+static void summarize_reply(uint8_t res_op, const char *payload, size_t len,
+                            const char **out_status, char *detail, size_t cap) {
+    if (res_op == RES_ERROR) {
+        *out_status = "ERROR";
+        snprintf(detail, cap, "%.*s", (int)(len < 96 ? len : 96), payload ? payload : "");
+        return;
+    }
+    if (res_op == RES_PONG) {
+        *out_status = "OK";
+        snprintf(detail, cap, "%s", (len > 0 && len <= 24) ? payload : "PONG");
+        return;
+    }
+    if (len >= 9 && strncmp(payload, "SUBJECTS|", 9) == 0) {
+        *out_status = "OK";
+        snprintf(detail, cap, "SUBJECTS (%zu bytes)", len);
+        return;
+    }
+    if (len >= 2 && payload[0] == '0' && payload[1] == '|') {
+        *out_status = "OK";
+        snprintf(detail, cap, "%s (%zu bytes)", opcode_name(res_op), len);
+        return;
+    }
+    /* Lỗi nghiệp vụ: trích xuất trường mã lỗi thứ 2 (không log token hay dữ liệu nhạy cảm). */
+    const char *sep = payload ? strchr(payload, '|') : NULL;
+    *out_status = "FAIL";
+    if (sep && sep[1]) {
+        const char *end = strchr(sep + 1, '|');
+        size_t flen = end ? (size_t)(end - (sep + 1)) : strlen(sep + 1);
+        snprintf(detail, cap, "%.*s", (int)(flen < 96 ? flen : 96), sep + 1);
+    } else {
+        snprintf(detail, cap, "%zu bytes", len);
+    }
+}
 
 int client_connect_tcp(const char *ipv4, unsigned short port, int timeout_sec) {
     if (!ipv4 || port == 0 || timeout_sec <= 0) return -1;
@@ -38,6 +134,9 @@ int client_connect_tcp(const char *ipv4, unsigned short port, int timeout_sec) {
     struct timeval timeout = {timeout_sec, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    char detail[96];
+    snprintf(detail, sizeof(detail), "%s:%u", ipv4, port);
+    client_log("CONNECT", "OK", detail);
     return fd;
 }
 
@@ -50,8 +149,11 @@ int client_recv_frame(int fd, PacketHeader *header, void *payload_buf, size_t ca
 }
 
 int client_ping(const char *ipv4, unsigned short port, char *message, size_t capacity) {
+    char detail[96];
+    snprintf(detail, sizeof(detail), "%s:%u", ipv4 ? ipv4 : "", port);
     int fd = client_connect_tcp(ipv4, port, 5);
     if (fd < 0) {
+        client_log("PING", "FAIL", detail);
         snprintf(message, capacity, "Connection/protocol failed. Check IPv4, port and server.");
         return -1;
     }
@@ -63,9 +165,11 @@ int client_ping(const char *ipv4, unsigned short port, char *message, size_t cap
         client_recv_frame(fd, &h, reply, sizeof(reply)) == 1 &&
         h.opcode == RES_PONG && h.seq_id == 1 &&
         h.payload_len == sizeof(reply) && !memcmp(reply, payload, sizeof(reply))) {
+        client_log("PING", "OK", detail);
         snprintf(message, capacity, "TCP connection and 16-byte framing: OK");
         rc = 0;
     } else {
+        client_log("PING", "FAIL", detail);
         snprintf(message, capacity, "Connection/protocol failed. Check IPv4, port and server.");
     }
     close(fd);
@@ -84,6 +188,9 @@ void client_session_init(ClientSession *sess, const char *host, unsigned short p
 void client_session_disconnect(ClientSession *sess) {
     if (!sess) return;
     pthread_mutex_lock(&sess->io_lock);
+    int had_sock = sess->sockfd >= 0;
+    char uname[33];
+    snprintf(uname, sizeof(uname), "%s", sess->username[0] ? sess->username : "-");
     if (sess->sockfd >= 0) {
         close(sess->sockfd);
         sess->sockfd = -1;
@@ -92,6 +199,11 @@ void client_session_disconnect(ClientSession *sess) {
     sess->role = ROLE_NONE;
     sess->must_change_pwd = 0;
     pthread_mutex_unlock(&sess->io_lock);
+    if (had_sock) {
+        char detail[64];
+        snprintf(detail, sizeof(detail), "user=%s", uname);
+        client_log("DISCONNECT", "OK", detail);
+    }
 }
 
 const char *client_error_status(const char *code) {
@@ -133,6 +245,8 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
     }
 
     pthread_mutex_lock(&sess->io_lock);
+    char uname[33];
+    snprintf(uname, sizeof(uname), "%s", sess->username[0] ? sess->username : "(anon)");
     const char *action = room_action(req_opcode);
     const char *room = NULL;
     if (field_count > 1) {
@@ -147,6 +261,9 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
     if (sess->sockfd < 0) {
         sess->sockfd = client_connect_tcp(sess->host, sess->port, 5);
         if (sess->sockfd < 0) {
+            char err_detail[128];
+            snprintf(err_detail, sizeof(err_detail), "user=%s target=%s:%u", uname, sess->host, sess->port);
+            client_log(opcode_name(req_opcode), "CONNECT_FAIL", err_detail);
             pthread_mutex_unlock(&sess->io_lock);
             free(req_buf);
             return -1;
@@ -179,6 +296,13 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
     if (out_len) *out_len = hdr.payload_len;
     pthread_mutex_unlock(&sess->io_lock);
     free(req_buf);
+
+    const char *status = "OK";
+    char reply_detail[128] = {0};
+    char log_detail[220];
+    summarize_reply(hdr.opcode, out_payload, hdr.payload_len, &status, reply_detail, sizeof(reply_detail));
+    snprintf(log_detail, sizeof(log_detail), "user=%s seq=%u %s", uname, seq, reply_detail);
+    client_log(opcode_name(req_opcode), status, log_detail);
     return 0;
 }
 

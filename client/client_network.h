@@ -19,6 +19,9 @@ typedef struct {
     int must_change_pwd;
 } ClientSession;
 
+/* Ghi log an toàn đa luồng ra terminal (stderr) phía client kèm timestamp. */
+void client_log(const char *action, const char *result, const char *detail);
+
 /* Các hàm mạng dạng blocking dùng readn/writen; chỉ gọi trong Network Worker Thread, tuyệt đối không gọi trên GTK Main Loop. */
 int client_connect_tcp(const char *ipv4, unsigned short port, int timeout_sec);
 int client_send_frame(int fd, uint8_t opcode, uint32_t seq, const void *payload, size_t len);
