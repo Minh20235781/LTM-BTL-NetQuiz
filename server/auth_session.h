@@ -30,6 +30,7 @@ typedef struct {
     int duration_sec;
     int total_questions;
     struct ExamPaper *paper;
+    long left_room_id;       /* Xác nhận lại nếu mất phản hồi rời sảnh. */
     int pending;
     int saving;
     uint32_t submit_seq;

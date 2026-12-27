@@ -78,7 +78,8 @@ Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng �
 | `ACK_EXAM_RCV` | `token\|room_id\|tổng câu\|checksum` | `ACK_EXAM_RCV` với `0` |
 | `REQ_UPDATE_ANS` | `token\|room_id\|chỉ số câu\|A` | `RES_UPDATE_ANS` với `0` |
 | `REQ_SUBMIT_EXAM` | `token\|room_id` hoặc `token\|room_id\|chuỗi đáp án` | `RES_SUBMIT_EXAM` với `điểm\|số đúng\|tổng câu\|số giây làm bài` |
-| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` hoặc `0\|0\|LOBBY` khi đang ở sảnh |
+| `REQ_LEAVE_ROOM (1D)` | `token\|room_id` khi đang ở sảnh | `RES_LEAVE_ROOM (1E)` với `0`, giữ phân công và trả lại trạng thái ASSIGNED |
+| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` hoặc `0\|0\|LOBBY` khi đang ở sảnh, `0\|0\|LEFT` nếu đã rời sảnh nhưng mất phản hồi |
 | `REQ_ADM_CLOSE_ROOM` | `token\|room_id\|CLOSE` hoặc `token\|room_id\|CANCEL` | `RES_ADM_CLOSE_ROOM` với `0` |
 | `REQ_VIEW_HISTORY` | `token` hoặc `token, offset` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
 | `REQ_VIEW_RESULTS` | `token, room_id[, offset]` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |
@@ -116,3 +117,9 @@ Mỗi yêu cầu bắt đầu bằng token. Trong bảng dưới, các trường
 | 7E | Username cần ngắt | 7F và hai trường 0, OK hoặc 1, OFFLINE |
 
 Mỗi dòng câu hỏi gồm ID, 11 trường như khi soạn, trạng thái, ghi chú từ chối và username tác giả. Chỉ ADMIN xem được mọi câu. TEACHER nhận câu của mình và câu đã duyệt. Lệnh sửa hoặc duyệt sai trạng thái trả `RES_ERROR` với `INVALID_STATE`. Mã 55–59 là phần bổ sung của NetQuiz. Client và server cần cập nhật cùng nhau.
+
+### Duyệt hàng loạt và thông báo
+
+- ADMIN gửi `REQ_REVIEW_QUES` với `token|APPROVE_ALL`. Server duyệt các câu UNDER_REVIEW của tác giả khác trong một câu lệnh và trả số câu đã duyệt qua `RES_SAVED`.
+- Với `REQ_NOTIFICATIONS (80)`, gửi `token` để đọc hoặc `token|id` để đánh dấu các thông báo đến ID đó đã đọc. Server lấy người nhận từ phiên. `RES_NOTIFICATIONS (81)` trả tối đa 20 nhóm `id|thời gian|nội dung|số chưa đọc` theo thứ tự mới nhất trước.
+- Mật khẩu dài 8–128 ký tự Unicode. Danh sách tài khoản ADMIN chỉ trả trạng thái ACTIVE và LOCKED.

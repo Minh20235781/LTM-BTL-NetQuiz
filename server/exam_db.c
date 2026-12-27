@@ -356,6 +356,18 @@ void exam_db_run(PGconn *conn, const DbJob *job, DbResult *out) {
     out->exam_error = "DB_ERROR";
     if (!command(conn,"BEGIN")) return;
     switch (job->opcode) {
+    case REQ_LEAVE_ROOM: {
+        PGresult *left = PQexecParams(conn,
+            "WITH room AS (SELECT id FROM public.exam_rooms WHERE id=$1::bigint AND status='WAITING' FOR UPDATE)"
+            " UPDATE public.room_participants p SET join_status='ASSIGNED',joined_at=NULL"
+            " FROM room WHERE p.room_id=room.id AND p.user_id=$2::uuid AND p.join_status='JOINED' RETURNING p.user_id",
+            2,NULL,args,NULL,NULL,0);
+        int n = rows(left);
+        PQclear(left);
+        out->exam_error = n == 1 ? NULL : n < 0 ? "DB_ERROR" : "INVALID_STATE";
+        snprintf(out->audit_detail,sizeof(out->audit_detail),"state=WAITING participant=ASSIGNED");
+        break;
+    }
     case REQ_JOIN_ROOM:
         out->exam_error = join_room(conn,args,out);
         snprintf(out->audit_detail,sizeof(out->audit_detail),"state=WAITING participant=JOINED");

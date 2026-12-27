@@ -24,7 +24,7 @@ make -j2
 
 Nếu máy chủ đã có `.env` kết nối Supabase, tiếp tục bước 3. Nếu chưa có, chạy `cp .env.example .env` rồi điền chuỗi kết nối PostgreSQL của dự án vào `DATABASE_URL` với `sslmode=require`. Giữ `.env` trên máy chủ và đặt quyền bằng `chmod 600 .env`.
 
-**Database đã chạy bản trước** cần chạy [002_subject_visibility.sql](db/migrations/002_subject_visibility.sql) trong SQL Editor để thêm cột `subjects.hidden` trước khi dùng bản mới. Dùng lại dữ liệu hiện tại. Chỉ khi tạo cơ sở dữ liệu mới, chạy lần lượt `db/schema.sql` và `db/seed.sql` trong SQL Editor của Supabase.
+**Database đã chạy bản trước** cần chạy [003_notifications.sql](db/migrations/003_notifications.sql) trong SQL Editor để thêm thông báo. Nếu thiếu cột `subjects.hidden`, chạy [002_subject_visibility.sql](db/migrations/002_subject_visibility.sql) trước. Dùng lại dữ liệu hiện tại. Chỉ khi tạo cơ sở dữ liệu mới, chạy lần lượt `db/schema.sql` và `db/seed.sql` trong SQL Editor của Supabase.
 
 **3. Khởi động server**
 
@@ -444,7 +444,7 @@ Server liên kết `libpq`, OpenSSL, pthread và libm; client liên kết GTK3, 
 ### 10.2. Khởi tạo Supabase và cấu hình server
 
 1. Tạo project Supabase.
-2. Trong SQL Editor của project trống, chạy `db/schema.sql` một lần, sau đó `db/seed.sql`. Seed chỉ thêm môn, không tạo tài khoản/mật khẩu mặc định. Fixture tùy chọn cần một TEACHER và một ADMIN, tạo 60 câu chia EXAM/PRACTICE. Nếu đã có schema cũ, xem hướng dẫn migration tại `docs/development.md`, không chạy đè schema khởi tạo.
+2. Trong SQL Editor của project trống, chạy `db/schema.sql` một lần, sau đó `db/seed.sql`. Seed chỉ thêm môn, không tạo tài khoản/mật khẩu mặc định. Fixture tùy chọn cần một TEACHER và một ADMIN, tạo 120 câu cho IT4062 và IT3080, mỗi môn có 30 câu EXAM và 30 câu PRACTICE. Nếu đã có schema cũ, xem hướng dẫn migration tại `docs/development.md`, không chạy đè schema khởi tạo.
 3. Lấy chuỗi kết nối PostgreSQL trực tiếp hoặc pooler **session mode** (theo đặc tả: cổng 5432), kèm `sslmode=require`.
 4. Đặt chuỗi kết nối trên máy chủ qua biến môi trường:
 

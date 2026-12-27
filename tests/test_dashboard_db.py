@@ -35,6 +35,10 @@ def main():
                 return sock, result[1]
 
             admin, admin2, teacher, other, student = map(account, names)
+            sql(f"UPDATE users SET status='PENDING' WHERE username='{names[3]}'")
+            accounts = unpack_fields(request(admin[0], 0x70, 0x71, admin[1], "ALL", "ALL", prefix, 50, 0))
+            assert names[3] not in accounts and accounts[1:3] == ["4", "4"]
+            sql(f"UPDATE users SET status='ACTIVE' WHERE username='{names[3]}'")
 
             def call(user, op, reply, *fields):
                 sock, token = user
@@ -94,6 +98,21 @@ def main():
             assert questions(admin, "UNDER_REVIEW")[0] == "5"
             assert questions(other, "UNDER_REVIEW") == ["0"]
             assert sql(f"SELECT count(*) FROM questions WHERE subject_code='{prefix}' AND status='UNDER_REVIEW'") == "50"
+            assert call(teacher, 0x51, 0xff, "APPROVE_ALL") == b"PERMISSION_DENIED"
+            assert call(admin, 0x51, 0x59, "APPROVE_ALL") == b"50"
+            assert call(admin, 0x51, 0x59, "APPROVE_ALL") == b"0"
+            assert questions(teacher, "DRAFT")[0] == "5"
+            inbox = unpack_fields(call(teacher, 0x80, 0x81))
+            assert "Đã phê duyệt" in inbox[2] and int(inbox[3]) >= 50
+            assert unpack_fields(call(student, 0x80, 0x81, inbox[0]))[3] == "0"
+            assert unpack_fields(call(teacher, 0x80, 0x81))[3] == inbox[3]
+            assert request(student[0], 0x80, 0xff, teacher[1]) == b"PERMISSION_DENIED"
+            assert call(student, 0x80, 0xff, "not-an-id") == b"INVALID_PAYLOAD"
+            sql(f"INSERT INTO notifications(recipient,message) SELECT id,'New' FROM users WHERE username='{names[2]}'")
+            after = unpack_fields(call(teacher, 0x80, 0x81, inbox[0]))
+            assert after[2:4] == ["New", "1"]
+            assert unpack_fields(call(teacher, 0x80, 0x81, after[0]))[3] == "0"
+            assert "chờ duyệt" in unpack_fields(call(admin, 0x80, 0x81))[2]
             stats = unpack_fields(call(admin, 0x7a, 0x7b))
             assert len(stats) == 7 and int(stats[3]) == 5
             for _ in range(20):
@@ -115,8 +134,17 @@ def main():
             assert call(admin, 0x7e, 0x7f, names[4]) == b"0|OK"
             assert student[0].recv(1) == b""
             assert call(admin, 0x7e, 0x7f, names[4]) == b"1|OFFLINE"
+            student = account(names[4])
+            for _ in range(20):
+                inbox = unpack_fields(call(student, 0x80, 0x81))
+                if "ngắt phiên" in inbox[2]:
+                    break
+                time.sleep(0.05)
+            assert "ngắt phiên" in inbox[2]
             print("Dashboard passed: roles, subjects, drafts, concurrent review, filters, logs, stats and history.")
         if "--gtk" in sys.argv:
+            sql(f"UPDATE users SET status='LOCKED' WHERE username='{names[2]}'")
+            sql(f"UPDATE users SET status='ACTIVE' WHERE username='{names[2]}'")
             with server(url) as port:
                 subprocess.run(["xvfb-run", "-a", "build/test_exam_gtk", str(port),
                                 names[2], names[0], password, prefix], check=True, timeout=45)

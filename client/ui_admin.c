@@ -371,7 +371,6 @@ static const char *role_label_from_code(const char *role_code, int *out_group) {
 
 static const char *status_label_from_code(const char *status_code) {
     if (!g_strcmp0(status_code, "LOCKED")) return "Đã khóa";
-    if (!g_strcmp0(status_code, "PENDING")) return "Chờ duyệt";
     return "Hoạt động";
 }
 
@@ -550,7 +549,7 @@ static GtkEntry *admin_temporary_password(UiForm *form) {
 }
 
 static gboolean admin_password_valid(GtkEntry *password) {
-    size_t size = strlen(gtk_entry_get_text(password));
+    glong size = g_utf8_strlen(gtk_entry_get_text(password), -1);
     return size >= 8 && size <= 128;
 }
 
@@ -569,7 +568,7 @@ static void add_preview_user(GtkWidget *parent, AdminActions *ui) {
         gboolean valid = ui_username_valid(login) && *display_name && admin_password_valid(password);
         if (!valid || has_account(ui->store, login)) {
             gtk_label_set_text(form.status, valid ? "Tên đăng nhập đã tồn tại." :
-                "Nhập tên đăng nhập hợp lệ, họ tên và mật khẩu tạm dài 8–128 byte.");
+                "Nhập tên đăng nhập hợp lệ, họ tên và mật khẩu tạm dài 8–128 ký tự.");
             g_free(display_name);
             continue;
         }
@@ -613,7 +612,7 @@ static gboolean reset_preview_password(GtkWidget *parent) {
             accepted = TRUE;
             break;
         }
-        gtk_label_set_text(form.status, "Mật khẩu tạm phải dài 8–128 byte.");
+        gtk_label_set_text(form.status, "Mật khẩu tạm phải dài 8–128 ký tự.");
     }
     gtk_widget_destroy(form.dialog);
     return accepted;
@@ -736,7 +735,7 @@ static void on_admin_action(GtkButton *button, gpointer data) {
             GtkComboBoxText *role = ui_form_combo(&form, "Vai trò", roles, G_N_ELEMENTS(roles));
             gtk_combo_box_set_active(GTK_COMBO_BOX(role), 1); /* Mặc định chọn Giảng viên */
             GtkEntry *password = admin_temporary_password(&form);
-            gtk_label_set_text(form.status, "Mật khẩu tạm phải dài 8–128 byte và đổi ở lần đăng nhập đầu.");
+            gtk_label_set_text(form.status, "Mật khẩu tạm phải dài 8–128 ký tự và đổi ở lần đăng nhập đầu.");
             gtk_widget_show_all(gtk_dialog_get_content_area(GTK_DIALOG(form.dialog)));
             while (gtk_dialog_run(GTK_DIALOG(form.dialog)) == GTK_RESPONSE_ACCEPT) {
                 const char *login = gtk_entry_get_text(username);
@@ -744,7 +743,7 @@ static void on_admin_action(GtkButton *button, gpointer data) {
                 g_strstrip(display_name);
                 if (!ui_username_valid(login) || !*display_name || !admin_password_valid(password)) {
                     gtk_label_set_text(form.status,
-                        "Nhập tên đăng nhập hợp lệ (3–32 ký tự), họ tên và mật khẩu tạm 8–128 byte.");
+                        "Nhập tên đăng nhập hợp lệ (3–32 ký tự), họ tên và mật khẩu tạm 8–128 ký tự.");
                     g_free(display_name);
                     continue;
                 }
@@ -804,7 +803,7 @@ static void on_admin_action(GtkButton *button, gpointer data) {
                     g_free(msg);
                     break;
                 }
-                gtk_label_set_text(form.status, "Mật khẩu tạm phải dài 8–128 byte.");
+                gtk_label_set_text(form.status, "Mật khẩu tạm phải dài 8–128 ký tự.");
             }
             gtk_widget_destroy(form.dialog);
         } else if (action == KICK_SESSION) {
@@ -921,7 +920,6 @@ static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard 
         GtkComboBoxText *status = GTK_COMBO_BOX_TEXT(ui->status);
         gtk_combo_box_text_append(status, "ALL", "Tất cả trạng thái");
         gtk_combo_box_text_append(status, "ACTIVE", "Hoạt động");
-        gtk_combo_box_text_append(status, "PENDING", "Chờ duyệt");
         gtk_combo_box_text_append(status, "LOCKED", "Đã khóa");
         gtk_combo_box_set_active(ui->status, 0);
         gtk_container_add(GTK_CONTAINER(filters), GTK_WIDGET(status));

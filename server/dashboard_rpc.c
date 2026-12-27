@@ -34,6 +34,23 @@ static void load_logs(PGconn *conn, DbResult *out, const char **args, size_t cou
     PQclear(rows);
 }
 
+static void notifications(PGconn *conn, const DbJob *job, DbResult *out, const char **args, size_t count) {
+    if (count > 1 || (count && !digits(args[0], 19))) {
+        rpc_error(out, "INVALID_PAYLOAD");
+        return;
+    }
+    const char *params[] = {job->room_user_id, count ? args[0] : "0"};
+    PGresult *rows = PQexecParams(conn,
+        "WITH seen AS (UPDATE public.notifications SET read_at=now()"
+        " WHERE recipient=$1::uuid AND id<=$2::bigint AND read_at IS NULL RETURNING id)"
+        " SELECT id, to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','DD/MM HH24:MI'), message,"
+        " count(*) FILTER (WHERE read_at IS NULL AND id>$2::bigint) OVER ()"
+        " FROM public.notifications WHERE recipient=$1::uuid ORDER BY id DESC LIMIT 20",
+        2, NULL, params, NULL, NULL, 0);
+    rpc_rows(out, RES_NOTIFICATIONS, rows);
+    PQclear(rows);
+}
+
 static void load_stats(PGconn *conn, const DbJob *job, DbResult *out) {
     char online[16];
     snprintf(online, sizeof(online), "%d", job->online_sessions);
@@ -61,6 +78,9 @@ void dashboard_rpc_run(PGconn *conn, const DbJob *job, DbResult *out) {
     }
     if (!job->payload_len) count = 0;
     switch (job->opcode) {
+    case REQ_NOTIFICATIONS:
+        notifications(conn, job, out, args, count);
+        break;
     case REQ_ADM_VIEW_LOGS:
         load_logs(conn, out, args, count);
         break;

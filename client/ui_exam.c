@@ -217,7 +217,9 @@ static void live_show_submit_result(ExamUi *ui, const char *payload, size_t len)
         gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label("Kết quả bài luyện tập", "page-title"), FALSE, FALSE, 0);
         char *score = g_strdup_printf("%s/10  ·  Đúng %s/%s câu  ·  Thời gian %s giây",
                                       f[1], f[2], f[3], f[4]);
-        gtk_box_pack_start(GTK_BOX(card), ui_dashboard_label(score, "stat-value"), FALSE, FALSE, 0);
+        GtkWidget *score_label = ui_dashboard_label(score, "stat-value");
+        gtk_widget_set_name(score_label, "exam-score");
+        gtk_box_pack_start(GTK_BOX(card), score_label, FALSE, FALSE, 0);
         g_free(score);
         if (ui->on_back) {
             GtkWidget *back = gtk_button_new_with_label("Về dashboard");

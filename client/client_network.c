@@ -26,6 +26,8 @@ static const OpcodeLabel k_opcode_labels[] = {
     {REQ_CHANGE_PWD, "CHANGE_PWD"}, {RES_CHANGE_PWD, "CHANGE_PWD"},
     {REQ_CREATE_ROOM, "CREATE_ROOM"}, {RES_CREATE_ROOM, "CREATE_ROOM"},
     {REQ_LIST_ROOMS, "LIST_ROOMS"}, {RES_LIST_ROOMS, "LIST_ROOMS"},
+    {REQ_LEAVE_ROOM, "LEAVE_ROOM"}, {RES_LEAVE_ROOM, "LEAVE_ROOM"},
+    {REQ_NOTIFICATIONS, "NOTIFICATIONS"}, {RES_NOTIFICATIONS, "NOTIFICATIONS"},
     {REQ_JOIN_ROOM, "JOIN_ROOM"}, {RES_JOIN_ROOM, "JOIN_ROOM"},
     {REQ_START_ROOM, "START_ROOM"}, {NOTIFY_START_EXAM, "NOTIFY_START_EXAM"},
     {ACK_EXAM_RCV, "ACK_EXAM_RCV"},
@@ -78,7 +80,7 @@ static void summarize_reply(uint8_t res_op, const char *payload, size_t len,
                             const char **out_status, char *detail, size_t cap) {
     if (res_op == RES_ERROR) {
         *out_status = "ERROR";
-        snprintf(detail, cap, "%.*s", (int)(len < 96 ? len : 96), payload ? payload : "");
+        snprintf(detail, cap, "%s", client_error_status(payload));
         return;
     }
     if (res_op == RES_PONG) {
@@ -86,26 +88,15 @@ static void summarize_reply(uint8_t res_op, const char *payload, size_t len,
         snprintf(detail, cap, "%s", (len > 0 && len <= 24) ? payload : "PONG");
         return;
     }
-    if (len >= 9 && strncmp(payload, "SUBJECTS|", 9) == 0) {
-        *out_status = "OK";
-        snprintf(detail, cap, "SUBJECTS (%zu bytes)", len);
-        return;
-    }
-    if (len >= 2 && payload[0] == '0' && payload[1] == '|') {
-        *out_status = "OK";
-        snprintf(detail, cap, "%s (%zu bytes)", opcode_name(res_op), len);
-        return;
-    }
-    /* Lỗi nghiệp vụ: trích xuất trường mã lỗi thứ 2 (không log token hay dữ liệu nhạy cảm). */
-    const char *sep = payload ? strchr(payload, '|') : NULL;
-    *out_status = "FAIL";
-    if (sep && sep[1]) {
-        const char *end = strchr(sep + 1, '|');
-        size_t flen = end ? (size_t)(end - (sep + 1)) : strlen(sep + 1);
-        snprintf(detail, cap, "%.*s", (int)(flen < 96 ? flen : 96), sep + 1);
-    } else {
-        snprintf(detail, cap, "%zu bytes", len);
-    }
+    /* Các phản hồi dạng danh sách, ID và điểm không có trường trạng thái đầu. */
+    int has_status = res_op == RES_UPDATE_ANS || res_op == RES_ADM_KICK_SESSION ||
+        res_op == RES_LOGIN || res_op == RES_REGISTER || res_op == RES_CHANGE_PWD ||
+        res_op == RES_ADM_CREATE_USER || res_op == RES_ADM_UPDATE_USER ||
+        res_op == RES_ADM_RESET_PWD || res_op == RES_VIEW_HISTORY || res_op == RES_RECONNECT ||
+        (res_op == RES_PRACTICE && strncmp(payload, "SUBJECTS|", 9));
+    *out_status = has_status && (!len || payload[0] != '0' || (len > 1 && payload[1] != '|'))
+        ? "FAIL" : "OK";
+    snprintf(detail, cap, "%s (%zu bytes)", opcode_name(res_op), len);
 }
 
 int client_connect_tcp(const char *ipv4, unsigned short port, int timeout_sec) {
@@ -258,6 +249,11 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
         if (!strcmp(fields[1], "0") && (req_opcode == REQ_UPDATE_ANS || req_opcode == REQ_SUBMIT_EXAM))
             action = NULL;
     }
+    if (req_opcode == REQ_NOTIFICATIONS && (!field_count || strcmp(fields[0], sess->token))) {
+        pthread_mutex_unlock(&sess->io_lock);
+        free(req_buf);
+        return -1;
+    }
     if (sess->sockfd < 0) {
         /* Phiên đã xác thực gắn với socket cũ. Chỉ đăng nhập hoặc đăng ký mới mở socket khác. */
         if (req_opcode != REQ_LOGIN && req_opcode != REQ_REGISTER && req_opcode != REQ_RECONNECT) {
@@ -296,12 +292,12 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
         if (n < sizeof(created)) memcpy(created, out_payload, n);
         room = created;
     }
-    client_room_log(sess->role, sess->username, action, seq, room,
-                    hdr.opcode == RES_ERROR ? client_error_status(out_payload) : "OK");
+
     *out_opcode = hdr.opcode;
     if (out_len) *out_len = hdr.payload_len;
     pthread_mutex_unlock(&sess->io_lock);
     free(req_buf);
+    if (req_opcode == REQ_NOTIFICATIONS) return 0;
 
     const char *status = "OK";
     char reply_detail[128] = {0};

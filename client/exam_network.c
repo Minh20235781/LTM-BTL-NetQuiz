@@ -107,10 +107,22 @@ static int exchange(ExamLink *link, uint8_t request, uint8_t expected,
         return -1;
     }
     PacketHeader h;
+    g_autofree char *start_paper = NULL;
     while (!receive_frame(link, &h, data)) {
+        if (request == REQ_LEAVE_ROOM && h.seq_id == 0 && h.opcode == NOTIFY_START_EXAM) {
+            /* Đề có thể đến trước phản hồi từ chối rời phòng. Đọc xong phản hồi rồi mới ACK. */
+            if (start_paper || memchr(data, 0, h.payload_len)) return -2;
+            start_paper = g_strndup(data, h.payload_len);
+            continue;
+        }
         if (h.seq_id == link->seq && (h.opcode == expected || h.opcode == RES_ERROR)) {
             client_room_log(ROLE_STUDENT, link->username, action, link->seq, link->room,
                             h.opcode == RES_ERROR ? client_error_status(data) : "OK");
+            if (start_paper) {
+                if (h.opcode != RES_ERROR) return -2;
+                strcpy(data, start_paper);
+                return 5;
+            }
             return h.opcode == RES_ERROR;
         }
         if (h.seq_id == 0 && h.opcode == NOTIFY_TIME_OUT) {
@@ -167,7 +179,7 @@ static int accept_paper(ExamLink *link, char *data, size_t length, gboolean resu
     return 0;
 }
 
-static int reconnect(ExamLink *link, char *data) {
+static int reconnect(ExamLink *link, char *data, gboolean leaving) {
     post(link, EXAM_PAUSED, "Mất kết nối. Đang khôi phục phiên thi…");
     gint64 limit = g_get_monotonic_time() + SESSION_TTL_SEC * G_TIME_SPAN_SECOND;
     while (!g_atomic_int_get(&link->stop) && g_get_monotonic_time() < limit) {
@@ -175,12 +187,14 @@ static int reconnect(ExamLink *link, char *data) {
         link->fd = client_connect_tcp(link->host, link->port, 5);
         if (link->fd >= 0) {
             int rc = exchange(link, REQ_RECONNECT, RES_RECONNECT, NULL, NULL, data);
+            if (!rc && leaving && !strcmp(data, "0|0|LEFT")) return 4;
             if (!rc && !strcmp(data, "0|0|LOBBY")) {
                 post(link, EXAM_JOINED, "Đã kết nối lại. Đang chờ giảng viên bắt đầu ca thi…");
                 return 0;
             }
             if (rc == 0) return accept_paper(link, data, strlen(data), TRUE);
-            if (rc > 0) return rc;
+            gboolean pending_leave = leaving && rc == 1 && !strcmp(data, "ROOM_BUSY_OR_EMPTY");
+            if (rc > 0 && !pending_leave) return rc;
         }
         g_usleep(G_TIME_SPAN_SECOND);
     }
@@ -188,6 +202,16 @@ static int reconnect(ExamLink *link, char *data) {
 }
 
 static int handle_command(ExamLink *link, ExamCommand *command, char *data) {
+    if (command->opcode == REQ_LEAVE_ROOM) {
+        int rc = exchange(link, REQ_LEAVE_ROOM, RES_LEAVE_ROOM, NULL, NULL, data);
+        if (rc == 5) return accept_paper(link, data, strlen(data), FALSE);
+        if (!rc) return 4;
+        if (rc == 1 && (!strcmp(data, "ROOM_BUSY_OR_EMPTY") || !strcmp(data, "INVALID_STATE"))) {
+            post(link, EXAM_JOINED, "Phòng đang chuyển trạng thái. Vui lòng chờ.");
+            return 0;
+        }
+        return rc;
+    }
     if (command->opcode == REQ_SUBMIT_EXAM) {
         int rc = exchange(link, REQ_SUBMIT_EXAM, RES_SUBMIT_EXAM, NULL, NULL, data);
         return rc ? rc : 3;
@@ -234,6 +258,8 @@ static void finish(ExamLink *link, int status, const char *data) {
         event->score >= 0 && event->score <= 10 && event->total > 0 &&
         event->total <= 100 && event->correct <= event->total) {
         event->type = EXAM_SCORE;
+    } else if (status == 4) {
+        event->type = EXAM_LEFT;
     } else if (status == 2) {
         event->type = EXAM_CANCELLED;
         strcpy(event->message, "Quản trị viên đã hủy phòng thi.");
@@ -260,7 +286,7 @@ static gpointer exam_worker(gpointer data) {
     if (link->resume) {
         rc = exchange(link, REQ_RECONNECT, RES_RECONNECT, NULL, NULL, payload);
         if (!rc) rc = accept_paper(link, payload, strlen(payload), TRUE);
-        if (rc == -1) rc = reconnect(link, payload);
+        if (rc == -1) rc = reconnect(link, payload, FALSE);
     } else {
         rc = exchange(link, REQ_JOIN_ROOM, RES_JOIN_ROOM, NULL, NULL, payload);
         if (!rc) post(link, EXAM_JOINED, "Đã vào sảnh. Đang chờ giảng viên bắt đầu ca thi…");
@@ -276,8 +302,10 @@ static gpointer exam_worker(gpointer data) {
         ExamCommand *command = g_async_queue_try_pop(link->commands);
         rc = command ? handle_command(link, command, payload) : listen_for_notice(link, payload);
         while (rc == -1 && !g_atomic_int_get(&link->stop)) {
-            rc = reconnect(link, payload);
-            if (!rc && command) rc = handle_command(link, command, payload);
+            gboolean leaving = command && command->opcode == REQ_LEAVE_ROOM;
+            rc = reconnect(link, payload, leaving);
+            if (!rc && command && !(leaving && link->restored))
+                rc = handle_command(link, command, payload);
         }
         if (link->restored && command && command->opcode == REQ_UPDATE_ANS && !rc) {
             ClientPaper *paper = link->restored->paper;
@@ -325,6 +353,12 @@ void exam_link_answer(ExamLink *link, unsigned index, char choice) {
     g_async_queue_push(link->commands, cmd);
 }
 
+void exam_link_leave(ExamLink *link) {
+    ExamCommand *cmd = g_new0(ExamCommand, 1);
+    cmd->opcode = REQ_LEAVE_ROOM;
+    g_async_queue_push(link->commands, cmd);
+}
+
 void exam_link_submit(ExamLink *link) {
     ExamCommand *cmd = g_new0(ExamCommand, 1);
     cmd->opcode = REQ_SUBMIT_EXAM;
@@ -339,9 +373,11 @@ void exam_link_stop(ExamLink *link, ClientSession *session) {
     if (!link) return;
     g_atomic_int_set(&link->stop, TRUE);
     if (session && g_atomic_int_get(&link->finished)) {
+        pthread_mutex_lock(&session->io_lock);
         session->sockfd = link->fd;
         session->next_seq = link->seq;
         link->fd = -1;
+        pthread_mutex_unlock(&session->io_lock);
     }
     release_link(link);
 }
