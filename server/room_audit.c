@@ -1,34 +1,9 @@
 #include "room_audit.h"
 #include "db_engine.h"
 #include "logger.h"
+#include "room_action.h"
 #include <stdio.h>
 #include <string.h>
-
-/* Dùng chung thông tin vai trò, IP, seq cho phòng thi và bảng quản trị. */
-static const char *room_action(uint8_t opcode) {
-    switch (opcode) {
-    case REQ_LIST_SUBJECTS: return "LIST_SUBJECTS";
-    case REQ_ADM_SAVE_SUBJECT: return "ADM_SAVE_SUBJECT";
-    case REQ_LIST_QUESTIONS: return "LIST_QUESTIONS";
-    case REQ_ADD_QUESTION: return "ADD_QUESTION";
-    case REQ_EDIT_QUESTION: return "EDIT_QUESTION";
-    case REQ_SUBMIT_REVIEW: return "SUBMIT_REVIEW";
-    case REQ_REVIEW_QUES: return "REVIEW_QUESTION";
-    case REQ_ADM_VIEW_LOGS: return "ADM_VIEW_LOGS";
-    case REQ_ADM_STATS: return "ADM_STATS";
-    case REQ_CREATE_ROOM: return "CREATE_ROOM";
-    case REQ_LIST_STUDENTS: return "LIST_STUDENTS";
-    case REQ_ASSIGN_STUDENTS: return "ASSIGN_STUDENTS";
-    case REQ_LIST_ROOMS: return "LIST_ROOMS";
-    case REQ_JOIN_ROOM: return "JOIN_ROOM";
-    case REQ_START_ROOM: return "START_ROOM";
-    case ACK_EXAM_RCV: return "ACK_EXAM_RCV";
-    case REQ_UPDATE_ANS: return "UPDATE_ANS";
-    case REQ_SUBMIT_EXAM: return "SUBMIT_EXAM";
-    case REQ_ADM_CLOSE_ROOM: return "ADM_CLOSE_ROOM";
-    default: return NULL;
-    }
-}
 
 RoomAudit room_audit_context(const UserSession *session, const char *ip, uint8_t opcode, uint32_t seq) {
     RoomAudit audit = {.action = room_action(opcode), .seq = seq};

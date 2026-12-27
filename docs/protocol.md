@@ -31,6 +31,7 @@ Sai header hoặc checksum làm server đóng kết nối. Không xác định p
 - `REQ_PING (60)` trả `RES_PONG (61)` với nguyên payload.
 - Trong bộ khung, payload đúng hai byte `DB` là lệnh chẩn đoán phát triển: chuyển `SELECT 1` sang nhóm DB worker và trả `DB_OK`, `DB_ERROR`, `DB_DISABLED` hoặc `SERVER_BUSY`. Đây là quy ước phát triển bổ sung, không phải opcode nghiệp vụ trong đặc tả.
 - Các trường payload nghiệp vụ được phân cách bằng `|` có escape (`\\`, `\|`, `\n`, `\r`) qua `protocol_pack_fields`/`protocol_unpack_fields`.
+- Khi thí sinh đăng nhập lại trong thời gian cho phép, `RES_LOGIN` trả thêm trường thứ sáu là `room_id` nếu bài thi đang tạm dừng hoặc chờ xác nhận đề. Client gửi `REQ_RECONNECT` trên socket đó trước các yêu cầu khác. Với `WAIT_ACK`, client xác nhận đề bằng `ACK_EXAM_RCV` để bắt đầu tính giờ.
 - Đã triển khai `REQ_REGISTER (01)` / `RES_REGISTER (02)`, `REQ_LOGIN (03)` / `RES_LOGIN (04)`, `REQ_LOGOUT (05)`, `REQ_CHANGE_PWD (08)` / `RES_CHANGE_PWD (09)` (đổi mật khẩu tạm lần đầu) và nhóm quản lý tài khoản ADMIN `0x70–0x77` (`REQ/RES_ADM_LIST_USERS`, `CREATE_USER`, `UPDATE_USER`, `RESET_PWD`). Ở chế độ `--no-db`, các lệnh DB trả `RES_ERROR` với payload `DB_DISABLED`.
 - Yêu cầu không được cấp quyền nhận `RES_ERROR` với payload `PERMISSION_DENIED`.
 
@@ -77,7 +78,7 @@ Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng �
 | `ACK_EXAM_RCV` | `token\|room_id\|tổng câu\|checksum` | `ACK_EXAM_RCV` với `0` |
 | `REQ_UPDATE_ANS` | `token\|room_id\|chỉ số câu\|A` | `RES_UPDATE_ANS` với `0` |
 | `REQ_SUBMIT_EXAM` | `token\|room_id` hoặc `token\|room_id\|chuỗi đáp án` | `RES_SUBMIT_EXAM` với `điểm\|số đúng\|tổng câu\|số giây làm bài` |
-| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` |
+| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` hoặc `0\|0\|LOBBY` khi đang ở sảnh |
 | `REQ_ADM_CLOSE_ROOM` | `token\|room_id\|CLOSE` hoặc `token\|room_id\|CANCEL` | `RES_ADM_CLOSE_ROOM` với `0` |
 | `REQ_VIEW_HISTORY` | `token` hoặc `token, offset` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
 | `REQ_VIEW_RESULTS` | `token, room_id[, offset]` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |

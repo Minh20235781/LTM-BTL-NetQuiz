@@ -12,6 +12,7 @@ typedef struct {
     char host[64];
     unsigned short port;
     char token[33];
+    char resume_room[24];
     char username[33];
     char full_name[101];
     UserRole role;
@@ -33,4 +34,7 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
                            uint8_t *out_opcode, char *out_payload,
                            size_t out_cap, size_t *out_len);
 void client_session_logout(ClientSession *sess);
+const char *client_error_status(const char *code);
+void client_room_log(UserRole role, const char *username, const char *action,
+                     uint32_t seq, const char *room, const char *status);
 #endif

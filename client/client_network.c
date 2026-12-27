@@ -1,4 +1,6 @@
 #include "client_network.h"
+#include "room_action.h"
+#include <time.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -92,6 +94,29 @@ void client_session_disconnect(ClientSession *sess) {
     pthread_mutex_unlock(&sess->io_lock);
 }
 
+const char *client_error_status(const char *code) {
+    size_t length = strlen(code);
+    if (length && length <= 48 && strspn(code, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_") == length)
+        return code;
+    return "ERROR";
+}
+
+void client_room_log(UserRole role, const char *username, const char *action,
+                     uint32_t seq, const char *room, const char *status) {
+    if (!action) return;
+    const char *role_name = role == ROLE_TEACHER ? "TEACHER" : role == ROLE_ADMIN ? "ADMIN" :
+                            role == ROLE_STUDENT ? "STUDENT" : "NONE";
+    time_t now = time(NULL);
+    struct tm local;
+    char stamp[32];
+    localtime_r(&now, &local);
+    strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S%z", &local);
+    /* Chỉ ghi metadata; không đưa token, đề thi, đáp án hay payload vào log. */
+    const char *id = room && *room && strspn(room, "0123456789") == strlen(room) ? room : "0";
+    fprintf(stderr, "%s [CLIENT] [%s] %s user=%s role=%s seq=%u room_id=%s\n",
+            stamp, status, action, username, role_name, seq, id);
+}
+
 int client_session_request(ClientSession *sess, uint8_t req_opcode,
                            const char *const *fields, size_t field_count,
                            uint8_t *out_opcode, char *out_payload,
@@ -108,6 +133,17 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
     }
 
     pthread_mutex_lock(&sess->io_lock);
+    const char *action = room_action(req_opcode);
+    const char *room = NULL;
+    if (field_count > 1) {
+        if (req_opcode == REQ_LIST_ROOMS && !strcmp(fields[1], "SUBJECTS")) action = "LIST_SUBJECTS";
+        if (req_opcode == REQ_ASSIGN_STUDENTS || req_opcode == REQ_ADM_CLOSE_ROOM ||
+            req_opcode == REQ_START_ROOM) room = fields[1];
+        if (req_opcode == REQ_ADM_CLOSE_ROOM && field_count > 2 && !strcmp(fields[2], "CANCEL"))
+            action = "ADM_CANCEL_ROOM";
+        if (!strcmp(fields[1], "0") && (req_opcode == REQ_UPDATE_ANS || req_opcode == REQ_SUBMIT_EXAM))
+            action = NULL;
+    }
     if (sess->sockfd < 0) {
         sess->sockfd = client_connect_tcp(sess->host, sess->port, 5);
         if (sess->sockfd < 0) {
@@ -123,6 +159,7 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
              client_recv_frame(sess->sockfd, &hdr, out_payload, out_cap - 1) == 1 &&
              hdr.seq_id == seq;
     if (!ok) {
+        client_room_log(sess->role, sess->username, action, seq, room, "NETWORK_ERROR");
         close(sess->sockfd);
         sess->sockfd = -1;
         pthread_mutex_unlock(&sess->io_lock);
@@ -130,6 +167,14 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
         return -1;
     }
     out_payload[hdr.payload_len] = '\0';
+    char created[24] = {0};
+    if (req_opcode == REQ_CREATE_ROOM && hdr.opcode == RES_CREATE_ROOM) {
+        size_t n = strspn(out_payload, "0123456789");
+        if (n < sizeof(created)) memcpy(created, out_payload, n);
+        room = created;
+    }
+    client_room_log(sess->role, sess->username, action, seq, room,
+                    hdr.opcode == RES_ERROR ? client_error_status(out_payload) : "OK");
     *out_opcode = hdr.opcode;
     if (out_len) *out_len = hdr.payload_len;
     pthread_mutex_unlock(&sess->io_lock);

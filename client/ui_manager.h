@@ -51,7 +51,8 @@ GtkWidget *ui_student_create(const UiStudentRoom *rooms, size_t room_count,
                              const UiStudentResult *results, size_t result_count);
 GtkWidget *ui_student_preview_create(void);
 GtkWidget *ui_student_preview_for(const char *student);
-GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms, const GString *history);
+GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms,
+                                  const GString *history, const char *history_error);
 GtkWidget *ui_exam_create(void);
 typedef void (*UiExamResultFunc)(const char *title, gboolean practice, unsigned correct, unsigned total, gpointer data);
 typedef void (*UiExamBackFunc)(gpointer data);

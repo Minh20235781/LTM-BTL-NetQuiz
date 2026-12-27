@@ -24,7 +24,7 @@ static const char *join_room(PGconn *conn, const char **args, DbResult *out) {
         " WHERE id=$1::bigint AND status='WAITING' FOR UPDATE)"
         " UPDATE public.room_participants p SET join_status='JOINED',joined_at=now()"
         " FROM room,public.users u WHERE p.room_id=room.id AND p.user_id=$2::uuid"
-        " AND p.join_status='ASSIGNED' AND u.id=p.user_id AND u.role='STUDENT'"
+        " AND p.join_status IN ('ASSIGNED','JOINED') AND u.id=p.user_id AND u.role='STUDENT'"
         " AND u.status='ACTIVE' AND NOT u.must_change_pwd"
         " RETURNING room.name,room.duration_min,room.num_questions", 2,NULL,args,NULL,NULL,0);
     const char *error = rows(r) < 0 ? "DB_ERROR" : "JOIN_DENIED";
@@ -205,7 +205,8 @@ static const char *restore_sessions(PGconn *conn, DbResult *out) {
         " jsonb_array_length(s.question_ids),r.closed_by IS NOT NULL,"
         " u.status='ACTIVE' AND u.role='STUDENT' AND NOT u.must_change_pwd"
         " FROM public.exam_session_snapshots s JOIN public.exam_rooms r ON r.id=s.room_id"
-        " JOIN public.users u ON u.id=s.user_id WHERE r.status='RUNNING'");
+        " JOIN public.users u ON u.id=s.user_id WHERE r.status='RUNNING'"
+        " AND s.option_order IS NOT NULL");
     int n = rows(list);
     const char *error = "DB_ERROR";
     if (n < 0 || n > MAX_SESSIONS) goto done;

@@ -152,6 +152,25 @@ def main():
                 assert set(fields[4::6]) == {"Q1", "Q2", "Q3"}
                 request(sock, 0x18, 0xff, key, room, 3, checksum(paper) ^ 1)
                 request(sock, 0x20, 0xff, key, room, 1, "A")
+                if key == other:
+                    # Mất kết nối trước ACK: đăng nhập lại phải nhận đúng đề đang chờ.
+                    sock.close()
+                    deadline = time.monotonic() + 5
+                    while True:
+                        sock = connect(port)
+                        sock.sendall(packet(0x03, 1, pack_fields(names[3], password)))
+                        op, _, response = receive(sock)
+                        if op == 0x04:
+                            relogin = unpack_fields(response)
+                            break
+                        assert op == 0xff and response == b"EXAM_IN_PROGRESS"
+                        sock.close()
+                        assert time.monotonic() < deadline, "Expected disconnected session"
+                        time.sleep(0.1)
+                    second = stack.enter_context(sock)
+                    assert relogin[1] == key and relogin[5] == room
+                    pending = request(sock, 0x06, 0x07, key, room).split(b"|", 4)
+                    assert pending == [b"0", b"300", b"WAIT_ACK", b"---", paper]
                 request(sock, 0x18, 0x18, key, room, 3, checksum(paper))
                 correct = "ABCD"[fields[5:9].index("right")]
                 request(sock, 0x20, 0x21, key, room, 1, "B" if correct == "A" else "A")
@@ -173,7 +192,10 @@ def main():
             assert unpack_fields(request(first, 0x42, 0x43, token)) == ["0", "0"]
             assert not request(first, 0x40, 0x41, token, room)
             resumed = stack.enter_context(connect(port))
+            frozen = psql_query(url, f"SELECT remaining_sec FROM exam_session_snapshots WHERE room_id={room} AND paused")
+            time.sleep(1.1)
             restored = request(resumed, 0x06, 0x07, other, room).split(b"|", 4)
+            assert int(restored[1]) == int(frozen)
             assert restored[2:] == [b"ACTIVE", (correct + "--").encode(), paper]
             assert request(resumed, 0x22, 0x23, other, room).startswith(b"3.33|1|3|")
             assert psql_query(url, f"""SELECT status,count(e.id) FROM exam_rooms r
