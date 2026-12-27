@@ -1,44 +1,37 @@
 #include "ui_manager.h"
 #include "ui_dashboard.h"
 #include "ui_room_rpc.h"
+#include "ui_forms.h"
 
 /* Cùng một bảng cho ba vai trò. Server quyết định người xem được nhận những bài nào. */
-GtkWidget *ui_room_results(GtkWidget *parent, ClientSession *session, const char *id) {
-    GtkWidget *card = ui_dashboard_card();
+static void render_results(gpointer data, char **fields) {
+    GtkWidget *card = data;
+    ui_clear_box(card);
+    if (!fields) {
+        gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label("Không tải được bảng điểm. Đang thử lại…", "muted"));
+        gtk_widget_show_all(card);
+        return;
+    }
     const char *titles[] = {"Sinh viên", "Ngày nộp", "Đúng / Tổng", "Điểm / 10", "Thời gian"};
     g_autoptr(GtkListStore) store = gtk_list_store_new(5, G_TYPE_STRING, G_TYPE_STRING,
         G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
     g_autoptr(GArray) scores = g_array_new(FALSE, FALSE, sizeof(double));
     double sum = 0;
-    /* Lấy hết các trang trước khi tính trung bình và phổ điểm của cả phòng. */
-    for (unsigned offset = 0;; offset += 50) {
-        char page[16];
-        g_snprintf(page, sizeof(page), "%u", offset);
-        const char *args[] = {id, page};
-        g_auto(GStrv) fields = NULL;
-        const char *error = ui_query(parent, session, REQ_VIEW_RESULTS, RES_VIEW_RESULTS,
-                                     args, 2, &fields);
-        if (error || g_strv_length(fields) % 8) {
-            gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(
-                error ? error : "Bảng điểm không hợp lệ.", "muted"));
-            return card;
-        }
-        for (char **row = fields; *row; row += 8) {
-            double score = g_ascii_strtod(row[6], NULL);
-            g_array_append_val(scores, score);
-            sum += score;
-            unsigned sec = (unsigned)g_ascii_strtoull(row[7], NULL, 10);
-            char correct[32], time[32];
-            g_snprintf(correct, sizeof(correct), "%s/%s", row[4], row[5]);
-            g_snprintf(time, sizeof(time), "%02u:%02u", sec / 60, sec % 60);
-            gtk_list_store_insert_with_values(store, NULL, -1, 0, row[2], 1, row[3],
-                                              2, correct, 3, row[6], 4, time, -1);
-        }
-        if (g_strv_length(fields) < 8 * 50) break;
+    for (char **row = fields; *row; row += 8) {
+        double score = g_ascii_strtod(row[6], NULL);
+        g_array_append_val(scores, score);
+        sum += score;
+        unsigned sec = (unsigned)g_ascii_strtoull(row[7], NULL, 10);
+        char correct[32], time[32];
+        g_snprintf(correct, sizeof(correct), "%s/%s", row[4], row[5]);
+        g_snprintf(time, sizeof(time), "%02u:%02u", sec / 60, sec % 60);
+        gtk_list_store_insert_with_values(store, NULL, -1, 0, row[2], 1, row[3],
+                                          2, correct, 3, row[6], 4, time, -1);
     }
     if (!scores->len) {
         gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label("Chưa có kết quả.", "muted"));
-        return card;
+        gtk_widget_show_all(card);
+        return;
     }
     GtkWidget *table = gtk_tree_view_new_with_model(GTK_TREE_MODEL(store));
     gtk_widget_set_name(table, "room-results");
@@ -48,7 +41,7 @@ GtkWidget *ui_room_results(GtkWidget *parent, ClientSession *session, const char
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_widget_set_size_request(scroll, 540, MIN(230, 50 + 32 * (int)scores->len));
     gtk_container_add(GTK_CONTAINER(scroll), table);
-    if (session->role != ROLE_STUDENT) {
+    if (g_object_get_data(G_OBJECT(card), "show-distribution")) {
         g_autofree char *summary = g_strdup_printf("%u bài nộp  ·  Điểm trung bình %.2f/10",
                                                   scores->len, sum / scores->len);
         gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(summary, "card-title"));
@@ -57,11 +50,20 @@ GtkWidget *ui_room_results(GtkWidget *parent, ClientSession *session, const char
         gtk_container_add(GTK_CONTAINER(card), chart);
     }
     gtk_container_add(GTK_CONTAINER(card), scroll);
+    gtk_widget_show_all(card);
+}
+
+GtkWidget *ui_room_results(ClientSession *session, const char *id) {
+    GtkWidget *card = ui_dashboard_card();
+    g_object_set_data(G_OBJECT(card), "show-distribution", GINT_TO_POINTER(session->role != ROLE_STUDENT));
+    gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label("Đang tải bảng điểm…", "muted"));
+    ui_live_bind(card, session, REQ_VIEW_RESULTS, RES_VIEW_RESULTS, render_results, card);
+    ui_live_set(card, &id, 1, NULL);
     return card;
 }
 
 void ui_results_dialog(GtkWidget *parent, ClientSession *session, const char *id, const char *name) {
-    GtkWidget *content = ui_room_results(parent, session, id);
+    GtkWidget *content = ui_room_results(session, id);
     GtkWidget *dialog = gtk_dialog_new_with_buttons(name, GTK_WINDOW(gtk_widget_get_toplevel(parent)),
         GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "Đóng", GTK_RESPONSE_CLOSE, NULL);
     gtk_window_set_default_size(GTK_WINDOW(dialog), 700, -1);

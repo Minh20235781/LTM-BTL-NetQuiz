@@ -7,6 +7,7 @@
 
 typedef struct {
     char *id, *name, *subject, *roster, *owner, *submitted;
+    gboolean admission_open;
     unsigned questions, minutes, easy, medium, hard;
     RoomState state;
 } UiLiveRoom;
@@ -52,7 +53,7 @@ GtkWidget *ui_student_create(const UiStudentRoom *rooms, size_t room_count,
 GtkWidget *ui_student_preview_create(void);
 GtkWidget *ui_student_preview_for(const char *student);
 GtkWidget *ui_student_live_create(ClientSession *session, const GPtrArray *rooms,
-                                  const GString *history, const char *history_error);
+                                  char **history, const char *history_error);
 GtkWidget *ui_exam_create(void);
 typedef void (*UiExamResultFunc)(const char *title, gboolean practice, unsigned correct, unsigned total, gpointer data);
 typedef void (*UiExamBackFunc)(gpointer data);
@@ -73,7 +74,7 @@ GtkWidget *ui_practice_launcher_create(ClientSession *session, GtkStack *flow,
 GtkWidget *ui_charts_create(const UiScorePoint *points, size_t count);
 GtkWidget *ui_distribution_create(void);
 void ui_distribution_set_scores(GtkWidget *chart, const double *scores, size_t count);
-GtkWidget *ui_room_results(GtkWidget *parent, ClientSession *session, const char *id);
+GtkWidget *ui_room_results(ClientSession *session, const char *id);
 void ui_results_dialog(GtkWidget *parent, ClientSession *session, const char *id, const char *name);
 GtkWidget *ui_logs_create(ClientSession *session);
 GtkWidget *ui_stats_create(ClientSession *session);

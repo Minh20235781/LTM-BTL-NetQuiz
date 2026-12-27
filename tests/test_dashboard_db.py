@@ -149,8 +149,10 @@ def main():
                 subprocess.run(["xvfb-run", "-a", "build/test_exam_gtk", str(port),
                                 names[2], names[0], password, prefix], check=True, timeout=45)
             assert sql(f"SELECT status FROM questions WHERE subject_code='{prefix}' AND content='draft-content'") == "APPROVED"
+            assert sql(f"SELECT num_questions FROM exam_rooms WHERE subject_code='{prefix}'") == "2"
     finally:
         sql(f"""DELETE FROM exam_results WHERE user_id IN (SELECT id FROM users WHERE username IN ({users}));
+            DELETE FROM exam_rooms WHERE subject_code='{prefix}';
             DELETE FROM questions WHERE subject_code='{prefix}';
             DELETE FROM subjects WHERE code='{prefix}';
             DELETE FROM activity_logs WHERE username IN ({users});

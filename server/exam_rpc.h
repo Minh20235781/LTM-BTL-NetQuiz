@@ -17,7 +17,7 @@ typedef struct {
     ExamPaper paper;
 } ExamRecord;
 
-enum { EXAM_SAVE = 1, EXAM_RESTORE = 2 };
+enum { EXAM_SAVE = 1, EXAM_RESTORE = 2, EXAM_EXPIRE = 3 };
 
 void exam_db_run(PGconn *conn, const DbJob *job, DbResult *result);
 int exam_request(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, UserSession *s,

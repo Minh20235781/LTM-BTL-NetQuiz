@@ -31,7 +31,7 @@ Sai header hoặc checksum làm server đóng kết nối. Không xác định p
 - `REQ_PING (60)` trả `RES_PONG (61)` với nguyên payload.
 - Trong bộ khung, payload đúng hai byte `DB` là lệnh chẩn đoán phát triển: chuyển `SELECT 1` sang nhóm DB worker và trả `DB_OK`, `DB_ERROR`, `DB_DISABLED` hoặc `SERVER_BUSY`. Đây là quy ước phát triển bổ sung, không phải opcode nghiệp vụ trong đặc tả.
 - Các trường payload nghiệp vụ được phân cách bằng `|` có escape (`\\`, `\|`, `\n`, `\r`) qua `protocol_pack_fields`/`protocol_unpack_fields`.
-- Khi thí sinh đăng nhập lại trong thời gian cho phép, `RES_LOGIN` trả thêm trường thứ sáu là `room_id` nếu bài thi đang tạm dừng hoặc chờ xác nhận đề. Client gửi `REQ_RECONNECT` trên socket đó trước các yêu cầu khác. Với `WAIT_ACK`, client xác nhận đề bằng `ACK_EXAM_RCV` để bắt đầu tính giờ.
+- Khi thí sinh đăng nhập lại trong thời gian cho phép, `RES_LOGIN` trả thêm trường thứ sáu là `room_id` nếu thí sinh đang chuẩn bị, chờ xác nhận đề hoặc tạm dừng bài thi. Client gửi `REQ_RECONNECT` trên socket đó trước các yêu cầu khác. Với `WAIT_ACK`, client xác nhận đề bằng `ACK_EXAM_RCV` để được gửi đáp án.
 - Đã triển khai `REQ_REGISTER (01)` / `RES_REGISTER (02)`, `REQ_LOGIN (03)` / `RES_LOGIN (04)`, `REQ_LOGOUT (05)`, `REQ_CHANGE_PWD (08)` / `RES_CHANGE_PWD (09)` (đổi mật khẩu tạm lần đầu) và nhóm quản lý tài khoản ADMIN `0x70–0x77` (`REQ/RES_ADM_LIST_USERS`, `CREATE_USER`, `UPDATE_USER`, `RESET_PWD`). Ở chế độ `--no-db`, các lệnh DB trả `RES_ERROR` với payload `DB_DISABLED`.
 - Yêu cầu không được cấp quyền nhận `RES_ERROR` với payload `PERMISSION_DENIED`.
 
@@ -49,7 +49,7 @@ Header, checksum và version `01` giữ nguyên. Bổ sung/đổi quyền các o
 | `52` / `53` | REQ/RES_LIST_QUESTIONS | ADMIN mọi câu; TEACHER câu mình tạo và câu APPROVED |
 | `54` | REQ_SUBMIT_REVIEW | TEACHER gửi DRAFT của mình sang UNDER_REVIEW |
 
-REQ_LIST_ROOMS phải lọc theo danh tính session: STUDENT phòng được chỉ định, TEACHER phòng mình tạo, ADMIN tất cả. REQ_JOIN_ROOM chỉ chấp nhận thí sinh đã ASSIGNED trong phòng WAITING; chuyển JOINED khi vào sảnh. Không tin role/user_id từ payload.
+REQ_LIST_ROOMS phải lọc theo danh tính session: STUDENT phòng được chỉ định, TEACHER phòng mình tạo, ADMIN tất cả. REQ_JOIN_ROOM cho phép người được chỉ định vào sảnh khi phòng còn WAITING hoặc trong 300 giây đầu của RUNNING. Server chuyển trạng thái thành JOINED trong giao dịch khóa phòng. Không tin role/user_id từ payload.
 
 REQ_ADD_QUESTION thêm usage_type PRACTICE/EXAM. Phòng thi chỉ bốc câu APPROVED loại EXAM.
 
@@ -65,7 +65,7 @@ Các yêu cầu dùng định dạng trường có escape của `protocol_pack_f
 | `REQ_LIST_STUDENTS` | Từ khóa, offset từ 0 | Tối đa 50 cặp username và họ tên của sinh viên `ACTIVE` |
 | `REQ_ASSIGN_STUDENTS` | ID phòng, sau đó là toàn bộ username được chọn | Payload rỗng |
 
-Giảng viên chỉ nhận phòng mình tạo. Sinh viên chỉ nhận phòng có tên mình trong `room_participants`, với trường danh sách thí sinh để trống. ADMIN nhận tất cả phòng và số bài đã nộp. Số bài đã nộp trả về 0 cho các vai trò khác.
+Giảng viên chỉ nhận phòng mình tạo. Sinh viên chỉ nhận phòng có tên mình trong `room_participants`, với trường danh sách thí sinh để trống. ADMIN nhận tất cả phòng và số bài đã nộp. Với sinh viên, trường thứ 12 là `OPEN` nếu phòng đang thi còn nhận người này vào sảnh, các trường hợp khác là `0`. Giảng viên nhận `0` ở trường này.
 
 ## Vào phòng, làm bài và nộp bài
 
@@ -75,10 +75,12 @@ Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng �
 |---|---|---|
 | `REQ_JOIN_ROOM` | `token\|room_id` | `RES_JOIN_ROOM` với `0\|tên phòng\|số phút\|tổng câu` |
 | `REQ_START_ROOM` | `token\|room_id` | `REQ_START_ROOM` với `0` cho chủ phòng |
-| `ACK_EXAM_RCV` | `token\|room_id\|tổng câu\|checksum` | `ACK_EXAM_RCV` với `0` |
+| `NOTIFY_EXAM_PREP (1F)` | `room_id\|số giây chuẩn bị còn lại` | Server chủ động gửi với `seq_id=0` |
+| `REQ_EXAM_READY (25)` | `token\|room_id` | Server gửi đề một lần qua `NOTIFY_START_EXAM`, kể cả khi bấm đúng lúc tự động phát đề |
+| `ACK_EXAM_RCV` | `token\|room_id\|tổng câu\|checksum` | `ACK_EXAM_RCV` với `0\|số giây làm bài còn lại` |
 | `REQ_UPDATE_ANS` | `token\|room_id\|chỉ số câu\|A` | `RES_UPDATE_ANS` với `0` |
 | `REQ_SUBMIT_EXAM` | `token\|room_id` hoặc `token\|room_id\|chuỗi đáp án` | `RES_SUBMIT_EXAM` với `điểm\|số đúng\|tổng câu\|số giây làm bài` |
-| `REQ_LEAVE_ROOM (1D)` | `token\|room_id` khi đang ở sảnh | `RES_LEAVE_ROOM (1E)` với `0`, giữ phân công và trả lại trạng thái ASSIGNED |
+| `REQ_LEAVE_ROOM (1D)` | `token\|room_id` khi phòng còn `WAITING` | `RES_LEAVE_ROOM (1E)` với `0`, giữ phân công và trả lại trạng thái ASSIGNED |
 | `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` hoặc `0\|0\|LOBBY` khi đang ở sảnh, `0\|0\|LEFT` nếu đã rời sảnh nhưng mất phản hồi |
 | `REQ_ADM_CLOSE_ROOM` | `token\|room_id\|CLOSE` hoặc `token\|room_id\|CANCEL` | `RES_ADM_CLOSE_ROOM` với `0` |
 | `REQ_VIEW_HISTORY` | `token` hoặc `token, offset` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
@@ -88,11 +90,13 @@ Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng �
 
 `RES_VIEW_HISTORY` bắt đầu bằng `0|số bản ghi`, sau đó là các nhóm 6 trường gồm tên bài, chế độ, ngày nộp, số đúng, tổng câu và điểm. Lịch sử gồm bài luyện tập và bài thi thuộc phòng đã kết thúc. Luyện tập dùng `room_id=0` khi sửa đáp án, nối lại và nộp bài.
 
-Server gửi riêng từng thí sinh trong sảnh một khung `NOTIFY_START_EXAM`. Đề có dạng `room_id|số giây|tổng câu`, tiếp theo là nhóm `chỉ số|nội dung|A|B|C|D` cho từng câu. Client kiểm tra đủ nhóm, chỉ số và checksum trước khi ACK. Trường checksum trong ACK là số thập phân của `protocol_checksum` trên toàn bộ payload đề đã đóng gói. Đề tối đa 100 câu và phải vừa một khung, kể cả phần bổ sung khi nối lại.
+Giảng viên được bắt đầu phòng có thí sinh được chỉ định dù sảnh trống. Tất cả dùng hạn chung `start_time + 300 giây`. Sinh viên đang ở sảnh nhận `NOTIFY_EXAM_PREP`. Người vào trong thời gian chuẩn bị nhận thông báo này ngay sau `RES_JOIN_ROOM`. Server giữ đề đến khi nhận `REQ_EXAM_READY` hoặc đến hạn. Khi hết hạn, server từ chối lượt vào mới và ghi một kết quả 0 điểm, 0 giây, `answers_detail={}` cho mỗi thí sinh chưa có phiên và chưa có kết quả. Nếu mọi người vắng mặt, phòng kết thúc. Nếu có người nộp sớm, phòng vẫn mở cho đến khi mọi người có kết quả hoặc quản trị viên can thiệp.
+
+Server gửi riêng từng thí sinh một khung `NOTIFY_START_EXAM`. Đề có dạng `room_id|số giây|tổng câu`, tiếp theo là nhóm `chỉ số|nội dung|A|B|C|D` cho từng câu. Client kiểm tra đủ nhóm, chỉ số và checksum trước khi ACK. Trường checksum trong ACK là số thập phân của `protocol_checksum` trên toàn bộ payload đề đã đóng gói. Đề tối đa 100 câu và phải vừa một khung, kể cả phần bổ sung khi nối lại.
 
 Chuỗi đáp án có một ký tự `A`–`D` hoặc `-` cho mỗi câu theo thứ tự hiển thị. Nếu gửi chuỗi khi nộp, server dùng chuỗi đó làm lựa chọn cuối cùng. Nếu chỉ gửi ID phòng, server chấm từ cache. Khi hết giờ, server gửi `NOTIFY_TIME_OUT` với ID phòng rồi trả kết quả sau khi ghi DB.
 
-Nếu nối lại khi vẫn ở sảnh, server trả `0|0|LOBBY`. Trạng thái `WAIT_ACK` giữ nguyên thời lượng. Sau 300 giây chờ ACK, server tự nộp. Khi nối lại trong trạng thái này, client cần ACK đề. Với `ACTIVE`, đồng hồ chạy tiếp từ số giây đã đóng băng. Lần mất mạng thứ tư hoặc hết 300 giây ân hạn dẫn đến tự nộp. Khi khởi động lại, server dùng mốc mất mạng đã lưu hoặc thời điểm snapshot cuối nếu phiên đang chạy.
+Nếu nối lại trước khi phòng bắt đầu, server trả `0|0|LOBBY`. Trong thời gian chuẩn bị, server trả `0|số giây còn lại|PREPARING` và giữ hạn chung. Đồng hồ làm bài cá nhân chạy từ lúc chọn sẵn sàng hoặc hết giờ chuẩn bị. Trạng thái `WAIT_ACK` lưu mốc phát đề ở `answers.issued_at` trong snapshot. Khi hết giờ làm bài hoặc sau 300 giây chờ ACK, server tự nộp. Khi nối lại trong trạng thái này, client cần ACK đề. Với `ACTIVE`, đồng hồ chạy tiếp từ số giây đã đóng băng. Lần mất mạng thứ tư hoặc hết 300 giây ân hạn dẫn đến tự nộp. Khi khởi động lại, server dùng mốc mất mạng đã lưu hoặc thời điểm snapshot cuối nếu phiên đang chạy.
 
 ADMIN có thể bỏ trường hành động để dùng `CLOSE`. Với phòng đang thi, `CLOSE` thu bài của mọi phiên còn lại. Với phòng chờ, `CLOSE` chuyển sang `CANCELLED`. `CANCEL` hủy các phiên chưa nộp. Các kết quả đã ghi vẫn được giữ.
 

@@ -30,6 +30,7 @@ static const OpcodeLabel k_opcode_labels[] = {
     {REQ_NOTIFICATIONS, "NOTIFICATIONS"}, {RES_NOTIFICATIONS, "NOTIFICATIONS"},
     {REQ_JOIN_ROOM, "JOIN_ROOM"}, {RES_JOIN_ROOM, "JOIN_ROOM"},
     {REQ_START_ROOM, "START_ROOM"}, {NOTIFY_START_EXAM, "NOTIFY_START_EXAM"},
+    {NOTIFY_EXAM_PREP, "NOTIFY_EXAM_PREP"}, {REQ_EXAM_READY, "EXAM_READY"},
     {ACK_EXAM_RCV, "ACK_EXAM_RCV"},
     {REQ_ASSIGN_STUDENTS, "ASSIGN_STUDENTS"}, {RES_ASSIGN_STUDENTS, "ASSIGN_STUDENTS"},
     {REQ_LIST_STUDENTS, "LIST_STUDENTS"}, {RES_LIST_STUDENTS, "LIST_STUDENTS"},
@@ -167,13 +168,28 @@ int client_ping(const char *ipv4, unsigned short port, char *message, size_t cap
     return rc;
 }
 
-void client_session_init(ClientSession *sess, const char *host, unsigned short port) {
-    if (!sess) return;
-    memset(sess, 0, sizeof(*sess));
+ClientSession *client_session_new(const char *host, unsigned short port) {
+    ClientSession *sess = calloc(1, sizeof(*sess));
+    if (!sess) return NULL;
+    atomic_init(&sess->refs, 1);
     sess->sockfd = -1;
     pthread_mutex_init(&sess->io_lock, NULL);
     snprintf(sess->host, sizeof(sess->host), "%s", host ? host : "127.0.0.1");
     sess->port = port ? port : 8888;
+    return sess;
+}
+
+ClientSession *client_session_ref(ClientSession *sess) {
+    atomic_fetch_add(&sess->refs, 1);
+    return sess;
+}
+
+void client_session_unref(ClientSession *sess) {
+    if (sess && atomic_fetch_sub(&sess->refs, 1) == 1) {
+        client_session_logout(sess);
+        pthread_mutex_destroy(&sess->io_lock);
+        free(sess);
+    }
 }
 
 void client_session_disconnect(ClientSession *sess) {
@@ -249,7 +265,9 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
         if (!strcmp(fields[1], "0") && (req_opcode == REQ_UPDATE_ANS || req_opcode == REQ_SUBMIT_EXAM))
             action = NULL;
     }
-    if (req_opcode == REQ_NOTIFICATIONS && (!field_count || strcmp(fields[0], sess->token))) {
+    /* A queued dashboard read must never run on a subsequent login's socket. */
+    if (req_opcode != REQ_LOGIN && req_opcode != REQ_REGISTER && req_opcode != REQ_RECONNECT &&
+        (!field_count || strcmp(fields[0], sess->token))) {
         pthread_mutex_unlock(&sess->io_lock);
         free(req_buf);
         return -1;

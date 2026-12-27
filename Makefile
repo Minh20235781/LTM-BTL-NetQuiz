@@ -41,8 +41,9 @@ test-unit: build/test_core
 test-integration: bin/exam_server
 	python3 tests/test_network.py
 
-test-gui: bin/exam_server bin/exam_client
+test-gui: bin/exam_server bin/exam_client build/test_exam_gtk
 	python3 tests/test_gui.py
+	NO_AT_BRIDGE=1 GDK_BACKEND=x11 G_DEBUG=fatal-warnings xvfb-run -a -s "-screen 0 2048x1200x24" ./build/test_exam_gtk
 
 test: test-unit test-integration test-gui
 

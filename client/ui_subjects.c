@@ -32,28 +32,28 @@ typedef struct {
     GtkWidget *status;
 } SubjectPage;
 
-static const char *load_subject_table(GtkWidget *parent, SubjectPage *page) {
-    GtkListStore *store = gtk_list_store_new(3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
-    for (unsigned offset = 0;; offset += 50) {
-        char index[16];
-        g_snprintf(index, sizeof(index), "%u", offset);
-        const char *args[] = {index};
-        g_auto(GStrv) rows = NULL;
-        const char *error = ui_query(parent, page->session, REQ_LIST_SUBJECTS, RES_LIST_SUBJECTS, args, 1, &rows);
-        if (error || g_strv_length(rows) % 3) {
-            g_object_unref(store);
-            return error ? error : "Danh sách môn không hợp lệ.";
+static void sync_subjects(gpointer data, char **rows) {
+    SubjectPage *page = data;
+    if (!rows) return;
+    GtkTreeSelection *selection = gtk_tree_view_get_selection(page->subjects);
+    GtkTreeIter iter;
+    GtkTreeModel *model;
+    g_autofree char *selected = NULL;
+    if (gtk_tree_selection_get_selected(selection, &model, &iter))
+        gtk_tree_model_get(model, &iter, 0, &selected, -1);
+    g_autoptr(GtkListStore) store = gtk_list_store_new(3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
+    GtkTreeIter restore;
+    gboolean found = FALSE;
+    for (char **r = rows; *r; r += 3) {
+        gtk_list_store_insert_with_values(store, &iter, -1, 0, r[0], 1, r[1],
+                                          2, !strcmp(r[2], "t") ? "Đang ẩn" : "Hiển thị", -1);
+        if (!g_strcmp0(selected, r[0])) {
+            restore = iter;
+            found = TRUE;
         }
-        for (char **r = rows; *r; r += 3) {
-            GtkTreeIter iter;
-            gtk_list_store_append(store, &iter);
-            gtk_list_store_set(store, &iter, 0, r[0], 1, r[1], 2, !strcmp(r[2], "t") ? "Đang ẩn" : "Hiển thị", -1);
-        }
-        if (g_strv_length(rows) < 150) break;
     }
     gtk_tree_view_set_model(page->subjects, GTK_TREE_MODEL(store));
-    g_object_unref(store);
-    return NULL;
+    if (found) gtk_tree_selection_select_iter(selection, &restore);
 }
 
 static void manage_subject(GtkButton *button, gpointer data) {
@@ -93,7 +93,28 @@ static void manage_subject(GtkButton *button, gpointer data) {
         const char *args[] = {action, code, ""};
         error = ui_query(parent, page->session, REQ_ADM_SAVE_SUBJECT, RES_SAVED, args, 3, NULL);
     }
-    if (!error) error = load_subject_table(parent, page);
+    if (!error) {
+        g_autoptr(GPtrArray) all = g_ptr_array_new_with_free_func(g_free);
+        for (unsigned offset = 0;; offset += 50) {
+            char index[16];
+            g_snprintf(index, sizeof(index), "%u", offset);
+            const char *args[] = {index};
+            g_auto(GStrv) rows = NULL;
+            error = ui_query(parent, page->session, REQ_LIST_SUBJECTS, RES_LIST_SUBJECTS, args, 1, &rows);
+            if (error) break;
+            if (g_strv_length(rows) % 3) {
+                error = "Danh sách môn không hợp lệ.";
+                break;
+            }
+            for (char **r = rows; *r; r++) g_ptr_array_add(all, g_strdup(*r));
+            if (g_strv_length(rows) < 150) break;
+        }
+        if (!error) {
+            g_ptr_array_add(all, NULL);
+            ui_live_set(GTK_WIDGET(page->subjects), NULL, 0, (char **)all->pdata);
+            sync_subjects(page, (char **)all->pdata);
+        }
+    }
     gtk_label_set_text(GTK_LABEL(page->status), error ? error : "Đã cập nhật danh sách môn.");
 }
 
@@ -130,5 +151,7 @@ GtkWidget *ui_subjects_create(ClientSession *session) {
     }
     page->status = ui_dashboard_label("Môn bị ẩn vẫn giữ các phòng và kết quả đã có.", "muted");
     gtk_container_add(GTK_CONTAINER(box), page->status);
+    ui_live_bind(GTK_WIDGET(page->subjects), session, REQ_LIST_SUBJECTS, RES_LIST_SUBJECTS, sync_subjects, page);
+    ui_live_set(GTK_WIDGET(page->subjects), NULL, 0, NULL);
     return box;
 }

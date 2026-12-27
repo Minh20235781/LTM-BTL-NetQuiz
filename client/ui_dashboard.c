@@ -14,6 +14,9 @@ static const char dashboard_css[] =
     "#netquiz-dashboard .stat-value { font-size: 26px; font-weight: 800; }"
     "#netquiz-dashboard .exam-answered { background: #dff4e9; color: #075b43; }"
     "#netquiz-dashboard .exam-current { border-color: #2361a8; font-weight: 700; }"
+    "#netquiz-dashboard .prep-clock { color: #185bb5; font-size: 46px; font-weight: 800; }"
+    "#netquiz-dashboard .prep-clock.urgent { color: #b54428; }"
+    "#netquiz-dashboard .prep-action { padding: 10px 16px; border-radius: 8px; font-weight: 600; }"
     "#netquiz-dashboard .exam-clock { font-size: 24px; font-weight: 800; }"
     "#netquiz-dashboard .exam-clock.urgent { color: #ffb9aa; }"
     "#netquiz-dashboard .exam-warning { background-color: #fff0d3; color: #754500;"
@@ -35,6 +38,7 @@ GtkWidget *ui_dashboard_label(const char *text, const char *style) {
     GtkWidget *label = gtk_label_new(text);
     gtk_label_set_xalign(GTK_LABEL(label), 0);
     gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
     gtk_style_context_add_class(gtk_widget_get_style_context(label), style);
     return label;
 }
@@ -95,6 +99,35 @@ void ui_dashboard_apply_style(GtkWidget *root) {
     g_signal_connect(root, "destroy", G_CALLBACK(remove_dashboard_style), provider);
 }
 
+/* A preferred width caps a centered box without increasing its minimum width.
+ * The window can shrink again after leaving maximized mode. */
+typedef struct {
+    GtkBox parent;
+    int maximum;
+} CenteredBox;
+typedef GtkBoxClass CenteredBoxClass;
+G_DEFINE_TYPE(CenteredBox, centered_box, GTK_TYPE_BOX)
+
+static void preferred_width(GtkWidget *widget, int *minimum, int *natural) {
+    GTK_WIDGET_CLASS(centered_box_parent_class)->get_preferred_width(widget, minimum, natural);
+    *natural = MAX(*minimum, ((CenteredBox *)widget)->maximum);
+}
+
+static void centered_box_class_init(CenteredBoxClass *klass) {
+    GTK_WIDGET_CLASS(klass)->get_preferred_width = preferred_width;
+}
+
+static void centered_box_init(CenteredBox *box) {
+    gtk_widget_set_halign(GTK_WIDGET(box), GTK_ALIGN_CENTER);
+}
+
+GtkWidget *ui_centered_box(int maximum, int spacing) {
+    CenteredBox *box = g_object_new(centered_box_get_type(), "orientation", GTK_ORIENTATION_VERTICAL,
+                                    "spacing", spacing, NULL);
+    box->maximum = maximum;
+    return GTK_WIDGET(box);
+}
+
 GtkWidget *ui_dashboard_create(const char *role, gboolean preview, GtkStack **stack) {
     GtkWidget *dashboard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
     ui_dashboard_apply_style(dashboard);
@@ -106,14 +139,16 @@ GtkWidget *ui_dashboard_create(const char *role, gboolean preview, GtkStack **st
         gtk_box_pack_end(GTK_BOX(header), ui_dashboard_label("Bản xem trước · Dữ liệu mẫu", "preview-note"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(dashboard), header, FALSE, FALSE, 0);
 
+    GtkWidget *body = ui_centered_box(1176, 14);
+    gtk_box_pack_start(GTK_BOX(dashboard), body, TRUE, TRUE, 0);
     *stack = GTK_STACK(gtk_stack_new());
     GtkWidget *switcher = gtk_stack_switcher_new();
     gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), *stack);
     gtk_widget_set_halign(switcher, GTK_ALIGN_START);
     gtk_widget_set_margin_start(switcher, 28);
     gtk_style_context_add_class(gtk_widget_get_style_context(switcher), "dashboard-nav");
-    gtk_box_pack_start(GTK_BOX(dashboard), switcher, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(dashboard), GTK_WIDGET(*stack), TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(body), switcher, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(body), GTK_WIDGET(*stack), TRUE, TRUE, 0);
 
     return dashboard;
 }

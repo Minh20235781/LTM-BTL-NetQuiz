@@ -12,8 +12,9 @@ int room_visible_to(UserRole role, int is_owner, int is_assigned) {
     return role == ROLE_ADMIN || (role == ROLE_TEACHER && is_owner) ||
         (role == ROLE_STUDENT && is_assigned);
 }
-int room_may_join(UserRole role, RoomState state, int is_assigned) {
-    return role == ROLE_STUDENT && state == ROOM_WAITING && is_assigned;
+int room_may_join(UserRole role, RoomState state, int is_assigned, int admission_open) {
+    return role == ROLE_STUDENT && is_assigned &&
+        (state == ROOM_WAITING || (state == ROOM_RUNNING && admission_open));
 }
 int room_may_assign(UserRole role, RoomState state, int is_owner) {
     return role == ROLE_TEACHER && state == ROOM_WAITING && is_owner;

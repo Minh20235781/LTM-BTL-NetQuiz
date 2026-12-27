@@ -11,6 +11,8 @@
 enum { ID, SUBJECT, TOPIC, LEVEL, USAGE, CONTENT, A, B, C, D, CORRECT,
        EXPLANATION, STATUS, NOTE, AUTHOR, COLUMNS };
 
+static const char *const difficulty_names[] = {"Dễ", "Trung bình", "Khó"};
+
 typedef struct {
     ClientSession *session;
     GtkWidget *cards, *notice, *prev, *next;
@@ -45,10 +47,9 @@ static void edit_question(GtkButton *button, gpointer data) {
     if (row && !gtk_combo_box_set_active_id(GTK_COMBO_BOX(subject), row[SUBJECT]))
         gtk_combo_box_set_active(GTK_COMBO_BOX(subject), -1);
     GtkEntry *topic = ui_form_entry(&form, "Chủ đề", row ? row[TOPIC] : NULL, 100);
-    const char *levels[] = {"1 · Dễ", "2 · Trung bình", "3 · Khó"};
     const char *types[] = {"Thi chính thức", "Luyện tập"};
     const char *letters[] = {"A", "B", "C", "D"};
-    GtkComboBoxText *level = ui_form_combo(&form, "Độ khó", levels, 3);
+    GtkComboBoxText *level = ui_form_combo(&form, "Độ khó", difficulty_names, 3);
     GtkComboBoxText *usage = ui_form_combo(&form, "Mục đích", types, 2);
     GtkEntry *text = ui_form_entry(&form, "Câu hỏi", row ? row[CONTENT] : NULL, 400);
     GtkEntry *choices[4];
@@ -206,8 +207,10 @@ static void question_action(GtkWidget *bar, Bank *bank, char **row, const char *
 
 static void show_question(Bank *bank, char **r) {
     GtkWidget *card = ui_dashboard_card();
-    g_autofree char *meta = g_strdup_printf("#%s · %s · %s · Mức %s · %s · %s · %s",
-        r[ID], r[SUBJECT], r[TOPIC], r[LEVEL], r[USAGE], r[AUTHOR], r[STATUS]);
+    int level = r[LEVEL][0] - '1';
+    g_autofree char *meta = g_strdup_printf("#%s · %s · %s · %s · %s · %s · %s",
+        r[ID], r[SUBJECT], r[TOPIC], level >= 0 && level < 3 ? difficulty_names[level] : "Chưa rõ",
+        r[USAGE], r[AUTHOR], r[STATUS]);
     g_autofree char *choices = g_strdup_printf("A. %s\nB. %s\nC. %s\nD. %s\nĐáp án %s · %s",
         r[A], r[B], r[C], r[D], r[CORRECT], r[EXPLANATION]);
     gtk_container_add(GTK_CONTAINER(card), ui_dashboard_label(meta, "muted"));
@@ -231,6 +234,29 @@ static void show_question(Bank *bank, char **r) {
     gtk_container_add(GTK_CONTAINER(bank->cards), card);
 }
 
+static gboolean valid_questions(char **fields) {
+    return fields[0] && strlen(fields[0]) == 1 && fields[0][0] >= '0' && fields[0][0] <= '5' &&
+           g_strv_length(fields) == 1u + COLUMNS * (fields[0][0] - '0');
+}
+
+static void sync_questions(gpointer data, char **fields) {
+    Bank *bank = data;
+    if (!fields || !valid_questions(fields)) {
+        gtk_label_set_text(GTK_LABEL(bank->notice), "Không tải được câu hỏi. Đang thử lại…");
+        return;
+    }
+    unsigned offset = bank->offset;
+    ui_clear_box(bank->cards);
+    g_strfreev(bank->fields);
+    bank->fields = g_strdupv(fields);
+    for (char **row = bank->fields + 1; *row; row += COLUMNS) show_question(bank, row);
+    gtk_widget_show_all(bank->cards);
+    g_autofree char *message = g_strdup_printf("Trang %u · %s câu hỏi", offset / 5 + 1, bank->fields[0]);
+    gtk_label_set_text(GTK_LABEL(bank->notice), message);
+    gtk_widget_set_sensitive(bank->prev, offset > 0);
+    gtk_widget_set_sensitive(bank->next, !strcmp(bank->fields[0], "5"));
+}
+
 static void refresh(Bank *bank, unsigned offset) {
     char page[16];
     g_snprintf(page, sizeof(page), "%u", offset);
@@ -239,8 +265,7 @@ static void refresh(Bank *bank, unsigned offset) {
         gtk_combo_box_get_active_id(bank->state), page};
     g_auto(GStrv) fields = NULL;
     const char *error = ui_query(bank->cards, bank->session, REQ_LIST_QUESTIONS, RES_LIST_QUESTIONS, args, 6, &fields);
-    if (error || !fields[0] || strlen(fields[0]) != 1 || fields[0][0] < '0' || fields[0][0] > '5' ||
-        g_strv_length(fields) != 1u + COLUMNS * (fields[0][0] - '0')) {
+    if (error || !valid_questions(fields)) {
         gtk_label_set_text(GTK_LABEL(bank->notice), error ? error : "Danh sách không hợp lệ.");
         return;
     }
@@ -249,16 +274,9 @@ static void refresh(Bank *bank, unsigned offset) {
         gtk_widget_set_sensitive(bank->next, FALSE);
         return;
     }
-    ui_clear_box(bank->cards);
-    g_strfreev(bank->fields);
-    bank->fields = g_steal_pointer(&fields);
     bank->offset = offset;
-    for (char **row = bank->fields + 1; *row; row += COLUMNS) show_question(bank, row);
-    gtk_widget_show_all(bank->cards);
-    g_autofree char *message = g_strdup_printf("Trang %u · %s câu hỏi", offset / 5 + 1, bank->fields[0]);
-    gtk_label_set_text(GTK_LABEL(bank->notice), message);
-    gtk_widget_set_sensitive(bank->prev, offset > 0);
-    gtk_widget_set_sensitive(bank->next, !strcmp(bank->fields[0], "5"));
+    ui_live_set(bank->cards, args, 6, fields);
+    sync_questions(bank, fields);
 }
 
 static void approve_all(GtkButton *button, gpointer data) {
@@ -286,10 +304,11 @@ static void browse(GtkButton *button, gpointer data) {
     refresh(bank, offset);
 }
 
-static GtkComboBox *filter_combo(GtkWidget *box, const char *title, const char **codes) {
+static GtkComboBox *filter_combo(GtkWidget *box, const char *title, const char **codes,
+                                 const char *const *labels) {
     GtkComboBoxText *combo = GTK_COMBO_BOX_TEXT(gtk_combo_box_text_new());
     gtk_combo_box_text_append(combo, "", title);
-    for (int i = 0; codes[i]; i++) gtk_combo_box_text_append(combo, codes[i], codes[i]);
+    for (int i = 0; codes[i]; i++) gtk_combo_box_text_append(combo, codes[i], labels ? labels[i] : codes[i]);
     gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
     gtk_container_add(GTK_CONTAINER(box), GTK_WIDGET(combo));
     return GTK_COMBO_BOX(combo);
@@ -308,9 +327,9 @@ GtkWidget *ui_questions_create(ClientSession *session) {
     const char *levels[] = {"1", "2", "3", NULL};
     const char *types[] = {"EXAM", "PRACTICE", NULL};
     const char *states[] = {"DRAFT", "UNDER_REVIEW", "APPROVED", NULL};
-    bank->level = filter_combo(filters, "Độ khó", levels);
-    bank->usage = filter_combo(filters, "Mục đích", types);
-    bank->state = filter_combo(filters, "Trạng thái", states);
+    bank->level = filter_combo(filters, "Độ khó", levels, difficulty_names);
+    bank->usage = filter_combo(filters, "Mục đích", types, NULL);
+    bank->state = filter_combo(filters, "Trạng thái", states, NULL);
     if (session->role == ROLE_ADMIN) gtk_combo_box_set_active_id(bank->state, "UNDER_REVIEW");
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_container_add(GTK_CONTAINER(page), bar);
@@ -330,9 +349,12 @@ GtkWidget *ui_questions_create(ClientSession *session) {
         GtkWidget *import = ui_button(bar, "Nhập .txt", G_CALLBACK(import_file), bank);
         gtk_widget_set_name(import, "teacher-import");
     }
-    bank->notice = ui_dashboard_label("Chọn bộ lọc rồi bấm Tải danh sách.", "muted");
+    bank->notice = ui_dashboard_label("Đang tải danh sách câu hỏi…", "muted");
     bank->cards = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_add(GTK_CONTAINER(page), bank->notice);
     gtk_container_add(GTK_CONTAINER(page), bank->cards);
+    const char *initial[] = {"", "", "", "", gtk_combo_box_get_active_id(bank->state), "0"};
+    ui_live_bind(bank->cards, session, REQ_LIST_QUESTIONS, RES_LIST_QUESTIONS, sync_questions, bank);
+    ui_live_set(bank->cards, initial, 6, NULL);
     return page;
 }

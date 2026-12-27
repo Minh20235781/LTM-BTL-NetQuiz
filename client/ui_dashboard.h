@@ -10,5 +10,6 @@ GtkWidget *ui_dashboard_label(const char *text, const char *style);
 GtkWidget *ui_dashboard_card(void);
 GtkWidget *ui_dashboard_room_status(RoomState state);
 void ui_dashboard_apply_style(GtkWidget *root);
+GtkWidget *ui_centered_box(int maximum, int spacing);
 
 #endif

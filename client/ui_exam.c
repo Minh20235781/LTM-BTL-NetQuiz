@@ -160,6 +160,7 @@ static void release_exam_ui(ExamUi *ui) {
         g_free(ui->navigation);
         g_free(ui->title);
         g_free(ui->paper);
+        client_session_unref(ui->session);
         g_free(ui);
     }
 }
@@ -821,7 +822,7 @@ GtkWidget *ui_practice_exam_create(ClientSession *session, const char *title, lo
         return ui_dashboard_label("Không có câu hỏi nào để bắt đầu.", "muted");
     ExamUi *ui = g_new0(ExamUi, 1);
     ui->refs = 1;
-    ui->session = session;
+    ui->session = client_session_ref(session);
     ui->room_id = room_id;
     ui->title = g_strdup(title ? title : "Luyện tập");
     ui->practice = (room_id == 0);

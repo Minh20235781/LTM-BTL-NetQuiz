@@ -143,7 +143,7 @@ Lệnh `--check-db` kiểm tra cả các cột và trigger mới để phát hi�
 
 ## Cập nhật và kiểm thử phần Trọng
 
-Chạy `db/migrations/003_notifications.sql` trên DB hiện có trước khi cập nhật server. Chuông tải 20 thông báo gần nhất, cập nhật mỗi 5 giây và đánh dấu đã đọc khi mở.
+Chạy lại `db/migrations/003_notifications.sql` trên DB hiện có để cập nhật thông báo vắng mặt. Cập nhật đồng thời server và các client để hỗ trợ hai opcode chuẩn bị thi. Chuông tải 20 thông báo gần nhất, cập nhật mỗi 5 giây và đánh dấu đã đọc khi mở.
 
 Với DB đang dùng schema của bản 65133cb, áp dụng [migration 002](../db/migrations/002_subject_visibility.sql) một lần trước khi chạy server mới. Với DB trống, dùng schema.sql mới. Kiểm tra bằng `bash scripts/run-server.sh --check-db`. Không chạy lại schema khởi tạo trên DB đang có dữ liệu.
 
@@ -167,7 +167,7 @@ Nút **Lưu địa chỉ và cổng** chỉ lưu IPv4 và cổng trong thư mụ
 | 7 | `LIST_SUBJECTS`, `CREATE_ROOM`, `LIST_STUDENTS`, `ASSIGN_STUDENTS` |
 | 8 | `LIST_ROOMS` với phạm vi `OWNED`, `ASSIGNED` hoặc `ALL` |
 | 9 | `JOIN_ROOM` |
-| 10 | `START_ROOM`, `NOTIFY_START_EXAM`, `ACK_EXAM_RCV` |
+| 10 | `START_ROOM`, `EXAM_READY`, `NOTIFY_START_EXAM`, `ACK_EXAM_RCV` |
 | 11 | `UPDATE_ANS` với chỉ số câu và loại thay đổi |
 | 12 | `SUBMIT_EXAM`, `AUTO_SUBMIT`, `FINISH_ROOM`, `ADM_CLOSE_ROOM`, `ADM_CANCEL_ROOM` |
 
@@ -186,7 +186,7 @@ ORDER BY ts, id;
 
 ## Kiểm thử
 
-Đọc luồng thi từ `server/main.c` đến `server/exam_rpc.c` để theo dõi máy trạng thái trên luồng mạng. `server/exam_db.c` thực thi giao dịch trên worker. Cách ghép khung theo độ dài tương ứng trang 194–199 của slide LTM. Các trạng thái chờ ACK, làm bài và nộp bài áp dụng phần thiết kế giao thức ở trang 208–214.
+Đọc luồng thi từ `server/main.c` đến `server/exam_rpc.c` để theo dõi máy trạng thái trên luồng mạng. `server/exam_db.c` thực thi giao dịch trên worker. Cách ghép khung theo độ dài tương ứng trang 194–199 của slide LTM. Các trạng thái chuẩn bị, chờ ACK, làm bài và nộp bài áp dụng phần thiết kế giao thức ở trang 208–214.
 
 Sau khi build server, chạy kiểm thử phòng thi trên PostgreSQL thử nghiệm đã nạp `db/schema.sql`.
 
@@ -194,7 +194,7 @@ Sau khi build server, chạy kiểm thử phòng thi trên PostgreSQL thử nghi
 TEST_DATABASE_URL='postgresql://localhost/netquiz_test' make test-exam-db
 ```
 
-Lệnh này chạy hai cửa sổ GTK dưới Xvfb với tài khoản giảng viên và sinh viên, sau đó kiểm thử TCP trực tiếp cho RBAC, đổi đáp án, mất mạng, nộp trùng và ADMIN đóng/hủy phòng. Bài kiểm thử tạo dữ liệu riêng rồi dọn dữ liệu sau khi chạy. Để chỉ kiểm thử TCP, dùng `python3 tests/test_exam_db.py` với cùng biến môi trường.
+Bài kiểm thử đưa thời điểm bắt đầu trong DB tạm về sát hạn để kiểm tra tự phát đề, chấm vắng và khôi phục sau khi khởi động lại. Lệnh này chạy hai cửa sổ GTK dưới Xvfb với tài khoản giảng viên và sinh viên, sau đó kiểm thử TCP trực tiếp cho RBAC, đổi đáp án, mất mạng, nộp trùng và ADMIN đóng/hủy phòng. Bài kiểm thử tạo dữ liệu riêng rồi dọn dữ liệu sau khi chạy. Để chỉ kiểm thử TCP, dùng `python3 tests/test_exam_db.py` với cùng biến môi trường.
 
 Khi sinh viên bấm tham gia, `client/exam_network.c` nhận quyền đọc socket từ phiên đăng nhập. Worker dùng `poll()` để chờ dữ liệu, ghép khung bằng `protocol_recv_frame()` và kiểm tra từng chỉ số câu trước ACK. `client/ui_student.c` chuyển từ sảnh sang màn hình `client/ui_exam.c` khi nhận sự kiện đề hợp lệ. Đổi đáp án và nộp bài đi qua cùng một hàng đợi để giữ thứ tự. Điểm hiển thị lấy từ `RES_SUBMIT_EXAM`.
 

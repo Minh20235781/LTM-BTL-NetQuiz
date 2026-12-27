@@ -47,6 +47,8 @@ static void db_job_clear(DbJob *job) {
 
 void db_result_clear(DbResult *result) {
     if (!result) return;
+    free(result->join_reply);
+    result->join_reply = NULL;
     free(result->payload);
     result->payload = NULL;
     result->payload_len = 0;
