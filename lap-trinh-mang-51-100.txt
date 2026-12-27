@@ -1,0 +1,50 @@
+IT4062	HTTP	1	EXAM	Phương thức HTTP nào thường dùng để lấy tài nguyên?	POST	PATCH	DELETE	GET	D	GET yêu cầu biểu diễn của tài nguyên.
+IT4062	HTTP	1	PRACTICE	Mã HTTP nào báo tài nguyên không tìm thấy?	200	301	404	500	C	404 là Not Found.
+IT4062	HTTP	1	EXAM	Cổng mặc định của HTTPS là gì?	80	443	22	25	B	HTTPS mặc định dùng cổng 443.
+IT4062	HTTP	1	PRACTICE	Header nào cho biết kiểu nội dung phản hồi?	Content-Type	Host	User-Agent	Location	A	Content-Type mô tả kiểu dữ liệu.
+IT4062	HTTP	1	EXAM	Header nào chỉ độ dài thân thông điệp theo byte?	Accept	Date	Server	Content-Length	D	Content-Length tính số octet.
+IT4062	DNS	1	PRACTICE	Bản ghi nào chứa địa chỉ IPv6?	A	MX	AAAA	TXT	C	AAAA ánh xạ tên sang IPv6.
+IT4062	DNS	1	EXAM	Bản ghi nào chỉ máy chủ thư của miền?	A	MX	PTR	NS	B	MX chỉ máy chủ nhận thư.
+IT4062	Socket	1	PRACTICE	Họ địa chỉ nào dùng cho socket Unix cục bộ?	AF_UNIX	AF_INET	AF_INET6	AF_PACKET	A	AF_UNIX hỗ trợ giao tiếp nội bộ máy.
+IT4062	Socket	1	EXAM	Cờ nào cho phép xem dữ liệu mà chưa lấy khỏi hàng nhận?	MSG_OOB	MSG_MORE	MSG_DONTWAIT	MSG_PEEK	D	MSG_PEEK giữ dữ liệu trong hàng nhận.
+IT4062	Socket	1	PRACTICE	Cấu trúc nào đủ chỗ cho nhiều họ địa chỉ socket?	sockaddr_in	fd_set	sockaddr_storage	timeval	C	sockaddr_storage có kích thước và căn chỉnh phù hợp.
+IT4062	TCP	1	EXAM	Tùy chọn nào tắt thuật toán Nagle?	SO_KEEPALIVE	TCP_NODELAY	SO_BROADCAST	SO_REUSEADDR	B	TCP_NODELAY cho phép gửi đoạn nhỏ ngay.
+IT4062	UDP	1	PRACTICE	Tùy chọn nào cho phép gửi broadcast IPv4?	SO_BROADCAST	SO_RCVBUF	SO_ERROR	SO_LINGER	A	Socket cần được bật quyền broadcast.
+IT4062	Socket	1	EXAM	Hàm nào đọc giá trị tùy chọn socket?	setsockopt	getsockname	bind	getsockopt	D	getsockopt đọc tùy chọn theo cấp và tên.
+IT4062	Socket	1	PRACTICE	Hàm nào đặt cấu hình tùy chọn socket?	getpeername	getsockopt	setsockopt	accept	C	setsockopt nhận giá trị cấu hình mới.
+IT4062	I/O	1	EXAM	Hàm nào thường dùng để bật O_NONBLOCK trên Linux?	strlen	fcntl	memcpy	inet_ntop	B	fcntl với F_SETFL cập nhật cờ trạng thái.
+IT4062	TCP	2	PRACTICE	Server nghe trên cổng 8888. Client dùng cổng nguồn nào nếu không bind trước?	Cổng tạm do hệ điều hành chọn	Luôn là 8888	Luôn là 0	Luôn là 80	A	connect tự chọn cổng nguồn khả dụng.
+IT4062	TCP	2	EXAM	Hai client cùng kết nối đến một cổng server được phân biệt bằng gì?	Chỉ cổng server	Chỉ tên tiến trình	Chỉ độ dài gói	Bộ địa chỉ và cổng hai đầu	D	Bộ bốn giá trị nhận diện kết nối TCP.
+IT4062	HTTP	2	PRACTICE	Một phản hồi HTTP có Content-Length bằng 18. Đã đọc 7 byte thân. Còn bao nhiêu byte?	7	18	11	25	C	Lấy 18 trừ 7.
+IT4062	HTTP	2	EXAM	Client dùng HTTP/1.1 muốn tái sử dụng kết nối. Cần làm gì với thân phản hồi trước?	Đọc mỗi dòng trạng thái	Đọc hết theo quy tắc đóng khung	Gửi FIN ngay	Bỏ mọi byte còn lại	B	Cần xác định đúng đầu thông điệp kế tiếp.
+IT4062	HTTP	2	PRACTICE	Mã phản hồi nào báo yêu cầu thành công nhưng không có nội dung thân?	204	201	400	503	A	204 là No Content.
+IT4062	TCP	2	EXAM	Địa chỉ đích hợp lệ nhưng cổng không có dịch vụ lắng nghe thường gây lỗi nào?	EADDRINUSE	EINTR	ENOMEM	ECONNREFUSED	D	Máy đích có thể từ chối kết nối bằng RST.
+IT4062	UDP	2	PRACTICE	connect trên socket UDP giúp làm gì?	Bắt tay TCP	Bảo đảm thứ tự	Đặt đối tác mặc định	Tự truyền lại	C	UDP có thể chọn đích mặc định mà không bắt tay.
+IT4062	Socket	2	EXAM	Hàm inet_ntop cần bộ đệm tối thiểu theo hằng nào để chứa chuỗi IPv6 đầy đủ?	INET_ADDRSTRLEN	INET6_ADDRSTRLEN	FD_SETSIZE	SOMAXCONN	B	INET6_ADDRSTRLEN bao gồm ký tự kết thúc chuỗi.
+IT4062	TCP	2	PRACTICE	Cờ MSG_WAITALL có luôn bảo đảm đủ byte khi đầu kia đóng sớm không?	Không	Có	Chỉ khi dùng IPv6	Chỉ khi cổng lớn hơn 1024	A	recv vẫn có thể trả về ít hơn khi kết nối kết thúc.
+IT4062	I/O	2	EXAM	Khi poll báo POLLIN trên TCP, recv có thể trả về 0 không?	Không bao giờ	Chỉ khi cổng bằng 0	Chỉ khi dùng UDP	Có, khi đầu xa đóng chiều gửi	D	Kết thúc luồng cũng là trạng thái có thể đọc.
+IT4062	TCP	2	PRACTICE	Header 4 byte và thân 32 byte. Đã nhận 2 byte đầu khung. Cần đọc thêm bao nhiêu byte để đủ khung?	30	36	34	32	C	Tổng khung là 36 byte, trừ 2 byte đã nhận.
+IT4062	I/O	2	EXAM	Gửi 39 byte qua socket nonblocking. Hai lần send trả về 5 và 3. Offset tiếp theo tính từ đầu bộ đệm là bao nhiêu?	5	8	3	31	B	Đã gửi 5 cộng 3 byte.
+IT4062	UDP	2	PRACTICE	Ứng dụng gửi 4 datagram, mỗi datagram có 46 byte dữ liệu. Tổng số byte UDP gồm cả header 8 byte mỗi gói là bao nhiêu?	216	184	192	264	A	Mỗi datagram dài 54 byte.
+IT4062	TCP	2	EXAM	Một luồng chứa 5 khung đầy đủ, mỗi khung 53 byte, và 7 byte của khung tiếp theo. Tổng số byte trong bộ đệm là bao nhiêu?	265	300	60	272	D	Nhân độ dài mỗi khung với số khung rồi cộng phần dư.
+IT4062	I/O	2	PRACTICE	Server có 2 client, mỗi client còn 60 byte chờ gửi và giới hạn hàng đợi mỗi client là 68 byte. Tổng dung lượng còn trống là bao nhiêu byte?	8	120	16	136	C	Mỗi hàng đợi còn 8 byte.
+IT4062	TCP	2	EXAM	Header 4 byte và thân 67 byte. Đã nhận 3 byte đầu khung. Cần đọc thêm bao nhiêu byte để đủ khung?	64	68	71	67	B	Tổng khung là 71 byte, trừ 3 byte đã nhận.
+IT4062	I/O	2	PRACTICE	Gửi 74 byte qua socket nonblocking. Hai lần send trả về 5 và 4. Offset tiếp theo tính từ đầu bộ đệm là bao nhiêu?	9	5	4	65	A	Đã gửi 5 cộng 4 byte.
+IT4062	UDP	2	EXAM	Ứng dụng gửi 5 datagram, mỗi datagram có 81 byte dữ liệu. Tổng số byte UDP gồm cả header 8 byte mỗi gói là bao nhiêu?	405	413	505	445	D	Mỗi datagram dài 89 byte.
+IT4062	TCP	2	PRACTICE	Một luồng chứa 2 khung đầy đủ, mỗi khung 88 byte, và 7 byte của khung tiếp theo. Tổng số byte trong bộ đệm là bao nhiêu?	176	190	183	95	C	Nhân độ dài mỗi khung với số khung rồi cộng phần dư.
+IT4062	I/O	2	EXAM	Server có 3 client, mỗi client còn 95 byte chờ gửi và giới hạn hàng đợi mỗi client là 103 byte. Tổng dung lượng còn trống là bao nhiêu byte?	8	24	285	309	B	Mỗi hàng đợi còn 8 byte.
+IT4062	TCP	2	PRACTICE	Header 4 byte và thân 102 byte. Đã nhận 4 byte đầu khung. Cần đọc thêm bao nhiêu byte để đủ khung?	102	98	106	103	A	Tổng khung là 106 byte, trừ 4 byte đã nhận.
+IT4062	I/O	2	EXAM	Gửi 109 byte qua socket nonblocking. Hai lần send trả về 5 và 5. Offset tiếp theo tính từ đầu bộ đệm là bao nhiêu?	5	6	99	10	D	Đã gửi 5 cộng 5 byte.
+IT4062	UDP	3	PRACTICE	Ứng dụng gửi 2 datagram, mỗi datagram có 116 byte dữ liệu. Tổng số byte UDP gồm cả header 8 byte mỗi gói là bao nhiêu?	232	240	248	272	C	Mỗi datagram dài 124 byte.
+IT4062	TCP	3	EXAM	Một luồng chứa 3 khung đầy đủ, mỗi khung 123 byte, và 7 byte của khung tiếp theo. Tổng số byte trong bộ đệm là bao nhiêu?	369	376	390	130	B	Nhân độ dài mỗi khung với số khung rồi cộng phần dư.
+IT4062	I/O	3	PRACTICE	Server có 4 client, mỗi client còn 130 byte chờ gửi và giới hạn hàng đợi mỗi client là 138 byte. Tổng dung lượng còn trống là bao nhiêu byte?	32	8	520	552	A	Mỗi hàng đợi còn 8 byte.
+IT4062	TCP	3	EXAM	Header 4 byte và thân 137 byte. Đã nhận 5 byte đầu khung. Cần đọc thêm bao nhiêu byte để đủ khung?	132	141	137	136	D	Tổng khung là 141 byte, trừ 5 byte đã nhận.
+IT4062	I/O	3	PRACTICE	Gửi 144 byte qua socket nonblocking. Hai lần send trả về 5 và 2. Offset tiếp theo tính từ đầu bộ đệm là bao nhiêu?	5	2	7	137	C	Đã gửi 5 cộng 2 byte.
+IT4062	UDP	3	EXAM	Ứng dụng gửi 3 datagram, mỗi datagram có 151 byte dữ liệu. Tổng số byte UDP gồm cả header 8 byte mỗi gói là bao nhiêu?	453	477	461	513	B	Mỗi datagram dài 159 byte.
+IT4062	TCP	3	PRACTICE	Một luồng chứa 4 khung đầy đủ, mỗi khung 158 byte, và 7 byte của khung tiếp theo. Tổng số byte trong bộ đệm là bao nhiêu?	639	632	660	165	A	Nhân độ dài mỗi khung với số khung rồi cộng phần dư.
+IT4062	I/O	3	EXAM	Server có 5 client, mỗi client còn 165 byte chờ gửi và giới hạn hàng đợi mỗi client là 173 byte. Tổng dung lượng còn trống là bao nhiêu byte?	8	825	865	40	D	Mỗi hàng đợi còn 8 byte.
+IT4062	TCP	3	PRACTICE	Header 4 byte và thân 172 byte. Đã nhận 2 byte đầu khung. Cần đọc thêm bao nhiêu byte để đủ khung?	170	176	174	172	C	Tổng khung là 176 byte, trừ 2 byte đã nhận.
+IT4062	I/O	3	EXAM	Gửi 179 byte qua socket nonblocking. Hai lần send trả về 5 và 3. Offset tiếp theo tính từ đầu bộ đệm là bao nhiêu?	5	8	3	171	B	Đã gửi 5 cộng 3 byte.
+IT4062	UDP	3	PRACTICE	Ứng dụng gửi 4 datagram, mỗi datagram có 186 byte dữ liệu. Tổng số byte UDP gồm cả header 8 byte mỗi gói là bao nhiêu?	776	744	752	824	A	Mỗi datagram dài 194 byte.
+IT4062	TCP	3	EXAM	Một luồng chứa 5 khung đầy đủ, mỗi khung 193 byte, và 7 byte của khung tiếp theo. Tổng số byte trong bộ đệm là bao nhiêu?	965	1000	200	972	D	Nhân độ dài mỗi khung với số khung rồi cộng phần dư.
+IT4062	I/O	3	PRACTICE	Server có 2 client, mỗi client còn 200 byte chờ gửi và giới hạn hàng đợi mỗi client là 208 byte. Tổng dung lượng còn trống là bao nhiêu byte?	8	400	16	416	C	Mỗi hàng đợi còn 8 byte.

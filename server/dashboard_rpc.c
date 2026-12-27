@@ -1,6 +1,7 @@
 #include "dashboard_rpc.h"
 #include "room_rpc.h"
 #include "question_bank.h"
+#include "question.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -51,10 +52,10 @@ static void load_stats(PGconn *conn, const DbJob *job, DbResult *out) {
 
 void dashboard_rpc_run(PGconn *conn, const DbJob *job, DbResult *out) {
     char scratch[MAX_PAYLOAD_SIZE + 1];
-    const char *args[16];
+    const char *args[1 + Q_BATCH * Q_FIELDS];
     size_t count;
     if (protocol_unpack_fields((const uint8_t *)job->payload, job->payload_len,
-                               scratch, sizeof(scratch), args, 16, &count)) {
+                               scratch, sizeof(scratch), args, sizeof(args) / sizeof(*args), &count)) {
         rpc_error(out, "INVALID_PAYLOAD");
         return;
     }

@@ -72,7 +72,13 @@ int main(int argc, char **argv) {
     if (has_endpoint && protocol_parse_port(argv[index + 1], &port)) { fprintf(stderr, "Invalid port.\n"); return 1; }
     if (!gtk_init_check(NULL, NULL)) { fprintf(stderr, "No GTK display. Use WSLg or xvfb-run for tests.\n"); return 1; }
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(window), preview ? preview->title : "NetQuiz");
+    const char *title = preview ? preview->title : "NetQuiz";
+    gtk_window_set_title(GTK_WINDOW(window), title);
+    GtkHeaderBar *header = GTK_HEADER_BAR(gtk_header_bar_new());
+    gtk_header_bar_set_title(header, title);
+    gtk_header_bar_set_show_close_button(header, TRUE);
+    gtk_header_bar_set_decoration_layout(header, ":minimize,maximize,close");
+    gtk_window_set_titlebar(GTK_WINDOW(window), GTK_WIDGET(header));
     gtk_window_set_default_size(GTK_WINDOW(window), preview ? preview->width : 780, preview ? 740 : 510);
     GtkWidget *content = preview ? preview->create() : ui_login_create(has_endpoint || smoke ? host : NULL, port);
     gtk_container_add(GTK_CONTAINER(window), content);

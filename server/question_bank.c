@@ -1,4 +1,5 @@
 #include "question_bank.h"
+#include "question.h"
 #include "room_rpc.h"
 #include <stdio.h>
 #include <string.h>
@@ -139,6 +140,42 @@ static void review(PGconn *conn, const DbJob *job, DbResult *out, const char **f
     saved(out, rows, f[1], "INVALID_STATE");
 }
 
+static void import_questions(PGconn *conn, const DbJob *job, DbResult *out, const char **f, size_t n) {
+    const char *params[1 + Q_BATCH * Q_FIELDS] = {job->room_user_id};
+    memcpy(params + 1, f + 1, (n - 1) * sizeof(*f));
+    char sql[16384];
+    size_t used = snprintf(sql, sizeof(sql),
+        "INSERT INTO public.questions(created_by,status,subject_code,topic,difficulty,usage_type,"
+        " content,opt_a,opt_b,opt_c,opt_d,correct_opt,explanation)"
+        " SELECT $1::uuid,'UNDER_REVIEW',"
+        " (SELECT code FROM public.subjects WHERE code=q.subject AND NOT hidden),"
+        " q.topic,q.level::smallint,q.usage,q.content,q.a,q.b,q.c,q.d,q.answer,q.explanation FROM (VALUES ");
+    for (size_t i = 1; i < n; i += Q_FIELDS) {
+        if (!question_valid(f + i)) {
+            rpc_error(out, "INVALID_PAYLOAD");
+            return;
+        }
+        int written = snprintf(sql + used, sizeof(sql) - used,
+            "%s($%zu::text,$%zu,$%zu,$%zu,$%zu,$%zu,$%zu,$%zu,$%zu,$%zu,$%zu)",
+            i == 1 ? "" : ",", i+1,i+2,i+3,i+4,i+5,i+6,i+7,i+8,i+9,i+10,i+11);
+        if (written < 0 || (size_t)written >= sizeof(sql) - used) {
+            rpc_error(out, "DB_ERROR");
+            return;
+        }
+        used += (size_t)written;
+    }
+    snprintf(sql + used, sizeof(sql) - used,
+        ") q(subject,topic,level,usage,content,a,b,c,d,answer,explanation) RETURNING id");
+    PGresult *rows = PQexecParams(conn, sql, (int)n, NULL, params, NULL, NULL, 0);
+    const char *state = PQresultErrorField(rows, PG_DIAG_SQLSTATE);
+    if (state && !strcmp(state, "23502")) {
+        PQclear(rows);
+        rpc_error(out, "UNKNOWN_SUBJECT");
+        return;
+    }
+    saved(out, rows, "IMPORT", "INVALID_STATE");
+}
+
 void question_bank_run(PGconn *conn, const DbJob *job, DbResult *out, const char **f, size_t n) {
     switch (job->opcode) {
     case REQ_LIST_SUBJECTS:
@@ -160,6 +197,10 @@ void question_bank_run(PGconn *conn, const DbJob *job, DbResult *out, const char
         }
         break;
     case REQ_ADD_QUESTION:
+        if (n > 1 && n <= 1 + Q_BATCH * Q_FIELDS && (n - 1) % Q_FIELDS == 0 && !strcmp(f[0], "SEND")) {
+            import_questions(conn, job, out, f, n);
+            return;
+        }
         if (n == 11) {
             save_draft(conn, job, out, f, NULL);
             return;

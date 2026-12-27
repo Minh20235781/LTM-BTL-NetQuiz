@@ -86,6 +86,14 @@ def main():
                 call(teacher, 0x50, 0x59, *draft)
             assert questions(teacher)[0] == "5" and questions(teacher, offset=5)[0] == "1"
             assert questions(other)[0] == "1"
+            assert call(teacher, 0x50, 0xff, "SEND", *draft, "missing", *draft[1:]) == b"UNKNOWN_SUBJECT"
+            assert questions(admin, "UNDER_REVIEW") == ["0"]
+            batch = [value for i in range(50) for value in (draft[:4] + [f"Import {i}"] + draft[5:])]
+            ids = unpack_fields(call(teacher, 0x50, 0x59, "SEND", *batch))
+            assert len(set(ids)) == 50
+            assert questions(admin, "UNDER_REVIEW")[0] == "5"
+            assert questions(other, "UNDER_REVIEW") == ["0"]
+            assert sql(f"SELECT count(*) FROM questions WHERE subject_code='{prefix}' AND status='UNDER_REVIEW'") == "50"
             stats = unpack_fields(call(admin, 0x7a, 0x7b))
             assert len(stats) == 7 and int(stats[3]) == 5
             for _ in range(20):

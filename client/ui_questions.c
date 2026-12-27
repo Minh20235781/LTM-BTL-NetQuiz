@@ -2,6 +2,9 @@
 #include "ui_dashboard.h"
 #include "ui_forms.h"
 #include "ui_room_rpc.h"
+#include "question.h"
+#include <glib/gstdio.h>
+#include <stdio.h>
 #include <string.h>
 
 /* Thứ tự một dòng RES_LIST_QUESTIONS, xem docs/protocol.md. */
@@ -30,6 +33,7 @@ static void edit_question(GtkButton *button, gpointer data) {
     Bank *bank = data;
     char **row = g_object_get_data(G_OBJECT(button), "row");
     UiForm form = ui_form_create(GTK_WIDGET(button), row ? "Sửa bản nháp" : "Soạn câu hỏi", "Lưu nháp");
+    if (!row) gtk_dialog_add_button(GTK_DIALOG(form.dialog), "Lưu và gửi duyệt", GTK_RESPONSE_APPLY);
     GtkComboBoxText *subject = ui_form_combo(&form, "Môn học", NULL, 0);
     gtk_widget_set_name(GTK_WIDGET(subject), "draft-subject");
     const char *error = ui_subjects_load(GTK_WIDGET(button), bank->session, subject);
@@ -62,21 +66,25 @@ static void edit_question(GtkButton *button, gpointer data) {
     }
     gtk_widget_show_all(form.dialog);
     gboolean saved = FALSE;
-    while (gtk_dialog_run(GTK_DIALOG(form.dialog)) == GTK_RESPONSE_ACCEPT) {
+    gboolean send = FALSE;
+    for (;;) {
+        int response = gtk_dialog_run(GTK_DIALOG(form.dialog));
+        if (response != GTK_RESPONSE_ACCEPT && response != GTK_RESPONSE_APPLY) break;
+        send = response == GTK_RESPONSE_APPLY;
         const char *code = gtk_combo_box_get_active_id(GTK_COMBO_BOX(subject));
         if (!code) {
             gtk_label_set_text(form.status, "Chọn môn đang mở.");
             continue;
         }
         const char *numbers[] = {"1", "2", "3"};
-        const char *args[] = {row ? row[ID] : "", code, gtk_entry_get_text(topic),
+        const char *args[] = {row ? row[ID] : "SEND", code, gtk_entry_get_text(topic),
             numbers[gtk_combo_box_get_active(GTK_COMBO_BOX(level))],
             gtk_combo_box_get_active(GTK_COMBO_BOX(usage)) ? "PRACTICE" : "EXAM",
             gtk_entry_get_text(text), gtk_entry_get_text(choices[0]), gtk_entry_get_text(choices[1]),
             gtk_entry_get_text(choices[2]), gtk_entry_get_text(choices[3]),
             letters[gtk_combo_box_get_active(GTK_COMBO_BOX(correct))], gtk_entry_get_text(explanation)};
         error = ui_query(form.dialog, bank->session, row ? REQ_EDIT_QUESTION : REQ_ADD_QUESTION,
-                         RES_SAVED, row ? args : args + 1, row ? 12 : 11, NULL);
+                         RES_SAVED, row || send ? args : args + 1, row || send ? 12 : 11, NULL);
         if (!error) { saved = TRUE; break; }
         gtk_label_set_text(form.status, error);
     }
@@ -86,9 +94,79 @@ static void edit_question(GtkButton *button, gpointer data) {
         gtk_entry_set_text(bank->topic, "");
         gtk_combo_box_set_active(bank->level, 0);
         gtk_combo_box_set_active(bank->usage, 0);
-        gtk_combo_box_set_active_id(bank->state, "DRAFT");
+        gtk_combo_box_set_active_id(bank->state, send ? "UNDER_REVIEW" : "DRAFT");
         refresh(bank, 0);
     }
+}
+
+static void import_file(GtkButton *source, gpointer data) {
+    Bank *bank = data;
+    GtkWidget *dialog = gtk_file_chooser_dialog_new("Nhập câu hỏi từ TXT",
+        GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(source))), GTK_FILE_CHOOSER_ACTION_OPEN,
+        "Hủy", GTK_RESPONSE_CANCEL, "Kiểm tra file", GTK_RESPONSE_ACCEPT, NULL);
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "Văn bản UTF-8 (*.txt)");
+    gtk_file_filter_add_pattern(filter, "*.[tT][xX][tT]");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
+    gtk_file_chooser_set_extra_widget(GTK_FILE_CHOOSER(dialog),
+        gtk_label_new("Mỗi dòng một câu, cách nhau bằng Tab\nMã môn · Chủ đề · 1/2/3 · EXAM/PRACTICE · Câu hỏi · A · B · C · D · Đáp án · Giải thích"));
+    char *path = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT ?
+        gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog)) : NULL;
+    gtk_widget_destroy(dialog);
+    if (!path) return;
+    FILE *file = g_fopen(path, "rb");
+    g_free(path);
+    char *text = g_malloc(MAX_PAYLOAD_SIZE + 1);
+    size_t size = file ? fread(text, 1, MAX_PAYLOAD_SIZE + 1, file) : 0;
+    gboolean valid = file && !ferror(file) && size && size <= MAX_PAYLOAD_SIZE &&
+                     g_utf8_validate(text, size, NULL);
+    if (file) fclose(file);
+    if (!valid) {
+        gtk_label_set_text(GTK_LABEL(bank->notice), "Cần file UTF-8 có nội dung và tối đa 64 KiB.");
+        g_free(text);
+        return;
+    }
+    text[size] = 0;
+    char **lines = g_strsplit(g_str_has_prefix(text, "\xef\xbb\xbf") ? text + 3 : text, "\n", -1);
+    GString *request = g_string_new(NULL);
+    ui_room_field(request, "SEND");
+    int count = 0;
+    for (int i = 0; lines[i]; ++i) {
+        g_strchomp(lines[i]);
+        if (!*lines[i]) continue;
+        char **fields = g_strsplit(lines[i], "\t", -1);
+        valid = ++count <= Q_BATCH && g_strv_length(fields) == Q_FIELDS &&
+                question_valid((const char *const *)fields);
+        if (valid) {
+            for (int j = 0; j < Q_FIELDS; ++j) ui_room_field(request, fields[j]);
+        } else {
+            char *message = g_strdup_printf("Dòng %d không hợp lệ. Kiểm tra 11 cột, đáp án và giới hạn 50 câu.", i + 1);
+            gtk_label_set_text(GTK_LABEL(bank->notice), message);
+            g_free(message);
+        }
+        g_strfreev(fields);
+        if (!valid) break;
+    }
+    if (valid && !count) gtk_label_set_text(GTK_LABEL(bank->notice), "File chưa có câu hỏi.");
+    if (valid && count) {
+        char *message = g_strdup_printf("Gửi %d câu hỏi cho quản trị viên xét duyệt?", count);
+        if (ui_confirm(bank->cards, "Nhập câu hỏi", message, "Gửi duyệt")) {
+            const char *error = ui_room_rpc(bank->cards, bank->session, REQ_ADD_QUESTION, RES_SAVED, request, NULL);
+            if (error) gtk_label_set_text(GTK_LABEL(bank->notice), error);
+            else {
+                gtk_entry_set_text(bank->subject, "");
+                gtk_entry_set_text(bank->topic, "");
+                gtk_combo_box_set_active(bank->level, 0);
+                gtk_combo_box_set_active(bank->usage, 0);
+                gtk_combo_box_set_active_id(bank->state, "UNDER_REVIEW");
+                refresh(bank, 0);
+            }
+        }
+        g_free(message);
+    }
+    g_string_free(request, TRUE);
+    g_strfreev(lines);
+    g_free(text);
 }
 
 static void change_state(GtkButton *button, gpointer data) {
@@ -228,6 +306,8 @@ GtkWidget *ui_questions_create(ClientSession *session) {
     if (session->role == ROLE_TEACHER) {
         GtkWidget *add = ui_button(bar, "Soạn câu hỏi", G_CALLBACK(edit_question), bank);
         gtk_widget_set_name(add, "teacher-add-draft");
+        GtkWidget *import = ui_button(bar, "Nhập .txt", G_CALLBACK(import_file), bank);
+        gtk_widget_set_name(import, "teacher-import");
     }
     bank->notice = ui_dashboard_label("Chọn bộ lọc rồi bấm Tải danh sách.", "muted");
     bank->cards = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);

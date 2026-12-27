@@ -259,6 +259,12 @@ int client_session_request(ClientSession *sess, uint8_t req_opcode,
             action = NULL;
     }
     if (sess->sockfd < 0) {
+        /* Phiên đã xác thực gắn với socket cũ. Chỉ đăng nhập hoặc đăng ký mới mở socket khác. */
+        if (req_opcode != REQ_LOGIN && req_opcode != REQ_REGISTER && req_opcode != REQ_RECONNECT) {
+            pthread_mutex_unlock(&sess->io_lock);
+            free(req_buf);
+            return -1;
+        }
         sess->sockfd = client_connect_tcp(sess->host, sess->port, 5);
         if (sess->sockfd < 0) {
             char err_detail[128];

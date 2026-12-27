@@ -97,11 +97,14 @@ ADMIN có thể bỏ trường hành động để dùng `CLOSE`. Với phòng �
 
 ## Kết quả, ngân hàng câu hỏi và quản trị
 
+Trong **Ngân hàng câu hỏi**, giảng viên có thể chọn **Lưu nháp** hoặc **Lưu và gửi duyệt**. Nút **Nhập .txt** gửi cả lô để duyệt sau khi xác nhận. Dùng file UTF-8, mỗi dòng một câu, không có tiêu đề, 11 trường cách nhau bằng Tab theo thứ tự của lệnh 50. Mã môn phải tồn tại và đang mở. Mỗi lượt tối đa 50 câu trong một khung 64 KiB. Nếu một câu lỗi, cả lô bị hủy. Xem [file mẫu](mau-cau-hoi.txt).
+
 Mỗi yêu cầu bắt đầu bằng token. Trong bảng dưới, các trường còn lại được liệt kê theo thứ tự, ngăn cách trên mạng bằng `|`. Offset bắt đầu từ 0. Lịch sử và bảng điểm mặc định dùng offset 0. Ngày hiển thị theo giờ Việt Nam.
 
 | Opcode hex | Trường sau token | Kết quả |
 |---|---|---|
 | 50 | Mã môn, chủ đề, độ khó 1–3, EXAM/PRACTICE, nội dung, A, B, C, D, đáp án đúng, giải thích | 59 và ID nháp |
+| 50 | SEND, sau đó 1–50 nhóm 11 trường như trên | 59 và các ID đang chờ duyệt |
 | 55 | ID nháp rồi 11 trường như 50 | 59 và ID |
 | 54 | ID nháp | 59 và ID câu chờ duyệt |
 | 51 | ID, APPROVED/REJECTED, ghi chú (bắt buộc khi trả lại) | 59 và ID |
