@@ -1,5 +1,6 @@
 #include "room_rpc.h"
 #include "room_setup.h"
+#include "question.h"
 
 #include <inttypes.h>
 #include <limits.h>
@@ -132,6 +133,94 @@ static void load_results(PGconn *conn, const DbJob *job, DbResult *result, const
     PQclear(rows);
 }
 
+static void list_questions(PGconn *conn, const DbJob *job, DbResult *result, const char *offset) {
+    const char *params[] = {job->room_user_id, role_name(job->room_role), offset};
+    PGresult *rows = PQexecParams(conn,
+        "SELECT q.subject_code,q.topic,q.difficulty,q.usage_type,q.content,q.opt_a,q.opt_b,"
+        " q.opt_c,q.opt_d,q.correct_opt,q.explanation,q.id,q.status,q.review_note,c.username,s.name"
+        " FROM public.questions q JOIN public.users c ON c.id=q.created_by"
+        " JOIN public.subjects s ON s.code=q.subject_code"
+        " JOIN public.users u ON u.id=$1::uuid AND u.role=$2 AND u.status='ACTIVE' AND NOT u.must_change_pwd"
+        " WHERE u.role='ADMIN' OR (u.role='TEACHER' AND (q.created_by=u.id OR q.status='APPROVED'))"
+        " ORDER BY (q.status='UNDER_REVIEW') DESC,q.id DESC LIMIT 8 OFFSET $3::int",
+        3, NULL, params, NULL, NULL, 0);
+    reply_rows(result, RES_LIST_QUESTIONS, rows);
+    PQclear(rows);
+}
+
+static const char *save_questions(PGconn *conn, const DbJob *job, const char **fields, size_t count) {
+    if (count < 1 + Q_FIELDS || (count - 1) % Q_FIELDS || count > 1 + Q_FIELDS * Q_BATCH)
+        return "INVALID_PAYLOAD";
+    int send = !strcmp(fields[0], "SEND");
+    int edit = !send && strcmp(fields[0], "0") != 0;
+    if (edit && (count != 1 + Q_FIELDS || number(fields[0], INT64_MAX) <= 0))
+        return "INVALID_PAYLOAD";
+    for (size_t i = 1; i < count; i += Q_FIELDS)
+        if (!question_valid(fields + i)) return "INVALID_PAYLOAD";
+    const char *params[2 + Q_FIELDS * Q_BATCH] = {job->room_user_id, fields[0]};
+    memcpy(params + 2, fields + 1, (count - 1) * sizeof(*fields));
+    char insert[16384];
+    const char *sql =
+        "UPDATE public.questions SET subject_code=$3,topic=$4,difficulty=$5::smallint,usage_type=$6,"
+        " content=$7,opt_a=$8,opt_b=$9,opt_c=$10,opt_d=$11,correct_opt=$12,explanation=$13"
+        " WHERE id=$2::bigint AND created_by=$1::uuid AND status='DRAFT'"
+        " AND EXISTS (SELECT 1 FROM public.users WHERE id=$1::uuid AND role='TEACHER'"
+        " AND status='ACTIVE' AND NOT must_change_pwd)";
+    if (!edit) {
+        size_t used = (size_t)snprintf(insert, sizeof(insert),
+            "INSERT INTO public.questions(created_by,status,subject_code,topic,difficulty,usage_type,"
+            " content,opt_a,opt_b,opt_c,opt_d,correct_opt,explanation)"
+            " SELECT u.id,CASE WHEN $2='SEND' THEN 'UNDER_REVIEW' ELSE 'DRAFT' END,q.*"
+            " FROM public.users u CROSS JOIN (VALUES ");
+        for (size_t i = 1; i < count; i += Q_FIELDS) {
+            int written = snprintf(insert + used, sizeof(insert) - used,
+                "%s($%zu::text,$%zu::text,$%zu::smallint,$%zu::text,$%zu::text,$%zu::text,"
+                "$%zu::text,$%zu::text,$%zu::text,$%zu::char(1),$%zu::text)",
+                i == 1 ? "" : ",", i+2, i+3, i+4, i+5, i+6, i+7, i+8, i+9, i+10, i+11, i+12);
+            if (written < 0 || (size_t)written >= sizeof(insert) - used) return "DB_ERROR";
+            used += (size_t)written;
+        }
+        const char *suffix = ") q WHERE u.id=$1::uuid AND u.role='TEACHER' AND u.status='ACTIVE' AND NOT u.must_change_pwd";
+        if (strlen(suffix) >= sizeof(insert) - used) return "DB_ERROR";
+        strcpy(insert + used, suffix);
+        sql = insert;
+    }
+    PGresult *row = PQexecParams(conn, sql, (int)count + 1, NULL, params, NULL, NULL, 0);
+    const char *error = NULL;
+    if (PQresultStatus(row) != PGRES_COMMAND_OK) {
+        const char *state = PQresultErrorField(row, PG_DIAG_SQLSTATE);
+        error = state && !strcmp(state, "23503") ? "UNKNOWN_SUBJECT" : "DB_ERROR";
+    } else if (strtoul(PQcmdTuples(row), NULL, 10) != (count - 1) / Q_FIELDS) {
+        error = "QUESTION_STATE";
+    }
+    PQclear(row);
+    return error;
+}
+
+static const char *review_question(PGconn *conn, const DbJob *job, const char **f, size_t count) {
+    int submit = job->opcode == REQ_SUBMIT_REVIEW;
+    if (count != (submit ? 1 : 3) || number(f[0], INT64_MAX) <= 0) return "INVALID_PAYLOAD";
+    if (!submit && (strlen(f[2]) > 1600 || (strcmp(f[1], "APPROVED") &&
+        (strcmp(f[1], "DRAFT") || !f[2][strspn(f[2], " \t\r\n")])))) return "INVALID_PAYLOAD";
+    const char *params[] = {job->room_user_id, f[0], submit ? NULL : f[1], submit ? NULL : f[2]};
+    const char *sql = submit ?
+        "UPDATE public.questions SET status='UNDER_REVIEW',review_note=NULL"
+        " WHERE id=$2::bigint AND created_by=$1::uuid AND status='DRAFT'"
+        " AND EXISTS (SELECT 1 FROM public.users WHERE id=$1::uuid AND role='TEACHER'"
+        " AND status='ACTIVE' AND NOT must_change_pwd)" :
+        "UPDATE public.questions SET status=$3,review_note=nullif($4,''),"
+        " approved_by=CASE WHEN $3='APPROVED' THEN $1::uuid END,"
+        " approved_at=CASE WHEN $3='APPROVED' THEN now() END"
+        " WHERE id=$2::bigint AND status='UNDER_REVIEW'"
+        " AND EXISTS (SELECT 1 FROM public.users WHERE id=$1::uuid AND role='ADMIN'"
+        " AND status='ACTIVE' AND NOT must_change_pwd)";
+    PGresult *row = PQexecParams(conn, sql, submit ? 2 : 4, NULL, params, NULL, NULL, 0);
+    const char *error = PQresultStatus(row) != PGRES_COMMAND_OK ? "DB_ERROR" :
+                        strcmp(PQcmdTuples(row), "1") ? "QUESTION_STATE" : NULL;
+    PQclear(row);
+    return error;
+}
+
 void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
     char scratch[MAX_PAYLOAD_SIZE + 1];
     const char *fields[MAX_PAYLOAD_SIZE / 4 + 1];
@@ -143,6 +232,22 @@ void room_rpc_run(PGconn *conn, const DbJob *job, DbResult *result) {
         return;
     }
     RoomSetupStatus status = ROOM_SETUP_INVALID_INPUT;
+    if (job->opcode == REQ_LIST_QUESTIONS && count == 1 && number(fields[0], INT_MAX) >= 0) {
+        list_questions(conn, job, result, fields[0]);
+        return;
+    }
+    if (job->opcode == REQ_ADD_QUESTION || job->opcode == REQ_SUBMIT_REVIEW ||
+        job->opcode == REQ_REVIEW_QUES) {
+        const char *error = job->opcode == REQ_ADD_QUESTION ?
+            save_questions(conn, job, fields, count) : review_question(conn, job, fields, count);
+        if (error) room_error(result, error);
+        else {
+            snprintf(result->audit_detail, sizeof(result->audit_detail), "question=%s count=%zu",
+                     fields[0], job->opcode == REQ_ADD_QUESTION ? (count - 1) / Q_FIELDS : 1);
+            room_reply(result, job->opcode, NULL, 0);
+        }
+        return;
+    }
     if (job->opcode == REQ_VIEW_RESULTS && count == 1 && number(fields[0], INT64_MAX) > 0) {
         load_results(conn, job, result, fields[0]);
         return;

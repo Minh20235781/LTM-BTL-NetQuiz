@@ -5,6 +5,8 @@
 #include "exam_network.h"
 #include "protocol.h"
 
+GtkWidget *ui_question_bank(ClientSession *session, const GString *subjects);
+
 typedef struct {
     char *id, *name, *subject, *roster, *owner, *submitted;
     unsigned questions, minutes, easy, medium, hard;

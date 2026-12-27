@@ -1,0 +1,50 @@
+IT4062	Socket	1	EXAM	Hàm socket() trả về gì khi thành công trên Linux?	Địa chỉ IP	Bộ mô tả tệp	Số byte đã gửi	Tên máy	B	Socket được truy cập qua một số nguyên không âm.
+IT4062	Socket	1	PRACTICE	Hằng nào chọn họ địa chỉ IPv4?	AF_INET	AF_INET6	AF_UNIX	AF_PACKET	A	AF_INET dành cho IPv4.
+IT4062	Socket	1	EXAM	Kiểu socket nào thường dùng cho TCP?	SOCK_DGRAM	SOCK_RAW	SOCK_SEQPACKET	SOCK_STREAM	D	TCP cung cấp luồng byte.
+IT4062	Socket	1	PRACTICE	Kiểu socket nào thường dùng cho UDP?	SOCK_STREAM	SOCK_RAW	SOCK_DGRAM	SOCK_RDM	C	UDP truyền từng datagram.
+IT4062	Socket	1	EXAM	Hàm nào gắn socket với địa chỉ cục bộ?	listen	bind	accept	connect	B	bind chọn địa chỉ và cổng cục bộ.
+IT4062	TCP	1	PRACTICE	Hàm nào chuyển socket TCP sang trạng thái lắng nghe?	listen	send	recv	close	A	listen cho phép xếp hàng kết nối đến.
+IT4062	TCP	1	EXAM	Hàm nào lấy kết nối mới từ hàng chờ?	bind	socket	shutdown	accept	D	accept trả về một socket đã kết nối.
+IT4062	TCP	1	PRACTICE	Client TCP gọi hàm nào để kết nối đến server?	listen	accept	connect	bind	C	connect nhận địa chỉ của máy đích.
+IT4062	TCP	1	EXAM	Hàm nào gửi dữ liệu trên socket đã kết nối?	listen	send	bind	poll	B	send chuyển dữ liệu cho ngăn xếp mạng.
+IT4062	TCP	1	PRACTICE	Hàm nào đọc dữ liệu từ socket đã kết nối?	recv	accept	setsockopt	connect	A	recv đọc dữ liệu vào bộ đệm.
+IT4062	UDP	1	EXAM	Hàm nào gửi datagram tới địa chỉ đích chỉ định?	listen	accept	read	sendto	D	sendto nhận địa chỉ đích cho từng lần gửi.
+IT4062	UDP	1	PRACTICE	Hàm nào nhận datagram và lấy địa chỉ nguồn?	sendto	bind	recvfrom	listen	C	recvfrom có tham số lưu địa chỉ bên gửi.
+IT4062	Địa chỉ	1	EXAM	Cấu trúc nào lưu địa chỉ socket IPv4?	sockaddr_in6	sockaddr_in	addrinfo	fd_set	B	sockaddr_in chứa địa chỉ IPv4 và cổng.
+IT4062	Địa chỉ	1	PRACTICE	Hàm nào đổi cổng 16 bit sang thứ tự byte mạng?	htons	htonl	ntohs	ntohl	A	htons chuyển số 16 bit từ host sang network.
+IT4062	Địa chỉ	1	EXAM	Hàm nào đổi địa chỉ IP dạng chuỗi sang nhị phân?	inet_ntop	ntohs	getpeername	inet_pton	D	inet_pton phân tích chuỗi địa chỉ.
+IT4062	DNS	2	PRACTICE	Hàm nào phân giải tên máy thành danh sách địa chỉ dùng cho socket?	getsockname	getsockopt	getaddrinfo	getpid	C	getaddrinfo trả về danh sách addrinfo.
+IT4062	TCP	2	EXAM	TCP cung cấp cho ứng dụng dạng dữ liệu nào?	Các bản ghi cố định	Luồng byte	Chuỗi khung Ethernet	Từng gói IP riêng biệt	B	Ứng dụng tự xác định ranh giới thông điệp.
+IT4062	UDP	2	PRACTICE	UDP có bảo đảm giao hàng không?	Không	Có với IPv4	Có khi dùng bind	Có khi dùng recvfrom	A	Ứng dụng phải tự xử lý mất gói nếu cần.
+IT4062	Địa chỉ	2	EXAM	Địa chỉ IPv4 nào thường dùng để thử client và server trên cùng máy?	224.0.0.1	255.255.255.255	0.0.0.0	127.0.0.1	D	127.0.0.1 là địa chỉ loopback.
+IT4062	Socket	2	PRACTICE	Hàm nào giải phóng bộ mô tả socket trên Linux?	free	fclose	close	unlink	C	close giải phóng bộ mô tả tệp.
+IT4062	TCP	2	EXAM	Sau accept thành công, server dùng socket nào để trao đổi với client mới?	Socket lắng nghe	Socket do accept trả về	Socket UDP bất kỳ	Socket chưa bind	B	Mỗi kết nối có socket riêng.
+IT4062	TCP	2	PRACTICE	recv trả về 0 trên TCP khi yêu cầu đọc số byte dương có nghĩa gì?	Đầu kia đã đóng chiều gửi và dữ liệu đã đọc hết	Chưa có dữ liệu	Bộ đệm đầy	Socket chưa tạo	A	Giá trị 0 báo kết thúc luồng.
+IT4062	TCP	2	EXAM	send trả về 40 khi yêu cầu gửi 100 byte. Cần làm gì?	Gửi lại cả 100 byte	Đóng socket	Bỏ qua phần còn lại	Gửi tiếp 60 byte từ vị trí 40	D	send có thể chỉ nhận một phần dữ liệu.
+IT4062	TCP	2	PRACTICE	Hai lần send liên tiếp có thể được nhận trong một lần recv không?	Không	Chỉ với UDP	Có	Chỉ khi dùng port 80	C	TCP không giữ ranh giới giữa các lần gửi.
+IT4062	UDP	2	EXAM	recvfrom dùng bộ đệm quá nhỏ trên Linux, phần đuôi datagram sẽ thế nào?	Được đọc ở lần sau	Bị bỏ	Tự gửi lại	Chuyển thành TCP	B	Mỗi lần nhận tiêu thụ một datagram.
+IT4062	Socket	2	PRACTICE	Hàm nào lấy địa chỉ cục bộ của socket sau bind?	getsockname	getpeername	inet_ntop	gethostname	A	getsockname trả về địa chỉ cục bộ.
+IT4062	Socket	2	EXAM	Hàm nào lấy địa chỉ đối tác của socket TCP đã kết nối?	getsockname	listen	socket	getpeername	D	getpeername trả về địa chỉ đầu xa.
+IT4062	Địa chỉ	2	PRACTICE	bind cổng 0 có tác dụng gì?	Chặn mọi kết nối	Chọn cổng 80	Hệ điều hành chọn cổng khả dụng	Chuyển sang UDP	C	Cổng 0 yêu cầu cấp cổng tự động.
+IT4062	Socket	2	EXAM	Server IPv4 bind INADDR_ANY lắng nghe trên đâu?	Chỉ loopback	Các địa chỉ IPv4 cục bộ	Chỉ địa chỉ công cộng	Chỉ IPv6	B	Địa chỉ wildcard cho phép nhận trên các giao diện IPv4.
+IT4062	TCP	2	PRACTICE	shutdown với SHUT_WR có tác dụng gì?	Dừng gửi nhưng vẫn có thể nhận	Dừng nhận nhưng vẫn gửi	Đóng mọi socket	Hủy tiến trình	A	TCP hỗ trợ đóng một chiều.
+IT4062	I/O	2	EXAM	recv trên socket nonblocking chưa có dữ liệu thường báo lỗi gì?	EADDRINUSE	ECONNREFUSED	EISDIR	EAGAIN hoặc EWOULDBLOCK	D	Lần đọc sẽ phải chờ nếu socket ở chế độ blocking.
+IT4062	I/O	2	PRACTICE	Khi recv bị gián đoạn và trả về EINTR, ứng dụng nên làm gì nếu vẫn cần đọc?	Xóa bộ đệm đã nhận	Đổi cổng	Thử lại thao tác đọc	Gửi lại yêu cầu	C	Tín hiệu có thể ngắt lời gọi hệ thống.
+IT4062	I/O	2	EXAM	Tham số nfds của select trên Linux nên bằng gì?	Số socket đang mở	FD lớn nhất cần theo dõi cộng 1	FD nhỏ nhất	Kích thước bộ đệm	B	select xét các FD từ 0 đến nfds trừ 1.
+IT4062	I/O	2	PRACTICE	Vì sao phải khôi phục fd_set trước mỗi lần select?	select sửa tập FD để chỉ giữ các FD sẵn sàng	select đóng FD	select đổi cổng	select xóa dữ liệu	A	Tập đầu vào cũng là tập kết quả.
+IT4062	I/O	2	EXAM	poll trả về 0 có nghĩa gì?	Đã nhận 0 byte	Lỗi socket	Kết nối được tạo	Hết thời gian chờ	D	Không có sự kiện trước thời hạn.
+IT4062	I/O	2	PRACTICE	connect nonblocking trả về EINPROGRESS. Cách kiểm tra kết quả sau khi socket sẵn sàng ghi là gì?	Gọi bind	Gọi listen	Đọc SO_ERROR	Đọc SO_REUSEADDR	C	SO_ERROR bằng 0 báo kết nối thành công.
+IT4062	DNS	2	EXAM	Sau khi dùng danh sách do getaddrinfo cấp, cần gọi hàm nào?	freehostent	freeaddrinfo	close	shutdown	B	freeaddrinfo giải phóng toàn bộ danh sách.
+IT4062	TCP	3	PRACTICE	Khi gửi tới kết nối đã đóng, cờ nào giúp tránh SIGPIPE trên Linux?	MSG_NOSIGNAL	MSG_PEEK	MSG_WAITALL	MSG_TRUNC	A	MSG_NOSIGNAL chặn tín hiệu cho lần gửi đó.
+IT4062	Socket	3	EXAM	Lỗi EADDRINUSE khi bind thường cho biết điều gì?	Máy đích không tồn tại	Sai mật khẩu	Bộ đệm rỗng	Địa chỉ và cổng đang bị chiếm	D	Một socket khác có thể đang giữ cổng.
+IT4062	TCP	3	PRACTICE	Cách đọc thông điệp có header 4 byte chứa độ dài là gì?	Gọi recv một lần	Đợi socket đóng	Đọc đủ header rồi đọc đủ thân theo độ dài đã kiểm tra	Đọc tới byte 0	C	TCP có thể chia nhỏ cả header và thân.
+IT4062	I/O	3	EXAM	Với epoll edge-triggered, nên đọc socket nonblocking tới khi nào?	Chỉ một lần	Tới EAGAIN hoặc kết thúc luồng	Tới khi đủ 1 KiB	Tới lần ghi tiếp theo	B	Đọc hết dữ liệu sẵn có tránh bỏ lỡ cạnh tiếp theo.
+IT4062	TCP	3	PRACTICE	Một header mạng có byte 00 00 01 00 biểu diễn độ dài 32 bit bao nhiêu?	256	1	65536	16777216	A	Thứ tự byte mạng là big-endian.
+IT4062	TCP	3	EXAM	Bộ đệm chứa hai thông điệp hoàn chỉnh và nửa header tiếp theo. Nên xử lý thế nào?	Bỏ nửa header	Ghép cả ba thành một	Chờ đóng socket	Tách hai thông điệp và giữ nửa header	D	Dữ liệu chưa đủ phải được giữ cho lần đọc sau.
+IT4062	I/O	3	PRACTICE	Khi send nonblocking trả EAGAIN, server nên làm gì?	Lặp send liên tục	Xóa hàng đợi	Giữ phần chưa gửi và chờ sự kiện ghi	Đóng mọi kết nối	C	Chờ khả năng ghi giúp tránh vòng lặp bận.
+IT4062	I/O	3	EXAM	Vì sao chỉ theo dõi POLLOUT khi còn dữ liệu chờ gửi?	POLLOUT làm mất dữ liệu	Socket thường sẵn sàng ghi nên có thể gây vòng lặp bận	POLLOUT đóng socket	POLLOUT thay đổi IP	B	Chỉ đăng ký khi có việc cần ghi.
+IT4062	Đa luồng	3	PRACTICE	Hai luồng cùng gửi các thông điệp nhiều phần trên một socket TCP. Cách tránh xen kẽ là gì?	Dùng một hàng đợi và một luồng ghi	Tăng kích thước bộ đệm	Đổi địa chỉ IP	Gọi recv trước send	A	Một nơi ghi duy nhất giữ thứ tự các phần.
+IT4062	TCP	3	EXAM	Server nhận độ dài 4 GiB trong khi giới hạn là 64 KiB. Nên làm gì trước khi cấp phát?	Cấp phát đủ 4 GiB	Ép về 16 bit	Bỏ qua header	Từ chối khung	D	Kiểm tra giới hạn trước khi cấp phát tránh cạn bộ nhớ.
+IT4062	I/O	3	PRACTICE	Một FD được đóng rồi tái sử dụng khi tác vụ nền cũ hoàn tất. Cách tránh gửi nhầm là gì?	Chỉ kiểm tra FD	Chỉ kiểm tra cổng	Kiểm tra FD và mã thế hệ kết nối	Chờ thêm một giây	C	Mã thế hệ phân biệt hai kết nối dùng cùng FD.
+IT4062	TCP	3	EXAM	Client gửi yêu cầu rồi mất kết nối trước khi nhận phản hồi. Làm sao tránh thực hiện giao dịch hai lần khi thử lại?	Gửi lại liên tục	Dùng mã yêu cầu duy nhất và lưu kết quả đã xử lý	Đổi cổng nguồn	Tăng timeout	B	Server có thể nhận diện yêu cầu lặp.
+IT4062	UDP	3	PRACTICE	Cách phát hiện datagram trùng khi ứng dụng tự gửi lại?	Gắn số thứ tự và theo dõi các số đã xử lý	Chỉ so sánh độ dài	Chỉ kiểm tra IP	Dùng cổng cố định	A	Số thứ tự giúp nhận diện lần truyền lại.

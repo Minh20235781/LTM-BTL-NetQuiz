@@ -725,12 +725,13 @@ static GtkWidget *create_report_page(TeacherRooms *board) {
 
 static GtkWidget *create_teacher_dashboard(const TeacherRoom *rooms, size_t room_count,
                                            const TeacherQuestion *questions, size_t question_count,
-                                           gboolean preview, ClientSession *session) {
+                                           gboolean preview, ClientSession *session, GString *subjects) {
     GtkStack *stack;
     GtkWidget *dashboard = ui_dashboard_create("Giảng viên", preview, &stack);
     TeacherRooms *board = g_new0(TeacherRooms, 1);
     board->tabs = stack;
     board->session = session;
+    board->subjects = subjects;
     board->live = session != NULL;
     board->rooms = g_ptr_array_new_with_free_func(free_room);
     for (size_t i = 0; i < room_count; ++i)
@@ -738,13 +739,15 @@ static GtkWidget *create_teacher_dashboard(const TeacherRoom *rooms, size_t room
     g_object_set_data_full(G_OBJECT(dashboard), "teacher-rooms", board, free_teacher_rooms);
     gtk_widget_set_name(GTK_WIDGET(stack), "teacher-pages");
     ui_dashboard_add_page(stack, create_rooms_page(board, preview), "rooms", "Quản lý phòng thi");
-    ui_dashboard_add_page(stack, create_questions_page(questions, question_count, preview), "questions", "Ngân hàng câu hỏi");
+    GtkWidget *bank = session ? ui_question_bank(session, subjects) :
+        create_questions_page(questions, question_count, preview);
+    ui_dashboard_add_page(stack, bank, "questions", "Ngân hàng câu hỏi");
     ui_dashboard_add_page(stack, create_report_page(board), "report", "Báo cáo và thống kê");
     return dashboard;
 }
 
 GtkWidget *ui_teacher_create(void) {
-    return create_teacher_dashboard(NULL, 0, NULL, 0, FALSE, NULL);
+    return create_teacher_dashboard(NULL, 0, NULL, 0, FALSE, NULL, NULL);
 }
 
 static void load_live_rooms(TeacherRooms *board, const GPtrArray *rooms) {
@@ -772,9 +775,8 @@ static void load_live_rooms(TeacherRooms *board, const GPtrArray *rooms) {
 }
 
 GtkWidget *ui_teacher_live_create(ClientSession *session, GString *subjects, const GPtrArray *rooms) {
-    GtkWidget *dashboard = create_teacher_dashboard(NULL, 0, NULL, 0, FALSE, session);
+    GtkWidget *dashboard = create_teacher_dashboard(NULL, 0, NULL, 0, FALSE, session, subjects);
     TeacherRooms *board = g_object_get_data(G_OBJECT(dashboard), "teacher-rooms");
-    board->subjects = subjects;
     load_live_rooms(board, rooms);
     GtkStack *flow = GTK_STACK(gtk_stack_new());
     gtk_stack_add_named(flow, dashboard, "dashboard");
@@ -804,5 +806,5 @@ GtkWidget *ui_teacher_preview_create(void) {
          {"Khi đã dùng xong kết nối", "Ngay sau socket()", "Trước khi gửi dữ liệu", "Chỉ khi hết cổng"},
          0, QUESTION_DRAFT, "Bổ sung bối cảnh kết thúc phiên trước khi gửi duyệt lại.", NULL},
     };
-    return create_teacher_dashboard(rooms, G_N_ELEMENTS(rooms), questions, G_N_ELEMENTS(questions), TRUE, NULL);
+    return create_teacher_dashboard(rooms, G_N_ELEMENTS(rooms), questions, G_N_ELEMENTS(questions), TRUE, NULL, NULL);
 }

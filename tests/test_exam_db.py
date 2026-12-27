@@ -109,10 +109,12 @@ def main():
         if "--gtk" in sys.argv:
             with server(url) as port:
                 subprocess.run(["xvfb-run", "-a", "build/test_exam_gtk", str(port),
-                                names[0], names[2], password], check=True, timeout=40)
+                                names[0], names[2], password, names[1]], check=True, timeout=60)
+            assert psql_query(url, f"SELECT status FROM questions WHERE subject_code='{prefix}' AND topic='GTK'") == "APPROVED"
             assert psql_query(url, f"SELECT score FROM exam_results WHERE room_id={room}") == "3.33"
             psql_query(url, f"""DELETE FROM exam_results WHERE room_id={room};
-                DELETE FROM activity_logs WHERE username IN ('{names[0]}','{names[2]}');
+                DELETE FROM activity_logs WHERE username IN ('{names[0]}','{names[1]}','{names[2]}');
+                DELETE FROM questions WHERE subject_code='{prefix}' AND topic='GTK';
                 UPDATE exam_rooms SET status='WAITING',start_time=NULL,end_time=NULL WHERE id={room};
                 UPDATE room_participants SET join_status='ASSIGNED',joined_at=NULL WHERE room_id={room}""")
         with tempfile.TemporaryFile() as terminal, server(url, stderr=terminal) as port, ExitStack() as stack:
@@ -127,6 +129,27 @@ def main():
             outsider, denied = connect_user(4)
             teacher2, other_owner = connect_user(5)
             admin, admin_token = connect_user(1)
+            question = [prefix, "DNS", "2", "PRACTICE", "DNS | TCP?", "A", "B", "C", "D", "B", "Explanation"]
+            request(teacher, 0x50, 0xff, owner, "SEND", *question, "missing", *question[1:])
+            assert psql_query(url, f"SELECT count(*) FROM questions WHERE topic='DNS' AND subject_code='{prefix}'") == "0"
+            request(teacher, 0x50, 0x50, owner, 0, *question)
+            row = unpack_fields(request(teacher, 0x52, 0x53, owner, 0))
+            assert row[:11] == question and row[12] == "DRAFT"
+            qid = row[11]
+            assert question[4] not in unpack_fields(request(teacher2, 0x52, 0x53, other_owner, 0))
+            request(teacher2, 0x54, 0xff, other_owner, qid)
+            request(teacher, 0x54, 0x54, owner, qid)
+            request(teacher, 0x51, 0xff, owner, qid, "APPROVED", "")
+            request(admin, 0x51, 0xff, admin_token, qid, "DRAFT", " ")
+            request(admin, 0x51, 0x51, admin_token, qid, "DRAFT", "Revise")
+            assert unpack_fields(request(teacher, 0x52, 0x53, owner, 0))[12:14] == ["DRAFT", "Revise"]
+            request(teacher, 0x50, 0x50, owner, qid, *question)
+            request(teacher, 0x54, 0x54, owner, qid)
+            request(admin, 0x51, 0x51, admin_token, qid, "APPROVED", "")
+            request(admin, 0x51, 0xff, admin_token, qid, "APPROVED", "")
+            assert question[4] in unpack_fields(request(teacher2, 0x52, 0x53, other_owner, 0))
+            request(teacher, 0x50, 0x50, owner, "SEND", *question, *question)
+            assert unpack_fields(request(admin, 0x52, 0x53, admin_token, 0))[12] == "UNDER_REVIEW"
             assert not request(teacher2, 0x12, 0x13, other_owner, 0)
             assert not request(outsider, 0x12, 0x13, denied, 0)
             assert unpack_fields(request(admin, 0x12, 0x13, admin_token, 0))[0] == room

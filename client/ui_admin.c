@@ -1010,7 +1010,9 @@ static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *sessio
     }
     ui_dashboard_add_page(stack, people, "users", "Người dùng");
     ui_dashboard_add_page(stack, exam_rooms, "rooms", "Phòng thi");
-    ui_dashboard_add_page(stack, create_review_page(board, questions, board->pending), "review", "Duyệt câu hỏi");
+    GtkWidget *review = session ? ui_question_bank(session, NULL) :
+        create_review_page(board, questions, board->pending);
+    ui_dashboard_add_page(stack, review, "review", "Duyệt câu hỏi");
     ui_dashboard_add_page(stack, logs, "logs", "Nhật ký");
     ui_dashboard_add_page(stack, create_stats_page(board, G_N_ELEMENTS(users), running, preview), "stats", "Thống kê");
     g_object_unref(user_store);

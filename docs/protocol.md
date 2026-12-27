@@ -52,6 +52,31 @@ REQ_LIST_ROOMS phải lọc theo danh tính session: STUDENT phòng được ch�
 
 REQ_ADD_QUESTION thêm usage_type PRACTICE/EXAM. Phòng thi chỉ bốc câu APPROVED loại EXAM.
 
+## Ngân hàng câu hỏi
+
+Giảng viên mở **Ngân hàng câu hỏi** và chọn **Soạn câu hỏi**. Nút **Lưu nháp** cho phép sửa và gửi sau. **Lưu và gửi duyệt** đưa câu vào hàng đợi ngay. Quản trị viên mở **Duyệt câu hỏi** để duyệt hoặc trả về bản nháp kèm lý do. Dùng **Làm mới** để xem thay đổi từ phiên khác.
+
+**Nhập .txt** nhận file UTF-8 tối đa 50 câu, mỗi dòng một câu, không có dòng tiêu đề. Tách 11 trường bằng phím Tab theo thứ tự bên dưới. Dùng mã môn có trong cơ sở dữ liệu. [File mẫu](mau-cau-hoi.txt) dùng mã `MANG MAY TINH`. Với dữ liệu khởi tạo từ `db/seed.sql`, thay mã này bằng `IT3080`. Cả lô được gửi duyệt sau khi xác nhận. Nếu một câu lỗi, toàn bộ lô bị hủy.
+
+1. Mã môn
+2. Chủ đề
+3. Độ khó (1 dễ, 2 trung bình, 3 khó)
+4. Mục đích (EXAM hoặc PRACTICE)
+5. Nội dung câu hỏi
+6. Phương án A
+7. Phương án B
+8. Phương án C
+9. Phương án D
+10. Đáp án đúng (A, B, C hoặc D)
+11. Giải thích
+
+Các yêu cầu bắt đầu bằng token. Các trường dùng quy tắc escape chung. Giới hạn mỗi khung là 65.536 byte, tính cả token và ký tự escape.
+
+- `50` nhận `0` để tạo nháp, `SEND` để gửi duyệt hoặc ID để sửa một bản nháp. Theo sau là một hoặc nhiều nhóm 11 trường như trên.
+- `52` nhận offset từ 0. Phản hồi `53` có tối đa 8 câu, mỗi câu gồm 11 trường trên rồi đến ID, trạng thái, ghi chú duyệt, tên đăng nhập người tạo và tên môn học. Câu chờ duyệt đứng đầu.
+- `54` nhận ID bản nháp của giảng viên. `51` nhận ID, trạng thái `APPROVED` hoặc `DRAFT` và ghi chú. Ghi chú bắt buộc khi trả lại.
+- Các thao tác ghi thành công trả về opcode của yêu cầu với payload rỗng.
+
 ## Danh sách và cấu hình phòng thi
 
 Các yêu cầu dùng định dạng trường có escape của `protocol_pack_fields`. Trường đầu tiên là token của kết nối hiện tại. Server lấy ID và vai trò từ phiên đã xác thực.

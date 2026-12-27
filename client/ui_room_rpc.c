@@ -44,6 +44,8 @@ static void request_done(GObject *source, GAsyncResult *result, gpointer data) {
 }
 
 static const char *error_text(uint8_t request, const char *code) {
+    if (!strcmp(code, "QUESTION_STATE"))
+        return "Câu hỏi đã đổi trạng thái hoặc bạn không có quyền sửa. Hãy tải lại danh sách.";
     if (!strcmp(code, "NOT_IMPLEMENTED"))
         return "Máy chủ chưa hỗ trợ yêu cầu này. Hãy kiểm tra phiên bản máy chủ.";
     if (!strcmp(code, "RESTORING")) return "Máy chủ đang khôi phục phiên thi. Hãy thử lại sau ít phút.";

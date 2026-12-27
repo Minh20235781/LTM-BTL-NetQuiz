@@ -658,6 +658,10 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
     case REQ_VIEW_RESULTS:
     case REQ_CREATE_ROOM:
     case REQ_LIST_STUDENTS:
+    case REQ_ADD_QUESTION:
+    case REQ_LIST_QUESTIONS:
+    case REQ_SUBMIT_REVIEW:
+    case REQ_REVIEW_QUES:
     case REQ_ASSIGN_STUDENTS: {
         size_t token_size = strlen(sess->token);
         if ((h->payload_len <= token_size || payload[token_size] != '|') ||

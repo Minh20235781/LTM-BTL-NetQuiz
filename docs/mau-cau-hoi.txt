@@ -1,0 +1,2 @@
+MANG MAY TINH	DNS	1	EXAM	Bản ghi DNS nào chứa địa chỉ IPv6 của máy chủ?	A	AAAA	MX	NS	B	Bản ghi AAAA ánh xạ tên miền sang địa chỉ IPv6.
+MANG MAY TINH	IPv4	2	PRACTICE	Mạng IPv4 /28 thông thường có bao nhiêu địa chỉ dùng được cho máy trạm?	14	16	30	32	A	Khối 16 địa chỉ dành riêng hai địa chỉ cho mạng và broadcast.

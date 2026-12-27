@@ -54,9 +54,31 @@ static GtkWidget *login(const char *username, const char *password, unsigned sho
     return window;
 }
 
+static gboolean fill_question(gpointer data) {
+    (void)data;
+    GList *windows = gtk_window_list_toplevels();
+    for (GList *item = windows; item; item = item->next) {
+        GtkWidget *dialog = item->data;
+        if (!GTK_IS_DIALOG(dialog) || !gtk_widget_get_visible(dialog)) continue;
+        GtkWidget *grid = find(dialog, "question-form");
+        if (!grid) continue;
+        const char *values[] = {"GTK", "Test question", "One", "Two", "Three", "Four", "Explanation"};
+        int rows[] = {1, 4, 5, 6, 7, 8, 10};
+        for (int i = 0; i < 7; ++i) {
+            GtkWidget *entry = gtk_grid_get_child_at(GTK_GRID(grid), 1, rows[i]);
+            gtk_entry_set_text(GTK_ENTRY(entry), values[i]);
+        }
+        gtk_dialog_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+        g_list_free(windows);
+        return G_SOURCE_REMOVE;
+    }
+    g_list_free(windows);
+    return G_SOURCE_CONTINUE;
+}
+
 int main(int argc, char **argv) {
     gtk_init(&argc, &argv);
-    assert(argc == 5);
+    assert(argc == 6);
     unsigned short port;
     assert(!protocol_parse_port(argv[1], &port));
     GtkWidget *teacher = login(argv[2], argv[4], port);
@@ -94,6 +116,16 @@ int main(int argc, char **argv) {
     /* Đóng hẳn client, đăng nhập lại bằng mật khẩu và kiểm tra đề cùng đáp án đã lưu. */
     char *question = g_strdup(gtk_label_get_text(GTK_LABEL(prompt)));
     gtk_widget_destroy(student);
+    gtk_stack_set_visible_child_name(GTK_STACK(wait_for(teacher, "teacher-pages")), "questions");
+    GtkWidget *create = wait_for(teacher, "teacher-add-draft");
+    g_idle_add(fill_question, NULL);
+    gtk_button_clicked(GTK_BUTTON(create));
+    GtkWidget *admin = login(argv[5], argv[4], port);
+    gtk_stack_set_visible_child_name(GTK_STACK(wait_for(admin, "admin-pages")), "review");
+    GtkWidget *approve = wait_for(admin, "admin-review-approve");
+    g_idle_add(confirm, NULL);
+    gtk_button_clicked(GTK_BUTTON(approve));
+    gtk_widget_destroy(admin);
     g_usleep(500000);
     student = login(argv[3], argv[4], port);
     prompt = wait_for(student, "exam-prompt");
