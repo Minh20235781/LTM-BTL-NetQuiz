@@ -455,6 +455,14 @@ static gboolean poll_inbox(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+static void refresh_inbox_on_return(GtkWidget *button, GParamSpec *prop, gpointer data) {
+    (void)prop;
+    if (gtk_widget_get_sensitive(button)) {
+        Inbox *inbox = g_object_get_data(G_OBJECT(data), "inbox");
+        if (inbox) poll_inbox(inbox);
+    }
+}
+
 static void open_inbox(GtkButton *button, gpointer data) {
     (void)button;
     Inbox *inbox = data;
@@ -463,8 +471,8 @@ static void open_inbox(GtkButton *button, gpointer data) {
 }
 
 static void close_inbox(GtkWidget *widget, gpointer data) {
-    (void)widget;
     Inbox *inbox = data;
+    g_object_set_data(G_OBJECT(widget), "inbox", NULL);
     inbox->closed = TRUE;
     g_source_remove(inbox->timer);
     if (!inbox->busy) {
@@ -473,12 +481,13 @@ static void close_inbox(GtkWidget *widget, gpointer data) {
     }
 }
 
-static GtkWidget *notification_button(LoginUi *ui) {
+static GtkWidget *notification_button(LoginUi *ui, GtkWidget *logout) {
     Inbox *inbox = g_new0(Inbox, 1);
     inbox->ui = ui;
     g_atomic_int_inc(&ui->refs);
     g_strlcpy(inbox->token, ui->client_sess->token, sizeof(inbox->token));
     inbox->button = gtk_button_new();
+    g_object_set_data(G_OBJECT(inbox->button), "inbox", inbox);
     gtk_widget_set_name(inbox->button, "notifications");
     gtk_widget_set_tooltip_text(inbox->button, "Thông báo");
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
@@ -498,6 +507,8 @@ static GtkWidget *notification_button(LoginUi *ui) {
     gtk_widget_show_all(scroll);
     g_signal_connect(inbox->button, "clicked", G_CALLBACK(open_inbox), inbox);
     g_signal_connect(inbox->button, "destroy", G_CALLBACK(close_inbox), inbox);
+    g_signal_connect_object(logout, "notify::sensitive", G_CALLBACK(refresh_inbox_on_return),
+                            inbox->button, 0);
     inbox->timer = g_timeout_add_seconds(5, poll_inbox, inbox);
     poll_inbox(inbox);
     return inbox->button;
@@ -559,7 +570,7 @@ static void show_live_session_with_logout(LoginUi *ui) {
     if (resume) gtk_widget_set_sensitive(logout, FALSE);
     g_signal_connect(logout, "clicked", G_CALLBACK(on_live_logout_clicked), ui);
     gtk_box_pack_end(GTK_BOX(bar), logout, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(bar), notification_button(ui), FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(bar), notification_button(ui, logout), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ui->session_page), bar, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ui->session_page), dashboard, TRUE, TRUE, 0);
     gtk_container_add(GTK_CONTAINER(ui->flow), ui->session_page);

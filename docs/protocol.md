@@ -79,7 +79,7 @@ Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng �
 | `REQ_UPDATE_ANS` | `token\|room_id\|chỉ số câu\|A` | `RES_UPDATE_ANS` với `0` |
 | `REQ_SUBMIT_EXAM` | `token\|room_id` hoặc `token\|room_id\|chuỗi đáp án` | `RES_SUBMIT_EXAM` với `điểm\|số đúng\|tổng câu\|số giây làm bài` |
 | `REQ_LEAVE_ROOM (1D)` | `token\|room_id` khi đang ở sảnh | `RES_LEAVE_ROOM (1E)` với `0`, giữ phân công và trả lại trạng thái ASSIGNED |
-| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` hoặc `0\|0\|LOBBY` khi đang ở sảnh |
+| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` hoặc `0\|0\|LOBBY` khi đang ở sảnh, `0\|0\|LEFT` nếu đã rời sảnh nhưng mất phản hồi |
 | `REQ_ADM_CLOSE_ROOM` | `token\|room_id\|CLOSE` hoặc `token\|room_id\|CANCEL` | `RES_ADM_CLOSE_ROOM` với `0` |
 | `REQ_VIEW_HISTORY` | `token` hoặc `token, offset` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
 | `REQ_VIEW_RESULTS` | `token, room_id[, offset]` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |

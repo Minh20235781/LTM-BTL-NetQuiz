@@ -112,6 +112,15 @@ def main():
                 SELECT '{prefix}','TCP',1,'PRACTICE','Practice '||i,'a','b','c','d','A','APPROVED',t.id,a.id,now()
                 FROM generate_series(1,10) i,users t,users a
                 WHERE t.username='{names[0]}' AND a.username='{names[1]}'""")
+            # Phát thông báo riêng khi sinh viên đang dùng socket của sảnh.
+            psql_query(url, f"""CREATE FUNCTION {prefix}_notice() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    INSERT INTO notifications(recipient,message) VALUES (NEW.user_id,'Lobby test');
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER {prefix}_notice AFTER UPDATE OF join_status ON room_participants
+                FOR EACH ROW WHEN (NEW.room_id={room} AND NEW.join_status='JOINED')
+                EXECUTE FUNCTION {prefix}_notice()""")
             with server(url) as port:
                 subprocess.run(["xvfb-run", "-a", "build/test_exam_gtk", str(port),
                                 names[0], names[2], password], check=True, timeout=40)
@@ -149,6 +158,24 @@ def main():
             assert request(second, 0x1d, 0x1e, other, room) == b"0"
             assert request(second, 0x1d, 0xff, other, room) == b"INVALID_STATE"
             assert psql_query(url, f"SELECT count(*) FROM room_participants WHERE room_id={room} AND join_status='JOINED'") == "1"
+            request(second, 0x14, 0x15, other, room)
+            # Đóng socket ngay sau khi gửi, trước khi đọc phản hồi rời sảnh.
+            second.sendall(packet(0x1d, 1, pack_fields(other, room)))
+            second.close()
+            deadline = time.monotonic() + 5
+            while True:
+                second = stack.enter_context(connect(port))
+                second.sendall(packet(0x06, 1, pack_fields(other, room)))
+                op, _, result = receive(second)
+                if op == 0x07:
+                    break
+                assert result in (b"ROOM_BUSY_OR_EMPTY", b"RECONNECT_DENIED")
+                second.close()
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            assert result == b"0|0|LEFT"
+            with connect(port) as duplicate:
+                assert request(duplicate, 0x06, 0xff, other, room) == b"RECONNECT_DENIED"
             request(second, 0x14, 0x15, other, room)
             request(teacher2, 0x16, 0xff, other_owner, room)
             request(teacher, 0x19, 0xff, owner, room, names[2])
@@ -244,6 +271,8 @@ def main():
         print("Exam tests passed: RBAC, assignment, ACK, answer mapping, reconnect, scoring, history and admin actions.")
     finally:
         psql_query(url, f"""
+            DROP TRIGGER IF EXISTS {prefix}_notice ON room_participants;
+            DROP FUNCTION IF EXISTS {prefix}_notice();
             DELETE FROM exam_session_snapshots WHERE room_id IN (SELECT id FROM exam_rooms WHERE subject_code='{prefix}');
             DELETE FROM exam_results WHERE room_id IN (SELECT id FROM exam_rooms WHERE subject_code='{prefix}')
                 OR user_id IN (SELECT id FROM users WHERE username IN ({",".join(repr(name) for name in names)}));

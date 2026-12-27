@@ -106,7 +106,12 @@ def main():
             assert "Đã phê duyệt" in inbox[2] and int(inbox[3]) >= 50
             assert unpack_fields(call(student, 0x80, 0x81, inbox[0]))[3] == "0"
             assert unpack_fields(call(teacher, 0x80, 0x81))[3] == inbox[3]
-            assert unpack_fields(call(teacher, 0x80, 0x81, inbox[0]))[3] == "0"
+            assert request(student[0], 0x80, 0xff, teacher[1]) == b"PERMISSION_DENIED"
+            assert call(student, 0x80, 0xff, "not-an-id") == b"INVALID_PAYLOAD"
+            sql(f"INSERT INTO notifications(recipient,message) SELECT id,'New' FROM users WHERE username='{names[2]}'")
+            after = unpack_fields(call(teacher, 0x80, 0x81, inbox[0]))
+            assert after[2:4] == ["New", "1"]
+            assert unpack_fields(call(teacher, 0x80, 0x81, after[0]))[3] == "0"
             assert "chờ duyệt" in unpack_fields(call(admin, 0x80, 0x81))[2]
             stats = unpack_fields(call(admin, 0x7a, 0x7b))
             assert len(stats) == 7 and int(stats[3]) == 5

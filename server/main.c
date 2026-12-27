@@ -684,6 +684,8 @@ static int app_on_packet(NetworkServer *srv, int fd, uint64_t gen, const char *i
         return send_error(srv, fd, gen, h->seq_id, err_code);
     }
 
+    /* Sau yêu cầu tiếp theo, client đã nhận kết quả rời sảnh. */
+    if (sess) sess->left_room_id = 0;
     if (h->opcode == REQ_LOGOUT) {
         if (sess) {
             if (sess->pending || (sess->paper && sess->exam_status != EXAM_SUBMITTED))

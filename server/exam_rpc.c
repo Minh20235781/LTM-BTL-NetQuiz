@@ -120,8 +120,18 @@ int exam_request(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, UserSes
     audit->room_id = room;
     if (h->opcode == REQ_RECONNECT) {
         s = session_registry_find_by_token(reg,f[0]);
-        if (n != 2 || !s || s->room_id != room)
-            return reject(srv,db,audit,fd,gen,"RECONNECT_DENIED");
+        if (n != 2 || !s) return reject(srv,db,audit,fd,gen,"RECONNECT_DENIED");
+        if (s->left_room_id == room && s->exam_status == EXAM_IDLE && !s->room_id &&
+            !s->pending && s->socket_fd < 0 && difftime(now,s->disconnected_at) < SESSION_TTL_SEC) {
+            s->socket_fd = fd;
+            s->socket_gen = gen;
+            s->last_active_time = now;
+            memcpy(s->ip, audit->ip, sizeof(s->ip));
+            return reply(srv,fd,gen,RES_RECONNECT,seq,"0|0|LEFT");
+        }
+        if (s->room_id != room) return reject(srv,db,audit,fd,gen,"RECONNECT_DENIED");
+        if (s->pending == REQ_LEAVE_ROOM && s->socket_fd < 0)
+            return reject(srv,db,audit,fd,gen,"ROOM_BUSY_OR_EMPTY");
         int rc = reconnect(srv,s,fd,gen,seq,now);
         if (!rc && s->socket_fd == fd && s->socket_gen == gen)
             memcpy(s->ip, audit->ip, sizeof(s->ip));
@@ -333,7 +343,8 @@ void exam_result(NetworkServer *srv, DbEngine *db, SessionRegistry *reg, const D
         int in_lobby = res->opcode == REQ_LEAVE_ROOM ? !res->ok :
                        res->opcode == REQ_JOIN_ROOM && res->ok;
         if (!in_lobby) s->room_id = 0;
-        if (s->socket_fd < 0 && !in_lobby) {
+        if (res->opcode == REQ_LEAVE_ROOM && res->ok) s->left_room_id = res->exam_room;
+        if (s->socket_fd < 0 && !in_lobby && !s->left_room_id) {
             session_registry_remove(reg,s);
             s = NULL;
         }

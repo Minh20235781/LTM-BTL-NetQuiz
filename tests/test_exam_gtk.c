@@ -150,7 +150,13 @@ int main(int argc, char **argv) {
     GtkWidget *leave = wait_for(student, "student-leave");
     assert(gtk_widget_get_sensitive(leave));
     gtk_button_clicked(GTK_BUTTON(leave));
-    gtk_button_clicked(GTK_BUTTON(wait_for(student, "student-join")));
+    GtkWidget *join = wait_for(student, "student-join");
+    GtkWidget *badge = wait_for(student, "notification-count");
+    while (!*gtk_label_get_text(GTK_LABEL(badge))) {
+        assert(g_get_monotonic_time() < deadline);
+        g_main_context_iteration(NULL, TRUE);
+    }
+    gtk_button_clicked(GTK_BUTTON(join));
     lobby = wait_for(student, "student-lobby");
     while (!strstr(gtk_label_get_text(GTK_LABEL(lobby)), "Đã vào sảnh")) {
         assert(g_get_monotonic_time() < deadline);
