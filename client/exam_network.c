@@ -21,6 +21,7 @@ struct ExamLink {
     GAsyncQueue *commands, *events;
     gint refs, stop, finished;
     gboolean resume;
+    ExamEvent *restored;
 };
 
 void exam_event_free(ExamEvent *event) {
@@ -32,6 +33,7 @@ void exam_event_free(ExamEvent *event) {
 static void release_link(ExamLink *link) {
     if (!g_atomic_int_dec_and_test(&link->refs)) return;
     if (link->fd >= 0) close(link->fd);
+    if (link->restored) exam_event_free(link->restored);
     g_async_queue_unref(link->commands);
     g_async_queue_unref(link->events);
     g_free(link);
@@ -158,7 +160,10 @@ static int accept_paper(ExamLink *link, char *data, size_t length, gboolean resu
     ExamEvent *event = g_new0(ExamEvent, 1);
     event->type = EXAM_READY;
     event->paper = paper;
-    g_async_queue_push(link->events, event);
+    if (resumed) {
+        if (link->restored) exam_event_free(link->restored);
+        link->restored = event;
+    } else g_async_queue_push(link->events, event);
     return 0;
 }
 
@@ -192,7 +197,8 @@ static int handle_command(ExamLink *link, ExamCommand *command, char *data) {
     int rc = exchange(link, REQ_UPDATE_ANS, RES_UPDATE_ANS, index, choice, data);
     if (!rc) {
         if (strcmp(data, "0")) return -2;
-        if (!g_async_queue_length(link->commands)) post(link, EXAM_SAVED, "Đã lưu đáp án");
+        if (!link->restored && !g_async_queue_length(link->commands))
+            post(link, EXAM_SAVED, "Đã lưu đáp án");
     } else if (rc == 1 && (!strcmp(data, "EXAM_INACTIVE") || !strcmp(data, "ROOM_CLOSING"))) {
         post(link, EXAM_COLLECTING, "Đang chờ máy chủ thu bài…");
         return 0;
@@ -250,19 +256,35 @@ static gpointer exam_worker(gpointer data) {
     ExamLink *link = data;
     char payload[MAX_PAYLOAD_SIZE + 1] = {0};
     int rc;
+    gboolean replayed_answer = FALSE;
     if (link->resume) {
         rc = exchange(link, REQ_RECONNECT, RES_RECONNECT, NULL, NULL, payload);
         if (!rc) rc = accept_paper(link, payload, strlen(payload), TRUE);
+        if (rc == -1) rc = reconnect(link, payload);
     } else {
         rc = exchange(link, REQ_JOIN_ROOM, RES_JOIN_ROOM, NULL, NULL, payload);
         if (!rc) post(link, EXAM_JOINED, "Đã vào sảnh. Đang chờ giảng viên bắt đầu ca thi…");
     }
     while (!rc && !g_atomic_int_get(&link->stop)) {
+        /* Chỉ hiển thị đề sau khi gửi lại các lựa chọn đang chờ. */
+        if (link->restored && !g_async_queue_length(link->commands)) {
+            g_async_queue_push(link->events, link->restored);
+            link->restored = NULL;
+            if (replayed_answer) post(link, EXAM_SAVED, "Đã lưu đáp án");
+            replayed_answer = FALSE;
+        }
         ExamCommand *command = g_async_queue_try_pop(link->commands);
         rc = command ? handle_command(link, command, payload) : listen_for_notice(link, payload);
-        if (rc == -1 && !g_atomic_int_get(&link->stop)) {
+        while (rc == -1 && !g_atomic_int_get(&link->stop)) {
             rc = reconnect(link, payload);
             if (!rc && command) rc = handle_command(link, command, payload);
+        }
+        if (link->restored && command && command->opcode == REQ_UPDATE_ANS && !rc) {
+            ClientPaper *paper = link->restored->paper;
+            if (command->index && command->index <= paper->count) {
+                paper->answers[command->index - 1] = command->choice - 'A';
+                replayed_answer = TRUE;
+            }
         }
         g_free(command);
     }

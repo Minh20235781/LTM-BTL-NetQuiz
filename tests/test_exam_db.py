@@ -109,12 +109,10 @@ def main():
         if "--gtk" in sys.argv:
             with server(url) as port:
                 subprocess.run(["xvfb-run", "-a", "build/test_exam_gtk", str(port),
-                                names[0], names[2], password, names[1]], check=True, timeout=60)
-            assert psql_query(url, f"SELECT status FROM questions WHERE subject_code='{prefix}' AND topic='GTK'") == "APPROVED"
+                                names[0], names[2], password], check=True, timeout=40)
             assert psql_query(url, f"SELECT score FROM exam_results WHERE room_id={room}") == "3.33"
             psql_query(url, f"""DELETE FROM exam_results WHERE room_id={room};
-                DELETE FROM activity_logs WHERE username IN ('{names[0]}','{names[1]}','{names[2]}');
-                DELETE FROM questions WHERE subject_code='{prefix}' AND topic='GTK';
+                DELETE FROM activity_logs WHERE username IN ('{names[0]}','{names[2]}');
                 UPDATE exam_rooms SET status='WAITING',start_time=NULL,end_time=NULL WHERE id={room};
                 UPDATE room_participants SET join_status='ASSIGNED',joined_at=NULL WHERE room_id={room}""")
         with tempfile.TemporaryFile() as terminal, server(url, stderr=terminal) as port, ExitStack() as stack:
@@ -129,27 +127,6 @@ def main():
             outsider, denied = connect_user(4)
             teacher2, other_owner = connect_user(5)
             admin, admin_token = connect_user(1)
-            question = [prefix, "DNS", "2", "PRACTICE", "DNS | TCP?", "A", "B", "C", "D", "B", "Explanation"]
-            request(teacher, 0x50, 0xff, owner, "SEND", *question, "missing", *question[1:])
-            assert psql_query(url, f"SELECT count(*) FROM questions WHERE topic='DNS' AND subject_code='{prefix}'") == "0"
-            request(teacher, 0x50, 0x50, owner, 0, *question)
-            row = unpack_fields(request(teacher, 0x52, 0x53, owner, 0))
-            assert row[:11] == question and row[12] == "DRAFT"
-            qid = row[11]
-            assert question[4] not in unpack_fields(request(teacher2, 0x52, 0x53, other_owner, 0))
-            request(teacher2, 0x54, 0xff, other_owner, qid)
-            request(teacher, 0x54, 0x54, owner, qid)
-            request(teacher, 0x51, 0xff, owner, qid, "APPROVED", "")
-            request(admin, 0x51, 0xff, admin_token, qid, "DRAFT", " ")
-            request(admin, 0x51, 0x51, admin_token, qid, "DRAFT", "Revise")
-            assert unpack_fields(request(teacher, 0x52, 0x53, owner, 0))[12:14] == ["DRAFT", "Revise"]
-            request(teacher, 0x50, 0x50, owner, qid, *question)
-            request(teacher, 0x54, 0x54, owner, qid)
-            request(admin, 0x51, 0x51, admin_token, qid, "APPROVED", "")
-            request(admin, 0x51, 0xff, admin_token, qid, "APPROVED", "")
-            assert question[4] in unpack_fields(request(teacher2, 0x52, 0x53, other_owner, 0))
-            request(teacher, 0x50, 0x50, owner, "SEND", *question, *question)
-            assert unpack_fields(request(admin, 0x52, 0x53, admin_token, 0))[12] == "UNDER_REVIEW"
             assert not request(teacher2, 0x12, 0x13, other_owner, 0)
             assert not request(outsider, 0x12, 0x13, denied, 0)
             assert unpack_fields(request(admin, 0x12, 0x13, admin_token, 0))[0] == room
@@ -175,6 +152,25 @@ def main():
                 assert set(fields[4::6]) == {"Q1", "Q2", "Q3"}
                 request(sock, 0x18, 0xff, key, room, 3, checksum(paper) ^ 1)
                 request(sock, 0x20, 0xff, key, room, 1, "A")
+                if key == other:
+                    # Mất kết nối trước ACK: đăng nhập lại phải nhận đúng đề đang chờ.
+                    sock.close()
+                    deadline = time.monotonic() + 5
+                    while True:
+                        sock = connect(port)
+                        sock.sendall(packet(0x03, 1, pack_fields(names[3], password)))
+                        op, _, response = receive(sock)
+                        if op == 0x04:
+                            relogin = unpack_fields(response)
+                            break
+                        assert op == 0xff and response == b"EXAM_IN_PROGRESS"
+                        sock.close()
+                        assert time.monotonic() < deadline, "Expected disconnected session"
+                        time.sleep(0.1)
+                    second = stack.enter_context(sock)
+                    assert relogin[1] == key and relogin[5] == room
+                    pending = request(sock, 0x06, 0x07, key, room).split(b"|", 4)
+                    assert pending == [b"0", b"300", b"WAIT_ACK", b"---", paper]
                 request(sock, 0x18, 0x18, key, room, 3, checksum(paper))
                 correct = "ABCD"[fields[5:9].index("right")]
                 request(sock, 0x20, 0x21, key, room, 1, "B" if correct == "A" else "A")
@@ -194,6 +190,7 @@ def main():
             request(first, 0x20, 0xff, token, room, 1, "A")
             assert psql_query(url, f"SELECT status FROM exam_rooms WHERE id={room}") == "RUNNING"
             assert unpack_fields(request(first, 0x42, 0x43, token)) == ["0", "0"]
+            assert not request(first, 0x40, 0x41, token, room)
             resumed = stack.enter_context(connect(port))
             frozen = psql_query(url, f"SELECT remaining_sec FROM exam_session_snapshots WHERE room_id={room} AND paused")
             time.sleep(1.1)
@@ -206,6 +203,11 @@ def main():
             assert not request(teacher2, 0x40, 0x41, other_owner, room)
             assert len(unpack_fields(request(teacher, 0x40, 0x41, owner, room))) == 16
             assert len(unpack_fields(request(admin, 0x40, 0x41, admin_token, room))) == 16
+            mine = unpack_fields(request(first, 0x40, 0x41, token, room, 0))
+            assert len(mine) == 8 and mine[2] == names[2]
+            assert not request(first, 0x40, 0x41, token, room, 50)
+            assert not request(teacher, 0x40, 0x41, owner, room, 50)
+            assert len(unpack_fields(request(teacher, 0x40, 0x41, owner, room, 1))) == 8
             history = unpack_fields(request(first, 0x42, 0x43, token))
             assert len(history) == 8 and history[:4] == ["0", "1", "Test", "EXAM"]
             assert history[5:] == ["1", "3", "3.33"]

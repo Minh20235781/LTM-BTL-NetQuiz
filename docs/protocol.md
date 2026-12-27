@@ -1,6 +1,6 @@
 # Giao thức nền tảng
 
-Tài liệu này ghi hợp đồng đã hiện thực trong bộ khung. Các opcode nghiệp vụ trong `common/protocol.h` giữ giá trị của README, nhưng chưa có handler đăng ký/đăng nhập/thi.
+Các mã lệnh ở đây dùng chung cho client GTK3 và server C, khai báo trong `common/protocol.h`.
 
 ## Wire format
 
@@ -24,13 +24,14 @@ Vector: `REQ_PING`, seq `01020304`, payload ASCII `abc` có toàn bộ khung:
 54 45 01 60 01 02 03 04 00 00 00 03 3b 9d 00 00 61 62 63
 ```
 
-Sai header hoặc checksum làm server đóng kết nối. Không xác định payload là JSON cho mọi opcode. Cách escape, token và cấu trúc payload nghiệp vụ cần nhóm chốt trước khi triển khai.
+Sai header hoặc checksum làm server đóng kết nối. Không xác định payload là JSON cho mọi opcode. Các mục dưới mô tả thứ tự trường và cách escape.
 
 ## Các handler có thể chạy
 
 - `REQ_PING (60)` trả `RES_PONG (61)` với nguyên payload.
 - Trong bộ khung, payload đúng hai byte `DB` là lệnh chẩn đoán phát triển: chuyển `SELECT 1` sang nhóm DB worker và trả `DB_OK`, `DB_ERROR`, `DB_DISABLED` hoặc `SERVER_BUSY`. Đây là quy ước phát triển bổ sung, không phải opcode nghiệp vụ trong đặc tả.
 - Các trường payload nghiệp vụ được phân cách bằng `|` có escape (`\\`, `\|`, `\n`, `\r`) qua `protocol_pack_fields`/`protocol_unpack_fields`.
+- Khi thí sinh đăng nhập lại trong thời gian cho phép, `RES_LOGIN` trả thêm trường thứ sáu là `room_id` nếu bài thi đang tạm dừng hoặc chờ xác nhận đề. Client gửi `REQ_RECONNECT` trên socket đó trước các yêu cầu khác. Với `WAIT_ACK`, client xác nhận đề bằng `ACK_EXAM_RCV` để bắt đầu tính giờ.
 - Đã triển khai `REQ_REGISTER (01)` / `RES_REGISTER (02)`, `REQ_LOGIN (03)` / `RES_LOGIN (04)`, `REQ_LOGOUT (05)`, `REQ_CHANGE_PWD (08)` / `RES_CHANGE_PWD (09)` (đổi mật khẩu tạm lần đầu) và nhóm quản lý tài khoản ADMIN `0x70–0x77` (`REQ/RES_ADM_LIST_USERS`, `CREATE_USER`, `UPDATE_USER`, `RESET_PWD`). Ở chế độ `--no-db`, các lệnh DB trả `RES_ERROR` với payload `DB_DISABLED`.
 - Yêu cầu không được cấp quyền nhận `RES_ERROR` với payload `PERMISSION_DENIED`.
 
@@ -51,31 +52,6 @@ Header, checksum và version `01` giữ nguyên. Bổ sung/đổi quyền các o
 REQ_LIST_ROOMS phải lọc theo danh tính session: STUDENT phòng được chỉ định, TEACHER phòng mình tạo, ADMIN tất cả. REQ_JOIN_ROOM chỉ chấp nhận thí sinh đã ASSIGNED trong phòng WAITING; chuyển JOINED khi vào sảnh. Không tin role/user_id từ payload.
 
 REQ_ADD_QUESTION thêm usage_type PRACTICE/EXAM. Phòng thi chỉ bốc câu APPROVED loại EXAM.
-
-## Ngân hàng câu hỏi
-
-Giảng viên mở **Ngân hàng câu hỏi** và chọn **Soạn câu hỏi**. Nút **Lưu nháp** cho phép sửa và gửi sau. **Lưu và gửi duyệt** đưa câu vào hàng đợi ngay. Quản trị viên mở **Duyệt câu hỏi** để duyệt hoặc trả về bản nháp kèm lý do. Dùng **Làm mới** để xem thay đổi từ phiên khác.
-
-**Nhập .txt** nhận file UTF-8 tối đa 50 câu, mỗi dòng một câu, không có dòng tiêu đề. Tách 11 trường bằng phím Tab theo thứ tự bên dưới. Dùng mã môn có trong cơ sở dữ liệu. [File mẫu](mau-cau-hoi.txt) dùng mã `MANG MAY TINH`. Với dữ liệu khởi tạo từ `db/seed.sql`, thay mã này bằng `IT3080`. Cả lô được gửi duyệt sau khi xác nhận. Nếu một câu lỗi, toàn bộ lô bị hủy.
-
-1. Mã môn
-2. Chủ đề
-3. Độ khó (1 dễ, 2 trung bình, 3 khó)
-4. Mục đích (EXAM hoặc PRACTICE)
-5. Nội dung câu hỏi
-6. Phương án A
-7. Phương án B
-8. Phương án C
-9. Phương án D
-10. Đáp án đúng (A, B, C hoặc D)
-11. Giải thích
-
-Các yêu cầu bắt đầu bằng token. Các trường dùng quy tắc escape chung. Giới hạn mỗi khung là 65.536 byte, tính cả token và ký tự escape.
-
-- `50` nhận `0` để tạo nháp, `SEND` để gửi duyệt hoặc ID để sửa một bản nháp. Theo sau là một hoặc nhiều nhóm 11 trường như trên.
-- `52` nhận offset từ 0. Phản hồi `53` có tối đa 8 câu, mỗi câu gồm 11 trường trên rồi đến ID, trạng thái, ghi chú duyệt, tên đăng nhập người tạo và tên môn học. Câu chờ duyệt đứng đầu.
-- `54` nhận ID bản nháp của giảng viên. `51` nhận ID, trạng thái `APPROVED` hoặc `DRAFT` và ghi chú. Ghi chú bắt buộc khi trả lại.
-- Các thao tác ghi thành công trả về opcode của yêu cầu với payload rỗng.
 
 ## Danh sách và cấu hình phòng thi
 
@@ -102,10 +78,10 @@ Các yêu cầu dưới đây dùng `protocol_pack_fields` với token đứng �
 | `ACK_EXAM_RCV` | `token\|room_id\|tổng câu\|checksum` | `ACK_EXAM_RCV` với `0` |
 | `REQ_UPDATE_ANS` | `token\|room_id\|chỉ số câu\|A` | `RES_UPDATE_ANS` với `0` |
 | `REQ_SUBMIT_EXAM` | `token\|room_id` hoặc `token\|room_id\|chuỗi đáp án` | `RES_SUBMIT_EXAM` với `điểm\|số đúng\|tổng câu\|số giây làm bài` |
-| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` |
+| `REQ_RECONNECT` | `token\|room_id` trên socket mới | `RES_RECONNECT` với `0\|số giây còn lại\|trạng thái\|chuỗi đáp án\|đề` hoặc `0\|0\|LOBBY` khi đang ở sảnh |
 | `REQ_ADM_CLOSE_ROOM` | `token\|room_id\|CLOSE` hoặc `token\|room_id\|CANCEL` | `RES_ADM_CLOSE_ROOM` với `0` |
-| `REQ_VIEW_HISTORY` | `token` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
-| `REQ_VIEW_RESULTS` | `token\|room_id` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |
+| `REQ_VIEW_HISTORY` | `token` hoặc `token, offset` | `RES_VIEW_HISTORY` với tối đa 50 kết quả của tài khoản |
+| `REQ_VIEW_RESULTS` | `token, room_id[, offset]` | `RES_VIEW_RESULTS` với tối đa 50 kết quả trong phạm vi quyền |
 
 `RES_VIEW_RESULTS` trả 8 trường cho mỗi bài theo thứ tự ID phòng, tên phòng, username, ngày nộp, số đúng, tổng câu, điểm và số giây làm bài. Giảng viên chỉ xem phòng mình tạo. ADMIN xem mọi phòng. Sinh viên chỉ nhận kết quả của chính mình trong phòng đã kết thúc. Điểm trả trực tiếp khi nộp có thể xem ngay trong phiên.
 
@@ -119,6 +95,24 @@ Nếu nối lại khi vẫn ở sảnh, server trả `0|0|LOBBY`. Trạng thái 
 
 ADMIN có thể bỏ trường hành động để dùng `CLOSE`. Với phòng đang thi, `CLOSE` thu bài của mọi phiên còn lại. Với phòng chờ, `CLOSE` chuyển sang `CANCELLED`. `CANCEL` hủy các phiên chưa nộp. Các kết quả đã ghi vẫn được giữ.
 
-## Phần cần triển khai tiếp
+## Kết quả, ngân hàng câu hỏi và quản trị
 
-Xem mục 13 README về cấp ADMIN từ xa, luyện tập và các opcode còn lại.
+Trong **Ngân hàng câu hỏi**, giảng viên có thể chọn **Lưu nháp** hoặc **Lưu và gửi duyệt**. Nút **Nhập .txt** gửi cả lô để duyệt sau khi xác nhận. Dùng file UTF-8, mỗi dòng một câu, không có tiêu đề, 11 trường cách nhau bằng Tab theo thứ tự của lệnh 50. Mã môn phải tồn tại và đang mở. Mỗi lượt tối đa 50 câu trong một khung 64 KiB. Nếu một câu lỗi, cả lô bị hủy. Xem [file mẫu](mau-cau-hoi.txt).
+
+Mỗi yêu cầu bắt đầu bằng token. Trong bảng dưới, các trường còn lại được liệt kê theo thứ tự, ngăn cách trên mạng bằng `|`. Offset bắt đầu từ 0. Lịch sử và bảng điểm mặc định dùng offset 0. Ngày hiển thị theo giờ Việt Nam.
+
+| Opcode hex | Trường sau token | Kết quả |
+|---|---|---|
+| 50 | Mã môn, chủ đề, độ khó 1–3, EXAM/PRACTICE, nội dung, A, B, C, D, đáp án đúng, giải thích | 59 và ID nháp |
+| 50 | SEND, sau đó 1–50 nhóm 11 trường như trên | 59 và các ID đang chờ duyệt |
+| 55 | ID nháp rồi 11 trường như 50 | 59 và ID |
+| 54 | ID nháp | 59 và ID câu chờ duyệt |
+| 51 | ID, APPROVED/REJECTED, ghi chú (bắt buộc khi trả lại) | 59 và ID |
+| 52 | Mã môn, chuỗi tìm trong chủ đề, độ khó, loại, trạng thái, offset. Để trống bộ lọc nếu bỏ qua | 53 và số câu, sau đó tối đa 5 nhóm 15 trường |
+| 56 | Offset | 57 và tối đa 50 nhóm mã, tên, cờ ẩn t/f |
+| 58 | ADD/RENAME/HIDE/SHOW, mã môn, tên (để trống khi ẩn hoặc hiện) | 59 và mã môn |
+| 78 | Từ ngày, đến ngày (YYYY-MM-DD), username, action, result, ID cuối trang trước (0 khi bắt đầu). Để trống bộ lọc nếu bỏ qua | 79 và tối đa 20 nhóm ID, thời điểm, username, IP, action, result, detail |
+| 7A | Không có trường nào sau token | 7B và số ADMIN, TEACHER, STUDENT, phiên online, phòng đang thi, bài nộp hôm nay, câu chờ duyệt |
+| 7E | Username cần ngắt | 7F và hai trường 0, OK hoặc 1, OFFLINE |
+
+Mỗi dòng câu hỏi gồm ID, 11 trường như khi soạn, trạng thái, ghi chú từ chối và username tác giả. Chỉ ADMIN xem được mọi câu. TEACHER nhận câu của mình và câu đã duyệt. Lệnh sửa hoặc duyệt sai trạng thái trả `RES_ERROR` với `INVALID_STATE`. Mã 55–59 là phần bổ sung của NetQuiz. Client và server cần cập nhật cùng nhau.

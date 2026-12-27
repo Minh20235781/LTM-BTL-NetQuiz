@@ -4,12 +4,11 @@
 
 enum {
     Q_SUBJECT, Q_TOPIC, Q_LEVEL, Q_USAGE, Q_TEXT, Q_A, Q_B, Q_C, Q_D, Q_KEY, Q_EXPLANATION,
-    Q_FIELDS, Q_ID = Q_FIELDS, Q_STATUS, Q_NOTE, Q_AUTHOR, Q_SUBJECT_NAME, Q_ROW,
-    Q_BATCH = 50, Q_PAGE = 8
+    Q_FIELDS, Q_BATCH = 50
 };
 
 static inline int question_valid(const char *const *fields) {
-    static const size_t limits[] = {128, 400, 1, 8, 2400, 960, 960, 960, 960, 1, 1600};
+    static const size_t limits[] = {32, 300, 1, 8, 1200, 400, 400, 400, 400, 1, 1200};
     for (int i = 0; i < Q_FIELDS; ++i) {
         if (strlen(fields[i]) > limits[i] || !fields[i][strspn(fields[i], " \t\r\n")])
             return 0;

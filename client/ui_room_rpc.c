@@ -44,8 +44,8 @@ static void request_done(GObject *source, GAsyncResult *result, gpointer data) {
 }
 
 static const char *error_text(uint8_t request, const char *code) {
-    if (!strcmp(code, "QUESTION_STATE"))
-        return "Câu hỏi đã đổi trạng thái hoặc bạn không có quyền sửa. Hãy tải lại danh sách.";
+    if (!strcmp(code, "INVALID_DATE")) return "Kiểm tra ngày bắt đầu và kết thúc (YYYY-MM-DD).";
+    if (!strcmp(code, "SUBJECT_EXISTS")) return "Mã môn học đã tồn tại.";
     if (!strcmp(code, "NOT_IMPLEMENTED"))
         return "Máy chủ chưa hỗ trợ yêu cầu này. Hãy kiểm tra phiên bản máy chủ.";
     if (!strcmp(code, "RESTORING")) return "Máy chủ đang khôi phục phiên thi. Hãy thử lại sau ít phút.";
@@ -197,4 +197,21 @@ GPtrArray *ui_room_list(GtkWidget *parent, ClientSession *session, const char **
         }
         if (rooms->len - first < 50) return rooms;
     }
+}
+
+/* Tiện ích cho các màn hình dùng chung. ui_room_rpc đã thêm token và giải escape.
+ * Mỗi phần tử trả về là một trường, kể cả chuỗi rỗng. Giải phóng bằng g_strfreev. */
+const char *ui_query(GtkWidget *parent, ClientSession *session, uint8_t request, uint8_t response,
+                     const char *const *args, size_t count, char ***values) {
+    g_autoptr(GString) input = g_string_new(NULL);
+    g_autoptr(GString) output = g_string_new(NULL);
+    for (size_t i = 0; i < count; i++) ui_room_field(input, args[i]);
+    const char *error = ui_room_rpc(parent, session, request, response, input, output);
+    if (error || !values) return error;
+    GPtrArray *fields = g_ptr_array_new();
+    for (const char *p = output->str; p < output->str + output->len; p += strlen(p) + 1)
+        g_ptr_array_add(fields, g_strdup(p));
+    g_ptr_array_add(fields, NULL);
+    *values = (char **)g_ptr_array_free(fields, FALSE);
+    return NULL;
 }

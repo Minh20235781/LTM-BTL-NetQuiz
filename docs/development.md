@@ -35,7 +35,7 @@ Terminal thứ hai trong Ubuntu WSL:
 ./bin/exam_client 127.0.0.1 8888
 ```
 
-Nhấn **Kiểm tra kết nối**. Client GTK3 thực hiện PING/PONG ở worker thread và báo kết quả. Các lệnh xác thực và thi thật hiện vẫn chờ triển khai trên server.
+Nhấn **Kiểm tra kết nối**. Client GTK3 thực hiện PING/PONG ở worker thread và báo kết quả. Chế độ này chỉ thử kết nối. Hãy chạy server có DB để đăng nhập và thi.
 
 ## Xem trước các luồng giao diện
 
@@ -136,10 +136,25 @@ Lệnh `--check-db` kiểm tra cả các cột và trigger mới để phát hi�
 | Network server | select non-blocking, bộ đệm nhận/gửi, 256 client, timer thi, xử lý SIGINT/SIGTERM | Heartbeat chủ động, session expiry |
 | DB Engine | 4 worker, hàng đợi giới hạn, self-pipe, health query, generation client | Truy vấn nghiệp vụ, retry/backoff, ghi lại kết quả/snapshot |
 | Tài khoản/phiên | Đăng ký, đăng nhập, đăng xuất, đổi mật khẩu, lockout, registry, reconnect và tự nộp | Kiểm thử thêm các tình huống mất kết nối DB |
-| RBAC | Bảng opcode mới: ADMIN duyệt, TEACHER chỉ định/gửi duyệt; helper phạm vi phòng/câu và bảo vệ ADMIN | Áp dụng vào handler/giao dịch và lọc truy vấn theo danh tính phiên |
-| Thi/luyện tập | Tạo phòng, chỉ định, vào sảnh, bốc đề, ACK, sửa đáp án, nộp bài, phục hồi phiên và đóng/hủy phòng | Luyện tập và tích hợp giao diện thi |
-| Logging | Console và file cục bộ | Ghi activity_logs, bộ lọc và thống kê |
-| GTK3 | Đăng nhập, phòng theo vai trò, chỉ định, sảnh, đề thật, đổi đáp án, nối lại, kết quả và lịch sử, đóng/hủy phòng | Luyện tập và các màn hình quản trị khác |
+| RBAC | Kiểm tra opcode, quyền sở hữu, phạm vi xem điểm và câu hỏi | Thử nhiều máy trong LAN |
+| Thi/luyện tập | Thi, luyện tập, nộp bài, lịch sử, phổ điểm | Đo hiệu năng trên mạng thực |
+| Logging | Console, file cục bộ, activity_logs, lọc nhật ký và thống kê | Theo dõi trường hợp DB mất kết nối lâu |
+| GTK3 | Màn hình ba vai trò, quản trị môn, duyệt câu hỏi và bảng điểm | Thử trên màn hình và độ phân giải của máy demo |
+
+## Cập nhật và kiểm thử phần Trọng
+
+Với DB đang dùng schema của bản 65133cb, áp dụng [migration 002](../db/migrations/002_subject_visibility.sql) một lần trước khi chạy server mới. Với DB trống, dùng schema.sql mới. Kiểm tra bằng `bash scripts/run-server.sh --check-db`. Không chạy lại schema khởi tạo trên DB đang có dữ liệu.
+
+`make test` kiểm tra logic, mạng localhost và khởi tạo cửa sổ GTK. Để kiểm tra thêm SQL và giao diện thật, đặt `TEST_DATABASE_URL` trỏ tới PostgreSQL **riêng cho kiểm thử** đã có schema mới. Các lệnh dưới có tạo và xóa dữ liệu thử, cần psql và xvfb-run.
+
+```bash
+make
+make test-dashboard-db
+make test-exam-db
+python3 tests/test_auth_db.py
+```
+
+Nút **Lưu địa chỉ và cổng** chỉ lưu IPv4 và cổng trong thư mục cấu hình của người dùng, mặc định ở `~/.config/netquiz/server.ini`. Tham số IP và cổng trên dòng lệnh được ưu tiên khi mở client.
 
 ## Nhật ký phòng thi và RBAC
 

@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
     gtk_header_bar_set_decoration_layout(header, ":minimize,maximize,close");
     gtk_window_set_titlebar(GTK_WINDOW(window), GTK_WIDGET(header));
     gtk_window_set_default_size(GTK_WINDOW(window), preview ? preview->width : 780, preview ? 740 : 510);
-    GtkWidget *content = preview ? preview->create() : ui_login_create(host, port);
+    GtkWidget *content = preview ? preview->create() : ui_login_create(has_endpoint || smoke ? host : NULL, port);
     gtk_container_add(GTK_CONTAINER(window), content);
     g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
     gtk_widget_show_all(window);

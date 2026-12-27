@@ -146,6 +146,9 @@ static GtkWidget *admin_table_page(const char *name, const char *title, const ch
     gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
     gtk_box_pack_start(GTK_BOX(toolbar), combo, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), toolbar, FALSE, FALSE, 0);
+    g_object_set_data(G_OBJECT(page), "search", search);
+    g_object_set_data(G_OBJECT(page), "role", combo);
+    g_object_set_data(G_OBJECT(page), "filters", toolbar);
 
     GtkWidget *card = ui_dashboard_card();
     GtkWidget *count = ui_dashboard_label("", "muted");
@@ -304,7 +307,7 @@ static GtkWidget *create_review_page(ReviewBoard *board, const ReviewQuestion *q
     return page;
 }
 
-typedef enum { ADD_USER, TOGGLE_LOCK, CHANGE_ROLE, RESET_PASSWORD, KICK_SESSION, CLOSE_ROOM, CANCEL_ROOM } AdminAction;
+typedef enum { ADD_USER, TOGGLE_LOCK, CHANGE_ROLE, RESET_PASSWORD, KICK_SESSION, CLOSE_ROOM, CANCEL_ROOM, VIEW_RESULTS } AdminAction;
 
 typedef struct {
     GtkTreeView *table;
@@ -312,7 +315,10 @@ typedef struct {
     GtkLabel *notice;
     ReviewBoard *board;
     ClientSession *session;
-    GtkWidget *toolbar;
+    GtkWidget *toolbar, *prev, *next;
+    GtkEntry *search;
+    GtkComboBox *role, *status;
+    unsigned offset;
     gint refs;
     gboolean closed;
     gboolean busy;
@@ -430,7 +436,9 @@ static gboolean finish_admin_net_job(gpointer data) {
                 AdminRow row = {group, {r[0], r[1], role_label, status_label, online_label, temp_label}};
                 insert_admin_row(ui->store, &row, -1);
             }
-            char *msg = g_strdup_printf("Đã tải %d / %s tài khoản từ Supabase.", nrows, fields[1]);
+            gtk_widget_set_sensitive(ui->prev, ui->offset > 0);
+            gtk_widget_set_sensitive(ui->next, ui->offset + nrows < g_ascii_strtoull(fields[1], NULL, 10));
+            char *msg = g_strdup_printf("Trang %u · %d / %s tài khoản", ui->offset / 50 + 1, nrows, fields[1]);
             gtk_label_set_text(ui->notice, msg);
             g_free(msg);
         } else {
@@ -452,6 +460,8 @@ static gboolean finish_admin_net_job(gpointer data) {
     if (!g_strcmp0(f[0], "0")) {
         gtk_label_set_text(ui->notice, job->success_notice ? job->success_notice : "Thao tác thành công.");
         start_live_reload_users(ui);
+    } else if (!g_strcmp0(f[1], "OFFLINE")) {
+        gtk_label_set_text(ui->notice, "Tài khoản không có phiên cần ngắt.");
     } else if (!g_strcmp0(f[1], "USERNAME_EXISTS")) {
         gtk_label_set_text(ui->notice, "Tên đăng nhập đã tồn tại trong hệ thống.");
     } else if (!g_strcmp0(f[1], "ADMIN_GUARD_REJECTED")) {
@@ -500,14 +510,21 @@ static void submit_admin_net_job(AdminActions *ui, uint8_t opcode, const char *c
 }
 
 static void start_live_reload_users(AdminActions *ui) {
-    const char *fields[] = {ui->session->token, "ALL", "ALL", "", "100", "0"};
+    char offset[16];
+    g_snprintf(offset, sizeof(offset), "%u", ui->offset);
+    int role = gtk_combo_box_get_active(ui->role);
+    const char *fields[] = {ui->session->token, role > 0 ? role_code_from_group(role) : "ALL",
+        gtk_combo_box_get_active_id(ui->status), gtk_entry_get_text(ui->search), "50", offset};
     submit_admin_net_job(ui, REQ_ADM_LIST_USERS, fields, 6,
                          "Đang tải danh sách tài khoản...", NULL);
 }
 
 static void on_live_refresh_users(GtkButton *button, gpointer data) {
-    (void)button;
-    start_live_reload_users(data);
+    AdminActions *ui = data;
+    if (GTK_WIDGET(button) == ui->next) ui->offset += 50;
+    else if (GTK_WIDGET(button) == ui->prev && ui->offset) ui->offset -= 50;
+    else ui->offset = 0;
+    start_live_reload_users(ui);
 }
 
 static gboolean has_account(GtkListStore *store, const char *username) {
@@ -655,6 +672,7 @@ static const char *update_preview_room(GtkWidget *button, AdminActions *ui, Admi
 }
 
 static void update_running_stat(AdminActions *ui) {
+    if (!ui->board->running_stat) return;
     GtkTreeModel *model = GTK_TREE_MODEL(ui->store);
     GtkTreeIter row;
     unsigned running = 0;
@@ -674,7 +692,7 @@ static void on_admin_action(GtkButton *button, gpointer data) {
     GtkWidget *widget = GTK_WIDGET(button);
     if (ui->session) {
         if (ui->busy) return;
-        if (action == CLOSE_ROOM || action == CANCEL_ROOM) {
+        if (action == CLOSE_ROOM || action == CANCEL_ROOM || action == VIEW_RESULTS) {
             GtkTreeModel *model;
             GtkTreeIter selected, row;
             if (!gtk_tree_selection_get_selected(gtk_tree_view_get_selection(ui->table), &model, &selected)) {
@@ -685,6 +703,12 @@ static void on_admin_action(GtkButton *button, gpointer data) {
             char *id, *name;
             int group;
             gtk_tree_model_get(GTK_TREE_MODEL(ui->store), &row, 5, &id, 0, &name, ADMIN_GROUP, &group, -1);
+            if (action == VIEW_RESULTS) {
+                ui_results_dialog(widget, ui->session, id, name);
+                g_free(id);
+                g_free(name);
+                return;
+            }
             gboolean cancel = action == CANCEL_ROOM || group == ROOM_WAITING + 1;
             const char *title = cancel ? "Hủy phòng thi" : "Đóng phòng và thu bài";
             if (group > ROOM_RUNNING + 1) gtk_label_set_text(ui->notice, "Phòng đã kết thúc hoặc đã bị hủy.");
@@ -784,7 +808,12 @@ static void on_admin_action(GtkButton *button, gpointer data) {
             }
             gtk_widget_destroy(form.dialog);
         } else if (action == KICK_SESSION) {
-            gtk_label_set_text(ui->notice, "Ngắt phiên trực tiếp sẽ tích hợp cùng quản lý phiên nâng cao.");
+            g_autofree char *message = g_strdup_printf(
+                "Ngắt mọi phiên của %s? Bài thi chính thức đang làm sẽ được thu.", uname);
+            if (ui_confirm(widget, "Ngắt phiên", message, "Ngắt phiên")) {
+                const char *fields[] = {ui->session->token, uname};
+                submit_admin_net_job(ui, REQ_ADM_KICK_SESSION, fields, 2, "Đang ngắt phiên…", "Đã ngắt phiên.");
+            }
         }
         g_free(uname);
         g_free(status_label);
@@ -856,10 +885,10 @@ static void refresh_admin_rooms(GtkButton *button, gpointer data) {
 static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard *board,
                               gboolean rooms, ClientSession *session) {
     static const char *const titles[] = {
-        "Tạo tài khoản", "Khóa / Mở khóa", "Đổi vai trò", "Đặt lại mật khẩu", "Ngắt phiên", "Đóng cưỡng chế", "Hủy phòng"
+        "Tạo tài khoản", "Khóa / Mở khóa", "Đổi vai trò", "Đặt lại mật khẩu", "Ngắt phiên", "Đóng cưỡng chế", "Hủy phòng", "Xem kết quả"
     };
     static const char *const names[] = {
-        "admin-add-user", "admin-lock", "admin-role", "admin-reset", "admin-kick", "admin-close-room", "admin-cancel-room"
+        "admin-add-user", "admin-lock", "admin-role", "admin-reset", "admin-kick", "admin-close-room", "admin-cancel-room", "admin-results"
     };
     AdminActions *ui = g_new0(AdminActions, 1);
     ui->refs = 1;
@@ -870,7 +899,7 @@ static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard 
     gtk_tree_selection_set_mode(gtk_tree_view_get_selection(ui->table), GTK_SELECTION_SINGLE);
     GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     ui->toolbar = toolbar;
-    for (int action = rooms ? CLOSE_ROOM : ADD_USER; action <= (rooms ? CANCEL_ROOM : KICK_SESSION); ++action) {
+    for (int action = rooms ? CLOSE_ROOM : ADD_USER; action <= (rooms ? (session ? VIEW_RESULTS : CANCEL_ROOM) : KICK_SESSION); ++action) {
         GtkWidget *button = gtk_button_new_with_label(titles[action]);
         gtk_widget_set_name(button, names[action]);
         g_object_set_data(G_OBJECT(button), "admin-action", GINT_TO_POINTER(action));
@@ -884,7 +913,21 @@ static void add_admin_actions(GtkWidget *page, GtkListStore *store, ReviewBoard 
         gtk_box_pack_start(GTK_BOX(toolbar), refresh, FALSE, FALSE, 0);
     }
     if (session && !rooms) {
-        GtkWidget *refresh = gtk_button_new_with_label("Làm mới");
+        GtkWidget *filters = g_object_get_data(G_OBJECT(page), "filters");
+        ui->search = g_object_get_data(G_OBJECT(page), "search");
+        gtk_entry_set_max_length(ui->search, 100);
+        ui->role = g_object_get_data(G_OBJECT(page), "role");
+        ui->status = GTK_COMBO_BOX(gtk_combo_box_text_new());
+        GtkComboBoxText *status = GTK_COMBO_BOX_TEXT(ui->status);
+        gtk_combo_box_text_append(status, "ALL", "Tất cả trạng thái");
+        gtk_combo_box_text_append(status, "ACTIVE", "Hoạt động");
+        gtk_combo_box_text_append(status, "PENDING", "Chờ duyệt");
+        gtk_combo_box_text_append(status, "LOCKED", "Đã khóa");
+        gtk_combo_box_set_active(ui->status, 0);
+        gtk_container_add(GTK_CONTAINER(filters), GTK_WIDGET(status));
+        ui->prev = ui_button(toolbar, "Trước", G_CALLBACK(on_live_refresh_users), ui);
+        ui->next = ui_button(toolbar, "Sau", G_CALLBACK(on_live_refresh_users), ui);
+        GtkWidget *refresh = gtk_button_new_with_label("Lọc / Làm mới");
         gtk_widget_set_name(refresh, "admin-refresh-users");
         g_signal_connect(refresh, "clicked", G_CALLBACK(on_live_refresh_users), ui);
         gtk_box_pack_start(GTK_BOX(toolbar), refresh, FALSE, FALSE, 0);
@@ -1000,7 +1043,7 @@ static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *sessio
 
     GtkWidget *people = admin_table_page("admin-users", "Quản lý người dùng", "Tìm tài khoản hoặc họ tên", user_groups, user_columns, user_store);
     GtkWidget *exam_rooms = admin_table_page("admin-rooms", "Phòng thi toàn hệ thống", "Tìm phòng thi hoặc môn học", room_groups, room_columns, room_store);
-    GtkWidget *logs = admin_table_page("admin-logs", "Nhật ký hoạt động", "Tìm hoạt động, tài khoản hoặc đối tượng", log_groups, log_columns, log_store);
+    GtkWidget *logs = session ? ui_logs_create(session) : admin_table_page("admin-logs", "Nhật ký hoạt động", "Tìm hoạt động, tài khoản hoặc đối tượng", log_groups, log_columns, log_store);
     if (preview) {
         add_admin_actions(people, user_store, board, FALSE, NULL);
         add_admin_actions(exam_rooms, room_store, board, TRUE, NULL);
@@ -1010,11 +1053,10 @@ static GtkWidget *create_admin_dashboard(gboolean preview, ClientSession *sessio
     }
     ui_dashboard_add_page(stack, people, "users", "Người dùng");
     ui_dashboard_add_page(stack, exam_rooms, "rooms", "Phòng thi");
-    GtkWidget *review = session ? ui_question_bank(session, NULL) :
-        create_review_page(board, questions, board->pending);
-    ui_dashboard_add_page(stack, review, "review", "Duyệt câu hỏi");
+    if (session) ui_dashboard_add_page(stack, ui_subjects_create(session), "subjects", "Môn học");
+    ui_dashboard_add_page(stack, session ? ui_questions_create(session) : create_review_page(board, questions, board->pending), "review", "Duyệt câu hỏi");
     ui_dashboard_add_page(stack, logs, "logs", "Nhật ký");
-    ui_dashboard_add_page(stack, create_stats_page(board, G_N_ELEMENTS(users), running, preview), "stats", "Thống kê");
+    ui_dashboard_add_page(stack, session ? ui_stats_create(session) : create_stats_page(board, G_N_ELEMENTS(users), running, preview), "stats", "Thống kê");
     g_object_unref(user_store);
     g_object_unref(room_store);
     return dashboard;
