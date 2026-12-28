@@ -1,0 +1,331 @@
+\documentclass[a4paper,13pt,3p,twoside]{report}
+\usepackage{scrextend}
+\changefontsizes{13pt}
+\usepackage[utf8]{vietnam}
+\usepackage[top=2cm, bottom=2cm, left=3.5cm, right=2.5cm]{geometry}
+
+\usepackage{graphicx} % Cho phép chèn hình ảnh
+\usepackage{fancybox} % Tạo khung box
+\usepackage{indentfirst} % Thụt đầu dòng ở dòng đầu tiên trong đoạn
+\usepackage{amsthm} % Cho phép thêm các môi trường định nghĩa
+\usepackage{latexsym} % Các kí hiệu toán học
+\usepackage{amsmath} % Hỗ trợ một số biểu thức toán học
+\usepackage{amssymb} % Bổ sung thêm kí hiệu về toán học
+\usepackage{amsbsy} % Hỗ trợ các kí hiệu in đậm
+\usepackage{times} % Chọn font Times New Roman
+\usepackage{array} % Tạo bảng array
+\usepackage{tabularx} % Bảng tự co giãn độ rộng cột
+\usepackage{longtable} % Bảng dài nhiều trang
+\usepackage{booktabs} % Kẻ bảng học thuật
+\usepackage{enumitem} % Cho phép thay đổi kí hiệu của list
+\usepackage{subfiles} % Chèn các file nhỏ theo từng chương
+\usepackage{titlesec} % Chỉnh sửa tiêu đề chương, mục
+\usepackage{titletoc}
+\usepackage{chngcntr} % Đánh số caption kèm theo chương
+\usepackage{pdflscape} % Xoay ngang trang cho bảng rộng
+\usepackage{afterpage}
+\usepackage[ruled,vlined]{algorithm2e} % Viết giải thuật
+\usepackage{capt-of}
+\usepackage{multirow} % Gộp ô trong bảng
+\usepackage{fancyhdr} % Tùy biến header và footer
+\usepackage{appendix}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{listings}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{xurl}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, fit, backgrounds, calc}
+
+\usepackage[nonumberlist, nopostdot, nogroupskip, acronym]{glossaries}
+\usepackage{glossary-superragged}
+\setglossarystyle{superraggedheaderborder}
+\usepackage{setspace}
+\usepackage{parskip}
+\usepackage{tocbasic}
+
+% ===================================================
+\renewcommand{\bibname}{Danh_sach_tai_lieu_tham_khao}
+\usepackage[backend=biber,style=ieee]{biblatex}
+
+\renewcommand\appendixname{PHỤ LỤC}
+\renewcommand\appendixpagename{PHỤ LỤC}
+\renewcommand\appendixtocname{PHỤ LỤC}
+
+\addbibresource{Danh_sach_tai_lieu_tham_khao.bib}
+
+% Cấu hình hiển thị mã nguồn C / SQL / Bash
+\definecolor{codebg}{HTML}{F8FAFC}
+\definecolor{codeframe}{HTML}{CBD5E1}
+\definecolor{codekw}{HTML}{0F4C81}
+\definecolor{codecm}{HTML}{64748B}
+\definecolor{codestr}{HTML}{166534}
+\lstset{
+    backgroundcolor=\color{codebg},
+    frame=single,
+    rulecolor=\color{codeframe},
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{codekw}\bfseries,
+    commentstyle=\color{codecm}\itshape,
+    stringstyle=\color{codestr},
+    breaklines=true,
+    breakatwhitespace=true,
+    numbers=left,
+    numberstyle=\tiny\color{codecm},
+    numbersep=6pt,
+    tabsize=4,
+    showstringspaces=false,
+    captionpos=b,
+    keepspaces=true,
+    columns=flexible,
+    literate={á}{{\'a}}1 {à}{{\`a}}1 {ả}{{\h{a}}}1 {ã}{{\~a}}1 {ạ}{{\d{a}}}1
+             {ă}{{\u{a}}}1 {ắ}{{\'\u{a}}}1 {ằ}{{\`\u{a}}}1 {ẳ}{{\h{\u{a}}}}1 {ẵ}{{\~\u{a}}}1 {ặ}{{\d{\u{a}}}}1
+             {â}{{\^a}}1 {ấ}{{\'\^a}}1 {ầ}{{\`\^a}}1 {ẩ}{{\h{\^a}}}1 {ẫ}{{\~\^a}}1 {ậ}{{\d{\^a}}}1
+             {đ}{{\dj}}1 {Đ}{{\DJ}}1
+             {é}{{\'e}}1 {è}{{\`e}}1 {ẻ}{{\h{e}}}1 {ẽ}{{\~e}}1 {ẹ}{{\d{e}}}1
+             {ê}{{\^e}}1 {ế}{{\'\^e}}1 {ề}{{\`\^e}}1 {ể}{{\h{\^e}}}1 {ễ}{{\~\^e}}1 {ệ}{{\d{\^e}}}1
+             {í}{{\'i}}1 {ì}{{\`i}}1 {ỉ}{{\h{i}}}1 {ĩ}{{\~i}}1 {ị}{{\d{i}}}1
+             {ó}{{\'o}}1 {ò}{{\`o}}1 {ỏ}{{\h{o}}}1 {õ}{{\~o}}1 {ọ}{{\d{o}}}1
+             {ô}{{\^o}}1 {ố}{{\'\^o}}1 {ồ}{{\`\^o}}1 {ổ}{{\h{\^o}}}1 {ỗ}{{\~\^o}}1 {ộ}{{\d{\^o}}}1
+             {ơ}{{\ohorn}}1 {ớ}{{\'\ohorn}}1 {ờ}{{\`\ohorn}}1 {ở}{{\h{\ohorn}}}1 {ỡ}{{\~\ohorn}}1 {ợ}{{\d{\ohorn}}}1
+             {ú}{{\'u}}1 {ù}{{\`u}}1 {ủ}{{\h{u}}}1 {ũ}{{\~u}}1 {ụ}{{\d{u}}}1
+             {ư}{{\uhorn}}1 {ứ}{{\'\uhorn}}1 {ừ}{{\`\uhorn}}1 {ử}{{\h{\uhorn}}}1 {ữ}{{\~\uhorn}}1 {ự}{{\d{\uhorn}}}1
+             {ý}{{\'y}}1 {ỳ}{{\`y}}1 {ỷ}{{\h{y}}}1 {ỹ}{{\~y}}1 {ỵ}{{\d{y}}}1
+}
+
+\input{Tu_viet_tat}
+
+% ===================================================
+\fancypagestyle{plain}{%
+\fancyhf{}
+\fancyfoot[RO,RE]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}}
+
+\setlength{\headheight}{36pt}
+
+\def \TITLE{BÁO CÁO BÀI TẬP LỚN LẬP TRÌNH MẠNG (IT4062) - HỆ THỐNG THI TRẮC NGHIỆM TRỰC TUYẾN QUA MẠNG LAN (NETQUIZ)}
+\def \AUTHOR{Võ Huy Hoàng, Nguyễn Nhật Minh, Lê Minh Trọng}
+
+% ===================================================
+\titleformat{\chapter}[hang]{\centering\bfseries}{CHƯƠNG \thechapter.\ }{0pt}{}[]
+\titlespacing*{\chapter}{0pt}{-20pt}{20pt}
+
+\titleformat
+    {\section}
+    [hang]
+    {\bfseries}
+    {\thechapter.\arabic{section}\ \ \ \ }
+    {0pt}
+    {}
+    []
+\titlespacing{\section}{0pt}{\parskip}{0.5\parskip}
+
+\titleformat
+    {\subsection}
+    [hang]
+    {\bfseries}
+    {\thechapter.\arabic{section}.\arabic{subsection}\ \ \ \ }
+    {0pt}
+    {}
+    []
+\titlespacing{\subsection}{20pt}{\parskip}{0.5\parskip}
+
+\renewcommand\thesubsubsection{\alph{subsubsection}}
+\titleformat
+    {\subsubsection}
+    [hang]
+    {\bfseries}
+    {\alph{subsubsection}, \ }
+    {0pt}
+    {}
+    []
+\titlespacing{\subsubsection}{40pt}{\parskip}{0.5\parskip}
+
+% ===================================================
+\usepackage{hyperref}
+\hypersetup{pdfborder = {0 0 0}}
+\hypersetup{pdftitle={\TITLE},
+    pdfauthor={\AUTHOR}}
+\usepackage[all]{hypcap}
+
+\graphicspath{{Hinhve/}{figures/}}
+
+\counterwithin{figure}{chapter}
+\counterwithin{table}{chapter}
+
+\title{\bf \TITLE}
+\author{\AUTHOR}
+
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{2}
+
+\theoremstyle{definition}
+\newtheorem{example}{Ví dụ}[chapter]
+
+\onehalfspacing
+\setlength{\parskip}{6pt}
+\setlength{\parindent}{15pt}
+\emergencystretch=2.5em
+
+% Dùng chung kiểu TikZ cho toàn bộ báo cáo
+\definecolor{nqNavy}{HTML}{004475}
+\definecolor{nqTeal}{HTML}{0E7490}
+\definecolor{nqGreen}{HTML}{15803D}
+\definecolor{nqAmber}{HTML}{B45309}
+\definecolor{nqRed}{HTML}{B91C1C}
+\definecolor{nqBgLight}{HTML}{F1F5F9}
+\definecolor{nqBorder}{HTML}{94A3B8}
+
+\tikzset{
+    nqbox/.style={rectangle, rounded corners=3pt, draw=nqNavy, fill=blue!4,
+        thick, align=center, font=\footnotesize, inner sep=5pt},
+    nqdb/.style={cylinder, shape border rotate=90, aspect=0.25, draw=nqTeal,
+        fill=cyan!8, thick, align=center, font=\footnotesize, inner sep=5pt},
+    nqactor/.style={rectangle, rounded corners=4pt, draw=nqNavy, fill=nqNavy!10,
+        thick, align=center, font=\footnotesize\bfseries, minimum width=2.1cm, minimum height=0.7cm},
+    nquc/.style={ellipse, draw=nqTeal, fill=white, thick, align=center,
+        font=\footnotesize, inner xsep=5pt, inner ysep=3pt},
+    nqstate/.style={rectangle, rounded corners=6pt, draw=nqNavy, fill=blue!5,
+        thick, align=center, font=\footnotesize\bfseries, inner sep=5pt, minimum width=2.0cm},
+    nqarrow/.style={-{Stealth[length=2.2mm]}, thick, color=nqNavy},
+    nqdash/.style={-{Stealth[length=2.2mm]}, dashed, thick, color=nqTeal}
+}
+
+% =========================== BODY ===============
+\begin{document}
+\hypersetup{pageanchor=false}
+\subfile{Bia}
+\subfile{Bia_lot}
+
+\newpage
+\pagenumbering{gobble}
+\subfile{Chuong/0_2_Loi_cam_on.tex}
+
+\newpage
+\pagenumbering{gobble}
+\subfile{Chuong/0_3_Tom_tat_noi_dung.tex}
+
+\newpage
+\pagenumbering{gobble}
+\subfile{Chuong/0_4_Tom_tat_noi_dung_English.tex}
+
+% ===================================================
+\newpage
+\pagenumbering{roman}
+\hypersetup{pageanchor=true}
+\renewcommand*\contentsname{MỤC LỤC}
+
+\titlecontents{chapter}
+    [0.0cm]
+    {\bfseries\vspace{0.25cm}}
+    {{\bfseries{\scshape} CHƯƠNG \thecontentslabel.\ }}
+    {}
+    {\titlerule*[0.3pc]{.}\contentspage}
+
+\titlecontents{section}
+    [0.0cm]
+    {\vspace{0.15cm}}
+    {\thecontentslabel \ }
+    {}
+    {\titlerule*[0.3pc]{.}\contentspage}
+
+\titlecontents{subsection}
+    [0.8cm]
+    {\vspace{0.1cm}}
+    {\thecontentslabel \ }
+    {}
+    {\titlerule*[0.3pc]{.}\contentspage}
+
+\addtocontents{toc}{\protect\thispagestyle{empty}}
+\tableofcontents
+\thispagestyle{empty}
+\newpage
+
+\renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}
+{\let\oldnumberline\numberline
+\renewcommand{\numberline}{Hình~\oldnumberline}
+\listoffigures}
+\newpage
+
+\renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}
+{\let\oldnumberline\numberline
+\renewcommand{\numberline}{Bảng~\oldnumberline}
+\listoftables}
+
+\glsaddall
+\renewcommand*{\glossaryname}{Danh sách thuật ngữ}
+\renewcommand*{\acronymname}{DANH MỤC THUẬT NGỮ VÀ TỪ VIẾT TẮT}
+\renewcommand*{\entryname}{Thuật ngữ}
+\renewcommand*{\descriptionname}{Ý nghĩa}
+\printnoidxglossaries
+
+% ===================================================
+\newpage
+\pagenumbering{arabic}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[RE, LO]{\leftmark}
+\fancyfoot[RE, LO]{\thepage}
+
+\chapter{GIỚI THIỆU ĐỀ TÀI}
+\label{chapter:Introduction}
+\subfile{Chuong/1_Gioi_thieu}
+
+\newpage
+\chapter{KHẢO SÁT VÀ PHÂN TÍCH YÊU CẦU}
+\label{chapter:Requirements}
+\subfile{Chuong/2_Khao_sat}
+
+\newpage
+\chapter{NỀN TẢNG LÝ THUYẾT VÀ CÔNG NGHỆ SỬ DỤNG}
+\label{chapter:Technology}
+\subfile{Chuong/3_Cong_nghe}
+
+\newpage
+\chapter{PHÂN TÍCH THIẾT KẾ, TRIỂN KHAI VÀ ĐÁNH GIÁ HỆ THỐNG}
+\label{chapter:DesignAndImpl}
+\subfile{Chuong/4_Ket_qua_thuc_nghiem}
+
+\newpage
+\chapter{CÁC GIẢI PHÁP VÀ ĐÓNG GÓP NỔI BẬT}
+\label{chapter:SolutionAndContribution}
+\subfile{Chuong/5_Giai_phap_dong_gop}
+
+\newpage
+\chapter{KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN}
+\label{chapter:Conclusion}
+\subfile{Chuong/6_Ket_luan}
+
+% ===================================================
+\newpage
+\renewcommand\bibname{TÀI LIỆU THAM KHẢO}
+\printbibliography
+\phantomsection\addcontentsline{toc}{chapter}{TÀI LIỆU THAM KHẢO}
+
+\appendixpage
+\appendices
+\addappheadtotoc
+
+\titleformat{\chapter}[hang]{\centering\bfseries}{\thechapter.\ }{0pt}{}[]
+\titlespacing*{\chapter}{0pt}{-20pt}{20pt}
+
+\titlecontents{chapter}
+    [0.0cm]
+    {\bfseries\vspace{0.25cm}}
+    {{\bfseries{\scshape} \thecontentslabel.\ }}
+    {}
+    {\titlerule*[0.3pc]{.}\contentspage}
+
+\chapter{BẢNG TRA MÃ LỆNH GIAO THỨC VÀ HƯỚNG DẪN TRIỂN KHAI}
+\label{appendix:Protocol}
+\subfile{Chuong/Phu_luc_A}
+
+\newpage
+\chapter{ĐẶC TẢ USE CASE BỔ SUNG VÀ CHI TIẾT MÃ NGUỒN ĐÓNG KHUNG}
+\label{appendix:ExtraUC}
+\subfile{Chuong/Phu_luc_B}
+\end{document}

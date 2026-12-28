@@ -1,0 +1,79 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+Quá trình chuyển đổi hình thức đánh giá học phần từ thi giấy sang thi trắc nghiệm trên máy tính đặt ra nhiều yêu cầu khắt khe về tính tin cậy, khả năng kiểm soát truy cập và bảo toàn trạng thái làm bài trong điều kiện phòng máy thực hành. Chương mở đầu này trình bày bối cảnh thực tiễn dẫn đến nhu cầu xây dựng hệ thống thi trực tuyến qua mạng cục bộ, đồng thời xác định mục tiêu, phạm vi kỹ thuật, định hướng giải pháp công nghệ và bố cục tổng thể của báo cáo bài tập lớn môn Lập trình mạng (IT4062). Cụ thể, Mục~\ref{section:1.1} phân tích vấn đề thực tế tại các phòng máy đào tạo, Mục~\ref{section:1.2} tổng hợp phạm vi chức năng và bảng phân công nhiệm vụ, Mục~\ref{section:1.3} khái quát định hướng công nghệ được lựa chọn và Mục~\ref{section:1.4} trình bày cấu trúc các chương còn lại.
+
+\section{Đặt vấn đề}
+\label{section:1.1}
+
+Trong môi trường giảng dạy đại học hiện nay, đặc biệt ở các học phần thuộc khối ngành Công nghệ Thông tin và Truyền thông, số lượng sinh viên tham gia đánh giá giữa kỳ, cuối kỳ và luyện tập kiến thức nền tảng ngày càng lớn. Hình thức thi trắc nghiệm trên giấy truyền thống bộc lộ nhiều bất cập rõ rệt khi quy mô lớp học tăng lên: công tác in ấn đề thi, đảo thứ tự câu hỏi thủ công, coi thi, thu bài và chấm điểm đòi hỏi nhiều nhân lực nhưng vẫn tiềm ẩn sai sót trong quá trình nhập điểm hoặc bảo mật đề thi. Đối với giảng viên, việc thống kê phổ điểm theo từng ca thi và theo dõi mức độ nắm vững kiến thức của sinh viên qua nhiều đợt kiểm tra trên giấy cũng tiêu tốn đáng kể thời gian tổng hợp thủ công.
+
+Khi chuyển dịch sang hình thức thi trên máy tính tại các phòng thí nghiệm thực hành, một kịch bản phổ biến khác lại xuất hiện nếu sử dụng các nền tảng web trực tuyến đặt trên mạng Internet công cộng. Thứ nhất, lưu lượng từ hàng chục đến hàng trăm máy trạm trong cùng một phòng thi đi qua cổng kết nối Internet chung dễ tạo ra hiện tượng nghẽn băng thông cục bộ vào các thời điểm nhạy cảm như phát đề đồng loạt hoặc nộp bài cùng lúc. Thứ hai, việc mở truy cập Internet ra ngoài trong giờ kiểm tra chính thức làm phát sinh rủi ro gian lận thi cử, khiến cán bộ coi thi khó cô lập hoàn toàn môi trường làm bài của thí sinh khỏi các tài nguyên bên ngoài. Thứ ba, giao thức web không trạng thái tiêu chuẩn thường gây khó khăn trong việc duy trì đồng hồ đếm ngược gắn chặt với từng phiên thí sinh và khôi phục chính xác trạng thái bài làm khi xảy ra đứt cáp mạng hoặc treo máy cục bộ.
+
+Ngược lại, nếu triển khai các phần mềm kiểm tra ngoại tuyến chạy đơn lẻ trên từng máy trạm bằng tập tin cấu hình rời rạc, giảng viên lại không có cơ chế đồng bộ ngân hàng câu hỏi tập trung, không thể giám sát trạng thái sẵn sàng hay thời gian làm bài của thí sinh theo thời gian thực, và càng thiếu công cụ kiểm soát quyền hạn giữa người ra đề, người phê duyệt nội dung và sinh viên dự thi. Trong khi đó, hạ tầng phòng máy thực hành tại trường đại học hầu như luôn sẵn sàng một mạng cục bộ tốc độ cao, cho phép các máy trạm giao tiếp trực tiếp với máy chủ nội bộ mà không nhất thiết phụ thuộc đường truyền Internet đối với lưu lượng phòng thi.
+
+Nếu giải quyết tốt bài toán tổ chức thi và luyện tập trắc nghiệm ngay trên nền tảng mạng cục bộ theo mô hình tập trung có kiểm soát trạng thái phiên, giảng viên sẽ chủ động hoàn toàn trong khâu chọn danh sách thí sinh, phân phối đề thi tách biệt khỏi chế độ luyện tập và thống kê phổ điểm tức thời. Sinh viên được làm bài trong môi trường ổn định, không mất bài làm khi sự cố mạng ngắn hạn xảy ra, đồng thời có kênh luyện tập độc lập với lời giải chi tiết. Ban quản trị hệ thống cũng nắm được nhật ký kiểm toán đầy đủ và cơ chế phân tách trách nhiệm rõ ràng, tạo tiền đề để mô hình này áp dụng hiệu quả cho nhiều phòng thực hành tin học và trung tâm khảo thí nội bộ.
+
+\section{Mục tiêu và phạm vi đề tài}
+\label{section:1.2}
+
+Để đáp ứng yêu cầu kiểm tra trắc nghiệm trong mạng cục bộ, nhiều cơ sở đào tạo hiện nay lựa chọn một trong ba hướng tiếp cận phổ biến: sử dụng các hệ thống quản lý học tập nền web như Moodle, khai thác dịch vụ biểu mẫu trực tuyến kết hợp tiện ích hẹn giờ, hoặc triển khai các bộ đề ngoại tuyến đóng gói cục bộ trên từng máy. Nhóm công cụ nền web cung cấp giao diện quen thuộc và kho tiện ích phong phú, nhưng đòi hỏi triển khai máy chủ HTTP, lớp tuần tự hóa văn bản JSON hoặc XML và phụ thuộc vào tầng phiên web khiến việc kiểm soát từng gói tin mạng hay đóng băng đồng hồ khi mất kết nối TCP gặp nhiều trở ngại. Nhóm dịch vụ biểu mẫu đám mây lại lệ thuộc hoàn toàn vào kết nối Internet công cộng, thiếu cơ chế xáo đề theo cơ cấu độ khó gắn với danh sách thí sinh chỉ định và không phân tách quy trình duyệt đề hai bước giữa người soạn thảo và người thẩm định. Trong khi đó, các phần mềm đơn lẻ ngoại tuyến tuy hoạt động không cần Internet nhưng rời rạc dữ liệu, khó chống gian lận và không tạo được báo cáo tiến độ tập trung.
+
+Những hạn chế nêu trên cho thấy nhu cầu phát triển một hệ thống thi và luyện tập trắc nghiệm mạng \gls{LAN} chuyên biệt mang tên \textbf{NetQuiz}, được xây dựng trên nền tảng lập trình mạng cấp thấp với các mục tiêu trọng tâm sau đây:
+
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Truyền thông mạng ổn định và tin cậy:} Xây dựng kênh truyền \gls{TCP} unicast có giao thức khung nhị phân cố định ở tầng ứng dụng kèm mã kiểm lỗi, xử lý triệt để hiện tượng phân mảnh và dính gói trên luồng byte, đồng thời duy trì vòng lặp sự kiện bất đồng bộ ở máy chủ để nhiều máy trạm cùng tương tác mượt mà.
+    \item \textbf{Tách biệt quy trình nghiệp vụ và kiểm soát truy cập theo vai trò (\gls{RBAC}):} Phân định rõ ba vai trò gồm Quản trị viên (\texttt{ADMIN}), Giáo viên (\texttt{TEACHER}) và Sinh viên/Thí sinh (\texttt{STUDENT}) xuyên suốt từ tầng giao diện, tầng kiểm tra mã lệnh máy chủ đến ràng buộc ở tầng cơ sở dữ liệu.
+    \item \textbf{Quản lý phòng thi chính thức và bảo toàn phiên làm bài:} Hỗ trợ giảng viên tạo phòng theo cơ cấu độ khó, chỉ định danh sách thí sinh được phép tham gia, cấp phát đề riêng đã xáo câu hỏi và phương án, theo dõi đồng hồ cá nhân của từng thí sinh và hỗ trợ đóng băng thời gian khi mất mạng để phục hồi an toàn trong ngưỡng ân hạn.
+    \item \textbf{Ngân hàng câu hỏi kiểm duyệt hai bước và chế độ luyện tập độc lập:} Phân loại câu hỏi theo môn học, chủ đề, ba mức độ khó và mục đích sử dụng (\texttt{PRACTICE} hoặc \texttt{EXAM}), đảm bảo giáo viên soạn đề không thể tự phê duyệt câu hỏi của chính mình và thí sinh luyện tập không tiếp cận được kho đề thi chính thức.
+    \item \textbf{Lưu trữ tập trung, thống kê trực quan và ghi nhật ký đa tầng:} Kết nối hệ quản trị cơ sở dữ liệu PostgreSQL trên Supabase phục vụ lưu trữ lâu dài, tổng hợp lịch sử, vẽ biểu đồ đường tiến độ và cột phổ điểm bằng đồ họa Cairo, đồng thời ghi vết hoạt động ra màn hình thiết bị đầu cuối, tệp cục bộ và bảng nhật ký trong cơ sở dữ liệu.
+\end{itemize}
+
+Về mặt tổ chức nhóm và phạm vi chức năng chi tiết, toàn bộ khối lượng công việc của bài tập lớn được phân rã thành 18 hạng mục kỹ thuật, phân công cân đối cho ba thành viên với tổng điểm đánh giá nội bộ là 30~điểm (mỗi thành viên đảm nhận 10~điểm), bao gồm 27~điểm cho 17~chức năng nền tảng và 3~điểm bổ sung cho kiểm soát truy cập theo vai trò (\gls{RBAC}). Cần lưu ý rằng trong tài liệu đặc tả tham chiếu phiên bản~2.0 (chương phân công ban đầu), tổng cộng mục tiêu được ghi ở mức 31~điểm do hạng mục phân loại câu hỏi được cộng dôi thành 3~điểm; nhóm đã thống nhất chuẩn hóa về khung 30~điểm trong tài liệu \texttt{README.md} để bảo đảm tỷ trọng đồng đều 10~điểm cho từng thành viên mà vẫn giữ nguyên đầy đủ mọi yêu cầu kỹ thuật của đặc tả phiên bản~2.0. Cấu trúc phân công tổng quát được trình bày trong Bảng~\ref{tab:ch1_assignment}.
+
+\begin{table}[htbp]
+\centering
+\caption{Phân công phạm vi chức năng và kiểm soát quyền hạn giữa các thành viên nhóm}
+\label{tab:ch1_assignment}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.2cm} >{\raggedright\arraybackslash}p{3.1cm} >{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}X >{\centering\arraybackslash}p{1.3cm}}
+\toprule
+\textbf{Nhóm} & \textbf{Thành viên} & \textbf{Khối kỹ thuật} & \textbf{Phạm vi nghiệp vụ và RBAC chính} & \textbf{Điểm} \\
+\midrule
+1 & Võ Huy Hoàng (MSSV: 20235731) & Mục 1--6 + RBAC lõi (1đ) & Đóng khung TCP 16~byte, máy chủ \texttt{select()}, nhóm luồng DB, đăng ký, đăng nhập/đóng băng phiên, kiểm tra token, luyện tập, bảng quyền opcode và bảo vệ \texttt{ADMIN} cuối cùng. & 10 \\
+\midrule
+2 & Nguyễn Nhật Minh (MSSV: 20235781) & Mục 7--12 + RBAC phòng (1đ) & Tạo phòng, chỉ định thí sinh, danh sách phòng theo quyền, vào sảnh chuẩn bị, phát đề có xáo, đổi đáp án, nộp/chấm chống trùng, sở hữu phòng và can thiệp đóng/hủy phòng. & 10 \\
+\midrule
+3 & Lê Minh Trọng (MSSV: 20239675) & Mục 13--17 + RBAC UI/CSDL (1đ) & Xem kết quả theo phạm vi, ghi nhật ký 3~tầng, ngân hàng câu hỏi 3~độ khó kèm duyệt 2~bước, biểu đồ Cairo, khung giao diện \gls{GTK} theo 3~vai trò và kiểm thử tích hợp RBAC. & 10 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Trong phạm vi thực nghiệm tại bài tập lớn, nhóm giới hạn môi trường chạy ổn định cho máy chủ và máy trạm trên hệ điều hành Linux (Ubuntu~22.04 LTS hoặc Ubuntu trên WSL2 có hỗ trợ đồ họa WSLg đối với máy trạm), giao tiếp qua mạng \gls{LAN} ở cổng \gls{TCP} mặc định 8888 và sử dụng Supabase PostgreSQL làm máy chủ cơ sở dữ liệu quan hệ duy nhất phía sau tầng máy chủ ứng dụng. Hệ thống không dùng dịch vụ xác thực bên thứ ba Supabase Auth mà tự hiện thực toàn bộ cơ chế băm mật khẩu, cấp phát phiên và kiểm tra quyền tại máy chủ NetQuiz.
+
+\section{Định hướng giải pháp}
+\label{section:1.3}
+
+Xuất phát từ các mục tiêu đặt ra ở Mục~\ref{section:1.2}, nhóm lựa chọn hướng tiếp cận xây dựng cặp chương trình khách--chủ thuần ngôn ngữ C theo chuẩn C11 và POSIX.1-2008, vận hành trực tiếp trên giao thức truyền tải \gls{TCP} unicast và tách riêng giao thức ứng dụng nhị phân kích thước nhỏ gọn. Ở phía máy trạm, ứng dụng sử dụng thư viện đồ họa \gls{GTK} kết hợp bộ vẽ đồ họa véc-tơ Cairo nhằm đem lại trải nghiệm cửa sổ bản địa nhẹ, phản hồi nhanh mà không cần trình duyệt web. Ở phía máy chủ, tầng mạng dùng cơ chế ghép kênh I/O \texttt{select()} trên các \gls{FD} không chặn kết hợp với nhóm luồng công nhân truy vấn cơ sở dữ liệu thông qua thư viện \texttt{libpq} trên kênh mã hóa \gls{TLS} (\texttt{sslmode=require}) nối tới PostgreSQL, cùng các thuật toán băm \gls{SHA256} và sinh số ngẫu nhiên từ thư viện OpenSSL.
+
+Dựa trên định hướng công nghệ đó, kiến trúc tổng thể của hệ thống NetQuiz được tổ chức theo mô hình ba lớp tách bạch rõ ràng trách nhiệm. Lớp trình diễn tại máy khách tách luồng giao diện chính của \gls{GTK} khỏi luồng mạng nền để bảo đảm việc gửi nhận gói tin không làm treo cửa sổ làm bài, đồng thời cập nhật trạng thái an toàn thông qua hàng đợi sự kiện GLib. Lớp xử lý nghiệp vụ ở máy chủ đặt một vòng lặp sự kiện \texttt{select()} làm trung tâm quản lý toàn bộ trạng thái kết nối, bảng phiên bộ nhớ, máy trạng thái phòng thi và đồng hồ đếm ngược, trong khi mọi tác vụ đọc ghi \gls{SQL} được ủy thác bất đồng bộ sang bốn luồng nền và báo thức lại vòng lặp chính qua cơ chế đường ống tự báo thức (\textit{self-pipe}). Lớp dữ liệu cuối cùng đặt trên PostgreSQL sử dụng chín bảng quan hệ chuẩn hóa, tích hợp kích hoạt ràng buộc duyệt đề ở cấp cơ sở dữ liệu, bảng ảnh chụp phiên làm bài tuần hoàn và bộ quy tắc kiểm soát truy cập cấp hàng (\gls{RLS}).
+
+Đóng góp cốt lõi của đồ án là việc thiết kế và hoàn thiện trọn vẹn một hệ thống thi trực tuyến mạng \gls{LAN} có khả năng kháng phân mảnh/dính gói với phần đầu 16~byte kèm mã kiểm lỗi RFC~1071, ngăn ngừa triệt để hiện tượng nghẽn vòng lặp mạng khi truy cập cơ sở dữ liệu từ xa qua Internet, bảo vệ tài khoản quản trị cuối cùng ngay trong giao dịch cơ sở dữ liệu và phục hồi nguyên trạng bài thi đang làm dở bằng cơ chế đóng băng thời gian kết hợp ảnh chụp phiên. Kết quả đạt được sau cùng gồm bộ mã nguồn đầy đủ được tổ chức theo mô-đun biên dịch sạch dưới các cờ kiểm lỗi khắt khe của trình biên dịch \texttt{gcc} (bao gồm \texttt{-Wall -Wextra -Wpedantic -Werror}), hai tệp thực thi hoàn chỉnh là máy chủ (\texttt{exam\_server}) và máy trạm đồ họa (\texttt{exam\_client}), cùng bộ kiểm thử tự động bao phủ từ kiểm thử đơn vị tầng giao thức đến kịch bản thi phòng máy và khôi phục mất kết nối.
+
+\section{Bố cục báo cáo}
+\label{section:1.4}
+
+Phần còn lại của báo cáo được tổ chức thành năm chương nội dung chính và hai phụ lục kỹ thuật đi kèm nhằm trình bày tuần tự từ bước khảo sát bài toán đến phân tích công nghệ, thiết kế chi tiết, thực nghiệm kiểm chứng và tổng kết giải pháp.
+
+Chương~\ref{chapter:Requirements} trình bày công tác khảo sát hiện trạng và phân tích yêu cầu hệ thống từ góc nhìn người dùng lẫn nghiệp vụ thi cử. Nội dung chương đi từ việc đối chiếu các mô hình phần mềm trắc nghiệm hiện có để rút ra yêu cầu chức năng, biểu diễn trực quan bằng biểu đồ ca sử dụng tổng quát cùng các biểu đồ phân rã và quy trình nghiệp vụ cốt lõi, đặc tả chi tiết bảy ca sử dụng trọng tâm theo mẫu chuẩn và chốt lại bằng hệ thống yêu cầu phi chức năng cùng ma trận phân quyền theo vai trò.
+
+Chương~\ref{chapter:Technology} đi sâu vào nền tảng lý thuyết và các công nghệ cốt lõi được lựa chọn cho NetQuiz. Cụ thể, chương phân tích cơ chế truyền thông mạng bằng socket POSIX và mô hình ghép kênh \texttt{select()}, lý thuyết thiết kế khung nhị phân chống dính gói kèm kiểm lỗi tổng bù một RFC~1071, kiến trúc đa luồng bất đồng bộ với \texttt{pthread} và đường ống báo thức, nền tảng giao diện \gls{GTK} kết hợp đồ họa Cairo, cơ sở dữ liệu quan hệ PostgreSQL qua \texttt{libpq} cũng như nền tảng mật mã học OpenSSL phục vụ xác thực và kiểm soát phiên.
+
+Chương~\ref{chapter:DesignAndImpl} là phần trọng tâm về kỹ thuật, bao quát toàn bộ quá trình phân tích thiết kế, cài đặt mã nguồn, kiểm thử và triển khai hệ thống. Chương trình bày thiết kế kiến trúc ba lớp và sơ đồ phụ thuộc mô-đun, chi tiết cấu trúc dữ liệu, các biểu đồ tuần tự cho những kịch bản phức tạp, lược đồ quan hệ chín bảng cùng từ điển dữ liệu đầy đủ, mô tả triển khai mã nguồn C thực tế, chiến lược kiểm thử năm tầng đi kèm số liệu thực nghiệm trung thực và hướng dẫn cấu hình triển khai trong mạng \gls{LAN}.
+
+Chương~\ref{chapter:SolutionAndContribution} hệ thống hóa bốn giải pháp kỹ thuật và đóng góp nổi bật của nhóm trong quá trình xây dựng NetQuiz, được trình bày nhất quán theo cấu trúc nêu bài toán thực tế, giải pháp khắc phục và kết quả đạt được, tập trung vào các vấn đề nâng cao như đồng bộ an toàn luồng DB bất đồng bộ, vá các lỗi tương tranh và rò rỉ phiên trong xác thực, đóng băng đồng hồ phục hồi mất mạng và kiến trúc bảo vệ phân quyền nhiều lớp.
+
+Cuối cùng, Chương~\ref{chapter:Conclusion} tổng kết các kết quả đạt được so với mục tiêu đặt ra ban đầu, đánh giá thẳng thắn những mặt còn hạn chế qua kiểm thử và đề xuất các hướng mở rộng thực tế cho phiên bản tương lai. Bên cạnh danh mục tài liệu tham khảo chuẩn hóa, Phụ lục~\ref{appendix:Protocol} cung cấp bảng tra cứu đầy đủ toàn bộ mã lệnh giao thức, mã lỗi, ví dụ kiểm chứng tổng kiểm lỗi và sổ tay lệnh triển khai; Phụ lục~\ref{appendix:ExtraUC} bổ sung các đặc tả ca sử dụng còn lại cùng mã nguồn chuẩn hóa của khối đóng khung gói tin cốt lõi.
+
+Quá trình tìm hiểu bối cảnh và xác lập mục tiêu trong Chương~1 cho thấy bài toán tổ chức thi mạng \gls{LAN} đòi hỏi sự kết hợp chặt chẽ giữa kiểm soát truy cập nghiêm ngặt và độ tin cậy ở tầng truyền thông. Chương tiếp theo sẽ tiến hành khảo sát chi tiết nhu cầu thực tế và đặc tả đầy đủ hệ thống yêu cầu chức năng làm cơ sở cho bước lựa chọn công nghệ và thiết kế kiến trúc.
+
+\end{document}

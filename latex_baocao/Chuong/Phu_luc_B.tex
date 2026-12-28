@@ -1,0 +1,217 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+Phụ lục này bổ sung đặc tả chi tiết cho năm ca sử dụng mở rộng (\texttt{UC08}--\texttt{UC12}) nhằm hoàn chỉnh bộ yêu cầu chức năng từ Chương~\ref{chapter:Requirements}, đồng thời trích dẫn trọn vẹn mã nguồn chuẩn hóa của khối đóng khung, tính tổng kiểm lỗi và truyền nhận khung tin cậy trong \texttt{common/protocol.c} và \texttt{server/protocol\_parser.h}.
+
+\section{Đặc tả các ca sử dụng bổ sung (UC08 -- UC12)}
+\label{sec:appB_ucs}
+
+\begin{table}[H]
+\centering
+\caption{Đặc tả ca sử dụng UC08 -- Quản lý và tra cứu danh mục môn học}
+\label{tab:appB_uc08}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC08 -- Quản lý và tra cứu danh mục môn học} \\
+\midrule
+Tác nhân chính & Quản trị viên (\texttt{ADMIN} -- thêm/sửa/ẩn môn); Giáo viên và Thí sinh (chỉ xem). \\
+\midrule
+Tiền điều kiện & Đã đăng nhập hợp lệ vào hệ thống. \\
+\midrule
+Luồng sự kiện chính &
+1. Người dùng bất kỳ mở danh sách môn học hoặc hộp chọn môn khi tạo phòng/luyện tập, gửi \texttt{REQ\_LIST\_SUBJECTS} (\texttt{0x56}).\newline
+2. Máy chủ truy vấn bảng \texttt{subjects}, trả về \texttt{RES\_LIST\_SUBJECTS} (\texttt{0x57}) kèm số lượng câu \texttt{PRACTICE} đã duyệt.\newline
+3. Quản trị viên mở tab Môn học, nhập mã môn, tên môn và tùy chọn ẩn/hiện (\texttt{hidden}) rồi gửi \texttt{REQ\_ADM\_SAVE\_SUBJECT} (\texttt{0x58}).\newline
+4. Máy chủ lưu thay đổi vào \texttt{subjects}, trả \texttt{RES\_SAVED} (\texttt{0x59}) và ghi nhật ký quản trị. \\
+\midrule
+Luồng phát sinh & Nếu Giáo viên hoặc Thí sinh gửi \texttt{0x58}, máy chủ chặn với \texttt{PERMISSION\_DENIED}. \\
+\midrule
+Hậu điều kiện & Môn học ẩn không xuất hiện trong lựa chọn luyện tập/tạo phòng mới nhưng vẫn giữ toàn vẹn tham chiếu khóa ngoại lịch sử. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Đặc tả ca sử dụng UC09 -- Xem kết quả phòng thi, lịch sử và biểu đồ Cairo}
+\label{tab:appB_uc09}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC09 -- Xem kết quả phòng thi, lịch sử và biểu đồ Cairo} \\
+\midrule
+Tác nhân chính & Thí sinh (\texttt{STUDENT}), Giáo viên (\texttt{TEACHER}) và Quản trị viên (\texttt{ADMIN}). \\
+\midrule
+Tiền điều kiện & Đã tồn tại các bản ghi kết quả thi hoặc luyện tập trong bảng \texttt{exam\_results}. \\
+\midrule
+Luồng sự kiện chính &
+1. Khi cần xem bảng điểm của một phòng thi, người dùng gửi \texttt{REQ\_VIEW\_RESULTS} (\texttt{0x40}) kèm định danh phòng.\newline
+2. Máy chủ lọc kết quả theo vai trò trong phiên: \texttt{ADMIN} xem mọi phòng; \texttt{TEACHER} chỉ xem phòng mình tạo; \texttt{STUDENT} chỉ nhận kết quả cá nhân của chính mình khi phòng đã ở trạng thái \texttt{FINISHED}.\newline
+3. Máy khách nhận \texttt{RES\_VIEW\_RESULTS} (\texttt{0x41}); với Giáo viên, mô-đun \texttt{ui\_charts.c} chia điểm thành năm khoảng (0--2, 2--4, 4--6, 6--8, 8--10) để vẽ biểu đồ cột phổ điểm bằng Cairo.\newline
+4. Để xem lịch sử tổng hợp, Sinh viên hoặc Giáo viên gửi \texttt{REQ\_VIEW\_HISTORY} (\texttt{0x42}); máy chủ trả \texttt{RES\_VIEW\_HISTORY} (\texttt{0x43}) sắp theo thời gian nộp để Cairo vẽ biểu đồ đường tiến độ. \\
+\midrule
+Hậu điều kiện & Người dùng xem đúng phạm vi dữ liệu được phân quyền mà không làm lộ bảng điểm cá nhân của thí sinh khác. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Đặc tả ca sử dụng UC10 -- Giám sát nhật ký hoạt động và thống kê hệ thống}
+\label{tab:appB_uc10}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC10 -- Giám sát nhật ký hoạt động và thống kê hệ thống} \\
+\midrule
+Tác nhân chính & Quản trị viên (\texttt{ADMIN}). \\
+\midrule
+Tiền điều kiện & Đã đăng nhập với vai trò \texttt{ADMIN}. \\
+\midrule
+Luồng sự kiện chính &
+1. Quản trị viên mở tab Nhật ký, chọn điều kiện lọc (tên người dùng, hành động, kết quả) và gửi \texttt{REQ\_ADM\_VIEW\_LOGS} (\texttt{0x78}).\newline
+2. Máy chủ truy vấn bảng \texttt{activity\_logs} theo chỉ mục thời gian giảm dần \texttt{idx\_log\_ts} và trả về \texttt{RES\_ADM\_VIEW\_LOGS} (\texttt{0x79}).\newline
+3. Quản trị viên chuyển sang tab Thống kê, gửi \texttt{REQ\_ADM\_STATS} (\texttt{0x7A}); máy chủ tổng hợp số lượng tài khoản theo vai trò/trạng thái, số phòng thi, số câu hỏi và số lượt thi, trả về \texttt{RES\_ADM\_STATS} (\texttt{0x7B}). \\
+\midrule
+Hậu điều kiện & Quản trị viên nắm được bức tranh vận hành và các cảnh báo vi phạm phân quyền trên toàn hệ thống. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Đặc tả ca sử dụng UC11 -- Can thiệp ngắt phiên và đóng/hủy phòng cưỡng chế}
+\label{tab:appB_uc11}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC11 -- Can thiệp ngắt phiên và đóng/hủy phòng cưỡng chế} \\
+\midrule
+Tác nhân chính & Quản trị viên (\texttt{ADMIN}). \\
+\midrule
+Tiền điều kiện & Có phiên đăng nhập bất thường hoặc phòng thi kẹt trạng thái \texttt{WAITING}/\texttt{RUNNING}; quản trị viên đã đăng nhập. \\
+\midrule
+Luồng sự kiện chính &
+1. Quản trị viên chọn đối tượng cần can thiệp trên bảng điều khiển và nhấn nút Ngắt phiên hoặc Đóng/Hủy phòng.\newline
+2. Giao diện hiển thị hộp thoại xác nhận hành động nguy hiểm để tránh thao tác nhầm.\newline
+3. Với ngắt phiên, client gửi \texttt{REQ\_ADM\_KICK\_SESSION} (\texttt{0x7E}); máy chủ thu hồi phiên bộ nhớ, đóng socket tức thì, ghi nhật ký \texttt{ADM\_KICK\_SESSION} (kích hoạt trigger \texttt{notify\_kick} báo tới nạn nhân) và trả \texttt{RES\_ADM\_KICK\_SESSION} (\texttt{0x7F}).\newline
+4. Với đóng/hủy phòng, client gửi \texttt{REQ\_ADM\_CLOSE\_ROOM} (\texttt{0x7C}); máy chủ cập nhật \texttt{exam\_rooms} kèm \texttt{closed\_by}, xử lý kết thúc phòng/chấm các bài đang dở và trả \texttt{RES\_ADM\_CLOSE\_ROOM} (\texttt{0x7D}). \\
+\midrule
+Hậu điều kiện & Mọi phiên liên quan được dọn dẹp an toàn và hành động can thiệp được lưu vết vĩnh viễn trong nhật ký kiểm toán. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Đặc tả ca sử dụng UC12 -- Tiếp nhận thông báo sự kiện hệ thống}
+\label{tab:appB_uc12}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC12 -- Tiếp nhận thông báo sự kiện hệ thống} \\
+\midrule
+Tác nhân chính & Tất cả người dùng đã đăng nhập (\texttt{ADMIN}, \texttt{TEACHER}, \texttt{STUDENT}). \\
+\midrule
+Tiền điều kiện & Người dùng đang mở bảng điều khiển \gls{GTK} có biểu tượng chuông thông báo. \\
+\midrule
+Luồng sự kiện chính &
+1. Bộ đếm chu kỳ 5~giây trên máy khách (hoặc thao tác nhấp vào chuông) gửi lệnh \texttt{REQ\_NOTIFICATIONS} (\texttt{0x80}).\newline
+2. Máy chủ truy vấn tối đa 20~bản ghi mới nhất thuộc \texttt{recipient} trong bảng \texttt{notifications} theo chỉ mục \texttt{idx\_notification\_inbox}.\newline
+3. Nếu người dùng trực tiếp mở hộp thông báo, máy chủ đánh dấu thời điểm \texttt{read\_at} và trả về \texttt{RES\_NOTIFICATIONS} (\texttt{0x81}).\newline
+4. Máy khách cập nhật huy hiệu số lượng chưa đọc (\texttt{\#notification-count}) và hiển thị danh sách thông báo sự kiện (câu hỏi được duyệt, thí sinh vào phòng, vắng mặt 0đ hoặc phiên bị ngắt). \\
+\midrule
+Hậu điều kiện & Người dùng được thông báo kịp thời các sự kiện liên quan mà không cần tải lại toàn bộ trang giao diện. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+\section{Mã nguồn chi tiết khối đóng khung và truyền tin cậy}
+\label{sec:appB_code}
+
+Đoạn mã~\ref{lst:appB_protocol} và Đoạn mã~\ref{lst:appB_parser} dưới đây trích xuất nguyên bản hai tệp lõi định nghĩa giao thức truyền khung tin cậy trên đường truyền byte liên tục: hàm giải mã khung, hàm đọc/ghi lặp chống thiếu byte \texttt{readn()}/\texttt{writen()} từ \texttt{common/protocol.c}, cùng cấu trúc máy trạng thái \texttt{ProtocolParser} trong \texttt{server/\allowbreak protocol\_parser.h}.
+
+\begin{lstlisting}[language=C, basicstyle=\ttfamily\scriptsize, caption={Hàm giải mã tiêu đề 16 byte, readn/writen và protocol\_send\_frame trong common/protocol.c}, label={lst:appB_protocol}]
+static uint32_t get32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16)
+         | ((uint32_t)p[2] << 8) | p[3];
+}
+static void put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+int protocol_decode_header(const uint8_t bytes[PROTOCOL_HEADER_SIZE],
+                           PacketHeader *out) {
+    if (!bytes || !out || bytes[0] != PROTOCOL_MAGIC_0 ||
+        bytes[1] != PROTOCOL_MAGIC_1 || bytes[2] != PROTOCOL_VERSION ||
+        bytes[14] || bytes[15]) return -1;
+    out->opcode = bytes[3];
+    out->seq_id = get32(bytes + 4);
+    out->payload_len = get32(bytes + 8);
+    out->checksum = ((uint16_t)bytes[12] << 8) | bytes[13];
+    return out->payload_len <= MAX_PAYLOAD_SIZE ? 0 : -1;
+}
+
+ssize_t readn(int fd, void *buffer, size_t size) {
+    size_t done = 0;
+    while (done < size) {
+        ssize_t n = read(fd, (uint8_t *)buffer + done, size - done);
+        if (n == 0) break;
+        if (n < 0) { if (errno == EINTR) continue; return -1; }
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
+
+ssize_t writen(int fd, const void *buffer, size_t size) {
+    size_t done = 0;
+    while (done < size) {
+        ssize_t n = write(fd, (const uint8_t *)buffer + done, size - done);
+        if (n < 0) { if (errno == EINTR) continue; return -1; }
+        if (n == 0) return -1;
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
+
+int protocol_send_frame(int fd, uint8_t opcode, uint32_t seq,
+                        const void *payload, size_t size) {
+    if (fd < 0 || size > MAX_PAYLOAD_SIZE || (size && !payload)) return -1;
+    uint8_t header[PROTOCOL_HEADER_SIZE];
+    memset(header, 0, sizeof(header));
+    header[0] = PROTOCOL_MAGIC_0;
+    header[1] = PROTOCOL_MAGIC_1;
+    header[2] = PROTOCOL_VERSION;
+    header[3] = opcode;
+    put32(header + 4, seq);
+    put32(header + 8, (uint32_t)size);
+    uint16_t checksum = protocol_checksum(payload, size);
+    header[12] = (uint8_t)(checksum >> 8);
+    header[13] = (uint8_t)checksum;
+    if (writen(fd, header, sizeof(header)) != (ssize_t)sizeof(header))
+        return -1;
+    if (size && writen(fd, payload, size) != (ssize_t)size) return -1;
+    return 0;
+}
+\end{lstlisting}
+
+\begin{lstlisting}[language=C, basicstyle=\ttfamily\scriptsize, caption={Định nghĩa máy trạng thái đọc khung trên socket non-blocking trong server/protocol\_parser.h}, label={lst:appB_parser}]
+typedef int (*PacketHandler)(void *context, const PacketHeader *header,
+                             const uint8_t *payload);
+
+typedef enum {
+    PARSER_STATE_HEADER = 0,
+    PARSER_STATE_PAYLOAD = 1
+} ParserState;
+
+typedef struct {
+    uint8_t bytes[MAX_FRAME_SIZE];
+    size_t used;
+    ParserState state;
+    PacketHeader header;
+} ProtocolParser;
+
+void parser_reset(ProtocolParser *parser);
+int parser_feed(ProtocolParser *parser, const void *data, size_t size,
+                PacketHandler handler, void *context);
+\end{lstlisting}
+
+\end{document}
