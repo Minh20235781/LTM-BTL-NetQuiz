@@ -244,9 +244,8 @@
 \hustsectionpage{\begin{minipage}[c][8.2cm][c]{0.88\textwidth}\centering\LARGE\textbf{3. CÁC THÀNH PHẦN CHÍNH\\VÀ CÁCH TƯƠNG TÁC}\end{minipage}}
 \useStyleLogoOnly
 
-\begin{frame}{3.1. Các thành phần chính phía máy chủ}
+\begin{frame}[c]{3.1. Các thành phần chính phía máy chủ}
     \centering
-    \vspace{-0.1cm}
     \resizebox{0.96\textwidth}{!}{%
     \begin{tikzpicture}[node distance=0.45cm and 0.65cm]
         \node[boxnode] (net) {Kết nối TCP\\Bộ đệm nhận và gửi};
@@ -274,10 +273,12 @@
     }
     \scriptsize
     \begin{minipage}{0.96\textwidth}
-        \centering\setlength{\parskip}{3pt}
+        \raggedright
+        \begin{itemize}\setlength{\itemsep}{3pt}
 
-        Vòng lặp chính quản lý phiên, phòng đang hoạt động và bài làm trong RAM.\par
-        Các luồng dữ liệu nhận công việc qua hàng đợi và trả kết quả về vòng lặp chính.\par
+            \item Vòng lặp chính quản lý phiên, phòng đang hoạt động và bài làm trong RAM.
+            \item Các luồng dữ liệu nhận công việc qua hàng đợi và trả kết quả về vòng lặp chính.
+        \end{itemize}
     \end{minipage}
 
 \end{frame}
@@ -513,9 +514,8 @@
     \end{columns}
 \end{frame}
 
-\begin{frame}{4.3. Lưu trữ \& Luồng dữ liệu giữa RAM Cache và PostgreSQL}
+\begin{frame}[c]{4.3. Lưu trữ \& Luồng dữ liệu giữa RAM Cache và PostgreSQL}
     \centering
-    \vspace{-0.15cm}
     \resizebox{0.93\textwidth}{!}{%
     \begin{tikzpicture}[node distance=0.45cm and 1.05cm]
         % Row 1
@@ -543,23 +543,18 @@
     \vspace{0.5em}
     \scriptsize
     \begin{minipage}{0.95\textwidth}
-        \centering\setlength{\parskip}{3pt}
+        \raggedright
+        \begin{itemize}\setlength{\itemsep}{3pt}
 
-        \textbf{RAM} giữ đáp án đang chọn, thứ tự câu hỏi và đồng hồ. Mỗi lần đổi đáp án chỉ cập nhật trạng thái trong bộ nhớ.\par
-        \textbf{PostgreSQL} lưu trạng thái bài thi định kỳ, khi mất kết nối và lưu kết quả khi nộp bài.\par
-
+            \item \textbf{RAM} giữ đáp án đang chọn, thứ tự câu hỏi và đồng hồ. Mỗi lần đổi đáp án chỉ cập nhật trạng thái trong bộ nhớ.
+            \item \textbf{PostgreSQL} lưu trạng thái bài thi định kỳ, khi mất kết nối và lưu kết quả khi nộp bài.
+        \end{itemize}
     \end{minipage}
 \end{frame}
 
-{
-\setbeamertemplate{background}{}
-\begin{frame}[plain,c]
-    \centering
-    \begin{tikzpicture}[remember picture,overlay]
-        \node[font=\LARGE,text=nqNavy] at (current page.center) {Demo sản phẩm};
-    \end{tikzpicture}
-\end{frame}
-}
+\hustsectionpage{\begin{minipage}[c][8.2cm][c]{0.88\textwidth}
+    \centering\LARGE Demo sản phẩm
+\end{minipage}}
 
 % =================================================================
 % PHẦN 5: KẾT LUẬN & HƯỚNG PHÁT TRIỂN
