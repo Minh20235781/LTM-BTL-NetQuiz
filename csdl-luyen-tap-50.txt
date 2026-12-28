@@ -1,0 +1,50 @@
+CSDL	SQL	1	PRACTICE	Lệnh nào xóa bảng cùng định nghĩa của nó?	DELETE FROM	UPDATE	DROP TABLE	SELECT	C	DROP TABLE loại bỏ đối tượng bảng.
+CSDL	SQL	1	PRACTICE	Mệnh đề nào đặt bí danh cho cột trong SELECT?	FROM	AS	WHERE	HAVING	B	AS đặt tên cho cột kết quả.
+CSDL	SQL	1	PRACTICE	ORDER BY diem DESC đưa điểm nào lên trước nếu không có NULL?	Điểm cao nhất	Điểm thấp nhất	Điểm trung bình	Điểm nhập đầu tiên	A	DESC sắp xếp giảm dần.
+CSDL	SQL	1	PRACTICE	Lệnh nào xóa các hàng thỏa điều kiện mà giữ cấu trúc bảng?	DROP TABLE	TRUNCATE TABLE	ALTER TABLE	DELETE FROM ... WHERE	D	DELETE hỗ trợ lọc hàng bằng WHERE.
+CSDL	SQL	1	PRACTICE	Từ khóa nào nhóm các hàng có cùng giá trị?	ORDER BY	DISTINCT ON	GROUP BY	LIMIT	C	GROUP BY tạo nhóm để tính tổng hợp.
+CSDL	Kiểu dữ liệu	1	PRACTICE	Kiểu nào phù hợp để lưu ngày sinh không kèm giờ?	BOOLEAN	DATE	INTEGER	TIME	B	DATE lưu ngày tháng năm.
+CSDL	Kiểu dữ liệu	1	PRACTICE	Kiểu nào phù hợp để lưu tiền chính xác đến hai chữ số thập phân?	NUMERIC(12,2)	REAL	BOOLEAN	DATE	A	NUMERIC lưu số thập phân chính xác.
+CSDL	Ràng buộc	1	PRACTICE	Từ khóa nào đặt giá trị mặc định cho cột?	UNIQUE	REFERENCES	PRIMARY KEY	DEFAULT	D	DEFAULT được dùng khi bỏ qua cột lúc thêm hàng.
+CSDL	Ràng buộc	1	PRACTICE	Ràng buộc nào kiểm tra tuổi không âm?	DEFAULT 0	UNIQUE (tuoi)	CHECK (tuoi >= 0)	NOT NULL	C	CHECK kiểm tra biểu thức trên từng hàng.
+CSDL	Khóa	1	PRACTICE	Một bảng có thể khai báo bao nhiêu ràng buộc PRIMARY KEY?	Hai	Tối đa một	Bốn	Không giới hạn	B	Một khóa chính có thể gồm nhiều cột.
+CSDL	Mô hình ER	1	PRACTICE	Một lớp có nhiều sinh viên và mỗi sinh viên thuộc một lớp. Quan hệ từ lớp đến sinh viên là gì?	Một nhiều	Một một	Nhiều nhiều	Không liên kết	A	Một lớp liên kết với nhiều sinh viên.
+CSDL	Mô hình ER	1	PRACTICE	Cách biểu diễn quan hệ nhiều nhiều giữa sách và tác giả trong mô hình quan hệ là gì?	Gộp tên tác giả vào một chuỗi	Xóa khóa chính	Dùng một cột Boolean	Tạo bảng liên kết	D	Mỗi hàng liên kết một sách với một tác giả.
+CSDL	SQL	1	PRACTICE	Toán tử nào kiểm tra giá trị thuộc một danh sách?	LIKE	IS NULL	IN	BETWEEN	C	IN so sánh với các phần tử trong danh sách.
+CSDL	SQL	1	PRACTICE	Câu lệnh nào tạo khung nhìn?	CREATE INDEX	CREATE VIEW	CREATE SCHEMA	CREATE ROLE	B	CREATE VIEW lưu định nghĩa truy vấn.
+CSDL	Phân quyền	1	PRACTICE	Lệnh nào thu hồi quyền đã cấp?	REVOKE	GRANT	COMMIT	SAVEPOINT	A	REVOKE thu hồi quyền cụ thể.
+CSDL	Giao dịch	1	PRACTICE	Lệnh nào tạo điểm có thể quay lại trong giao dịch?	BEGIN	COMMIT	LOCK TABLE	SAVEPOINT	D	SAVEPOINT đánh dấu một vị trí trong giao dịch.
+CSDL	Chỉ mục	1	PRACTICE	Lệnh nào tạo chỉ mục trên cột email?	CREATE VIEW idx AS SELECT email FROM users	ALTER TABLE users ADD email text	CREATE INDEX idx ON users(email)	SELECT email FROM users	C	CREATE INDEX tạo cấu trúc hỗ trợ tìm kiếm.
+CSDL	SQL	1	PRACTICE	Trong PostgreSQL, LIMIT 5 trả về tối đa bao nhiêu hàng?	4	5	6	10	B	LIMIT đặt số hàng tối đa.
+CSDL	SQL	1	PRACTICE	Biểu thức nào thay NULL bằng 0 trong kết quả?	COALESCE(x,0)	NULLIF(x,0)	COUNT(x)	SUM(x)	A	COALESCE chọn giá trị đầu tiên khác NULL.
+CSDL	SQL	1	PRACTICE	Toán tử nào lấy các hàng chung của hai tập kết quả?	UNION	EXCEPT	CROSS JOIN	INTERSECT	D	INTERSECT lấy phần giao.
+CSDL	SQL	2	PRACTICE	SELECT COUNT(DISTINCT x) với x gồm 1, 1, 2, NULL cho kết quả nào?	3	4	2	1	C	Chỉ có hai giá trị khác NULL phân biệt.
+CSDL	SQL	2	PRACTICE	SUM(x) trên tập rỗng trong PostgreSQL trả về gì?	0	NULL	1	Lỗi	B	SUM trả về NULL khi không có giá trị để cộng.
+CSDL	SQL	2	PRACTICE	NULLIF(7,7) trả về gì?	NULL	7	0	14	A	NULLIF trả về NULL khi hai đối số bằng nhau.
+CSDL	SQL	2	PRACTICE	Điều kiện x <> 5 có giữ hàng x bằng NULL không?	Có	Chỉ khi x là số	Chỉ khi có chỉ mục	Không	D	So sánh với NULL cho kết quả chưa xác định.
+CSDL	SQL	2	PRACTICE	Mẫu LIKE '%an' khớp chuỗi nào?	Banana	Anita	Lan	Nam	C	Mẫu yêu cầu kết thúc bằng an.
+CSDL	SQL	2	PRACTICE	SELECT DISTINCT x với các giá trị 2, 2, NULL, NULL trả về bao nhiêu hàng?	1	2	3	4	B	DISTINCT gộp các giá trị NULL thành một hàng.
+CSDL	Phép nối	2	PRACTICE	Bảng A có mã 1, 2 và B có mã 2, 3. FULL OUTER JOIN theo mã trả về mấy hàng?	3	2	4	1	A	Mã 2 khớp và hai mã còn lại được giữ.
+CSDL	Phép nối	2	PRACTICE	Bảng nhân viên có cột ma_quan_ly tham chiếu chính bảng đó. Muốn lấy tên quản lý dùng cách nào?	Dùng UNION ALL	Dùng DISTINCT	Dùng LIMIT	Tự nối bảng với hai bí danh	D	Hai bí danh đại diện cho nhân viên và quản lý.
+CSDL	Khóa	2	PRACTICE	Khóa ngoại có thể nhận NULL khi nào?	Khi khóa chính bị trùng	Khi bảng cha bị xóa	Khi cột cho phép NULL	Khi dùng UNIQUE	C	Khóa ngoại đơn có thể thiếu nếu không bị ràng buộc NOT NULL.
+CSDL	Ràng buộc	2	PRACTICE	ON DELETE CASCADE làm gì khi xóa hàng cha?	Xóa bảng con	Xóa các hàng con tham chiếu	Đặt mọi cột thành NULL	Giữ nguyên mọi hàng con	B	CASCADE lan truyền thao tác xóa.
+CSDL	Ràng buộc	2	PRACTICE	ON DELETE SET NULL yêu cầu gì để xóa hàng cha thành công?	Cột khóa ngoại có thể nhận NULL	Khóa ngoại là khóa chính	Bảng con không có dữ liệu	Cột khóa ngoại phải UNIQUE	A	Giá trị tham chiếu được đặt thành NULL.
+CSDL	SQL	2	PRACTICE	Muốn giữ một hàng cho mỗi mã lớp và tính điểm trung bình, dùng gì?	ORDER BY ma_lop	DISTINCT diem	LIMIT 1	GROUP BY ma_lop và AVG(diem)	D	Mỗi nhóm lớp có một giá trị trung bình.
+CSDL	SQL	2	PRACTICE	Bảng có 12 hàng. LIMIT 5 OFFSET 10 trả về bao nhiêu hàng?	5	10	2	12	C	Bỏ qua 10 hàng chỉ còn 2 hàng.
+CSDL	SQL	2	PRACTICE	Muốn lấy 3 điểm cao nhất trong bảng không có NULL, dùng gì?	ORDER BY diem ASC LIMIT 3	ORDER BY diem DESC LIMIT 3	LIMIT 3 OFFSET 3	GROUP BY diem	B	Sắp giảm dần rồi lấy ba hàng đầu.
+CSDL	SQL	2	PRACTICE	Điều kiện nào tìm sinh viên có điểm cao hơn trung bình toàn bảng?	diem > (SELECT AVG(diem) FROM sv)	diem > AVG(diem) trong WHERE	diem = MAX(diem)	diem IS NULL	A	Truy vấn con trả về một giá trị trung bình.
+CSDL	Giao dịch	2	PRACTICE	Sau SAVEPOINT p, cập nhật một hàng rồi ROLLBACK TO p. Điều gì xảy ra?	Hủy cả giao dịch	Commit cập nhật	Xóa bảng	Hoàn tác cập nhật sau p	D	Giao dịch vẫn tiếp tục tại điểm lưu.
+CSDL	Giao dịch	2	PRACTICE	Một giao dịch đọc cùng một hàng hai lần và thấy giá trị khác do giao dịch khác commit. Đây là gì?	Đọc bẩn	Bế tắc	Đọc không lặp lại	Phụ thuộc hàm	C	Giá trị của hàng đã thay đổi giữa hai lần đọc.
+CSDL	Giao dịch	2	PRACTICE	Một truy vấn theo điều kiện trả thêm hàng mới sau khi giao dịch khác commit. Đây là gì?	Đọc bẩn	Đọc ảo	Mất cập nhật	Khóa ngoại	B	Tập hàng thỏa điều kiện đã thay đổi.
+CSDL	Chỉ mục	2	PRACTICE	Tại sao thêm nhiều chỉ mục có thể làm INSERT chậm hơn?	Phải cập nhật thêm cấu trúc chỉ mục	Phải xóa bảng trước	Mọi chỉ mục buộc khóa ngoại	INSERT phải sắp xếp kết quả	A	Mỗi chỉ mục liên quan cần được duy trì.
+CSDL	Chuẩn hóa	2	PRACTICE	Tách bảng sinh viên và lớp để tránh lặp tên lớp theo từng sinh viên giúp giảm lỗi nào?	Bế tắc	Đọc bẩn	Sai cú pháp	Bất thường cập nhật	D	Tên lớp chỉ cần sửa tại một nơi.
+CSDL	Phụ thuộc hàm	3	PRACTICE	R(A,B,C,D) có A xác định B và B xác định C. Bao đóng của A là gì?	A,B,C,D	A,D	A,B,C	A,B	C	Không có phụ thuộc nào suy ra D.
+CSDL	Phụ thuộc hàm	3	PRACTICE	R(A,B,C) có AB xác định C và C xác định A. Khóa ứng viên khác AB là gì?	AC	BC	A	C	B	BC suy ra A và không thể bỏ B hoặc C.
+CSDL	Chuẩn hóa	3	PRACTICE	R(A,B,C) có AB xác định C và C xác định B. Vì sao R vi phạm BCNF?	C không là siêu khóa	AB không là khóa	C không xác định B	A là thuộc tính nguyên tử	A	C xác định B nhưng không suy ra A.
+CSDL	Chuẩn hóa	3	PRACTICE	R(A,B,C) có A xác định B và B xác định C. Khi tách AB và BC, thuộc tính giao là gì?	A	C	A,C	B	D	B xuất hiện trong cả hai lược đồ.
+CSDL	SQL	3	PRACTICE	Với điểm 9, 9, 7, 5, ROW_NUMBER theo điểm giảm dần gán số nào cho hàng điểm 7?	2	1	3	4	C	Hai hàng điểm 9 chiếm hai vị trí đầu.
+CSDL	SQL	3	PRACTICE	Với dãy 2, 4, 6, tổng tích lũy đến phần tử thứ hai là bao nhiêu?	4	6	12	8	B	Cộng hai phần tử đầu tiên.
+CSDL	SQL	3	PRACTICE	Hai tập kết quả chứa 1, 2, 2 và 2, 3. UNION trả về bao nhiêu hàng?	3	5	4	2	A	Các giá trị phân biệt là 1, 2 và 3.
+CSDL	SQL	3	PRACTICE	Bảng A có hai hàng mã 1 và B có ba hàng mã 1. INNER JOIN theo mã tạo bao nhiêu hàng?	5	3	2	6	D	Mỗi hàng A khớp với cả ba hàng B.
+CSDL	SQL	3	PRACTICE	Khách A có 2 đơn, khách B chưa có đơn. LEFT JOIN rồi COUNT(don.id) theo khách cho B kết quả nào?	1	2	0	NULL	C	Hàng không khớp có don.id bằng NULL nên không được đếm.
+CSDL	Giao dịch	3	PRACTICE	Trong PostgreSQL, ở mức READ COMMITTED, hai câu SELECT liên tiếp trong cùng giao dịch có thể thấy dữ liệu khác nhau không?	Không bao giờ	Có nếu giao dịch khác commit giữa hai câu	Chỉ khi dùng SAVEPOINT	Chỉ khi bảng có khóa ngoại	B	Mỗi câu lệnh lấy ảnh chụp dữ liệu mới.

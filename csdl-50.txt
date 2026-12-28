@@ -1,0 +1,50 @@
+CSDL	Mô hình quan hệ	1	EXAM	Một hàng trong bảng quan hệ thường được gọi là gì?	Thuộc tính	Bộ	Miền	Lược đồ	B	Một bộ chứa các giá trị của một bản ghi.
+CSDL	Mô hình quan hệ	1	PRACTICE	Một cột trong bảng sinh viên biểu diễn điều gì?	Thuộc tính	Giao dịch	Chỉ mục	Khung nhìn	A	Cột mô tả một đặc điểm của thực thể.
+CSDL	Khóa	1	EXAM	Khóa chính phải thỏa điều kiện nào?	Có thể trùng	Luôn là số nguyên	Luôn gồm hai cột	Duy nhất và không NULL	D	Khóa chính định danh từng hàng.
+CSDL	Khóa	1	PRACTICE	Khóa ngoại thường dùng để làm gì?	Sắp xếp kết quả	Mã hóa dữ liệu	Liên kết bản ghi giữa các bảng	Tạo bản sao	C	Khóa ngoại tham chiếu khóa của bảng liên quan.
+CSDL	SQL	1	EXAM	Lệnh nào truy vấn dữ liệu?	DELETE	SELECT	ALTER	DROP	B	SELECT trả về kết quả truy vấn.
+CSDL	SQL	1	PRACTICE	Lệnh nào thêm hàng mới vào bảng?	INSERT	UPDATE	TRUNCATE	GRANT	A	INSERT tạo bản ghi mới.
+CSDL	SQL	1	EXAM	Lệnh nào thay đổi giá trị trên các hàng hiện có?	CREATE	REVOKE	SELECT	UPDATE	D	UPDATE gán giá trị mới cho cột.
+CSDL	SQL	1	PRACTICE	Mệnh đề nào lọc các hàng trước khi nhóm?	HAVING	ORDER BY	WHERE	LIMIT	C	WHERE áp dụng điều kiện lên từng hàng.
+CSDL	SQL	1	EXAM	Mệnh đề nào sắp xếp kết quả?	GROUP BY	ORDER BY	FROM	WHERE	B	ORDER BY chỉ định thứ tự trả về.
+CSDL	SQL	1	PRACTICE	Từ khóa nào loại bỏ các hàng trùng trong kết quả SELECT?	DISTINCT	ALL	AS	IN	A	DISTINCT giữ một bản của mỗi hàng kết quả.
+CSDL	SQL	1	EXAM	Điều kiện nào kiểm tra cột email chưa có giá trị?	email = NULL	email = 0	email = 'NULL'	email IS NULL	D	IS NULL kiểm tra giá trị thiếu.
+CSDL	Ràng buộc	1	PRACTICE	Ràng buộc nào ngăn cột nhận giá trị NULL?	DEFAULT	CHECK (x > 0)	NOT NULL	INDEX	C	NOT NULL yêu cầu có giá trị.
+CSDL	SQL	1	EXAM	Hàm nào tính tổng cột số lượng?	COUNT	SUM	MAX	AVG	B	SUM cộng các giá trị khác NULL.
+CSDL	SQL	1	PRACTICE	Hàm nào tìm giá trị nhỏ nhất?	MIN	MAX	SUM	COUNT	A	MIN trả về giá trị nhỏ nhất trong nhóm.
+CSDL	Giao dịch	1	EXAM	Lệnh nào xác nhận giao dịch thành công?	ROLLBACK	SELECT	REVOKE	COMMIT	D	COMMIT hoàn tất giao dịch.
+CSDL	Giao dịch	1	PRACTICE	Lệnh nào hủy các thay đổi chưa commit của giao dịch?	GRANT	COMMIT	ROLLBACK	JOIN	C	ROLLBACK hoàn tác giao dịch hiện tại.
+CSDL	SQL	1	EXAM	Lệnh nào tạo bảng mới?	ALTER TABLE	CREATE TABLE	DROP TABLE	DELETE FROM	B	CREATE TABLE khai báo cấu trúc bảng.
+CSDL	SQL	1	PRACTICE	Lệnh nào thêm cột vào bảng đã có?	ALTER TABLE ... ADD COLUMN	INSERT INTO	UPDATE ... SET	CREATE VIEW	A	ALTER TABLE thay đổi cấu trúc bảng.
+CSDL	Khung nhìn	1	EXAM	Khung nhìn thông thường lưu gì?	Bản sao đầy đủ của dữ liệu	Nhật ký giao dịch	Mật khẩu người dùng	Định nghĩa truy vấn	D	Khung nhìn chạy truy vấn khi được sử dụng.
+CSDL	Phân quyền	1	PRACTICE	Lệnh nào cấp quyền SELECT cho người dùng?	REVOKE	ROLLBACK	GRANT	DROP	C	GRANT cấp quyền trên đối tượng.
+CSDL	SQL	2	EXAM	Bảng có 5 hàng, trong đó 2 hàng có điểm NULL. COUNT(diem) trả về bao nhiêu?	5	3	2	0	B	COUNT trên cột bỏ qua NULL.
+CSDL	SQL	2	PRACTICE	Bảng có 8 hàng và 3 giá trị NULL ở cột tên. COUNT(*) trả về bao nhiêu?	8	5	3	0	A	COUNT(*) đếm mọi hàng.
+CSDL	SQL	2	EXAM	AVG trên các giá trị 6, 8, NULL trả về bao nhiêu?	14	6	4	7	D	AVG chia tổng 14 cho hai giá trị khác NULL.
+CSDL	SQL	2	PRACTICE	Điều kiện BETWEEN 3 AND 7 có bao gồm hai đầu mút không?	Chỉ 3	Chỉ 7	Có cả 3 và 7	Không gồm cả hai	C	BETWEEN dùng so sánh lớn hơn hoặc bằng và nhỏ hơn hoặc bằng.
+CSDL	SQL	2	EXAM	Mẫu LIKE 'An%' khớp với tên nào?	Bình An	Anh	Lan	Tuấn	B	Dấu phần trăm khớp chuỗi bất kỳ sau An.
+CSDL	SQL	2	PRACTICE	Mẫu LIKE 'A_' khớp chuỗi nào?	AB	ABC	A	BA	A	Dấu gạch dưới khớp đúng một ký tự.
+CSDL	SQL	2	EXAM	Muốn đếm sinh viên theo lớp cần nhóm theo cột nào?	ho_ten	ngay_sinh	ma_sinh_vien	ma_lop	D	Mỗi mã lớp tạo một nhóm.
+CSDL	SQL	2	PRACTICE	Mệnh đề nào giữ lại nhóm có hơn 10 hàng?	WHERE COUNT(*) > 10	LIMIT 10	HAVING COUNT(*) > 10	ORDER BY COUNT(*)	C	HAVING lọc sau phép nhóm.
+CSDL	Phép nối	2	EXAM	Cần giữ mọi khách hàng kể cả người chưa mua hàng. Dùng phép nối nào từ bảng khách hàng?	INNER JOIN	LEFT JOIN	CROSS JOIN	SELF JOIN	B	LEFT JOIN giữ các hàng bên trái chưa có đối tác.
+CSDL	Phép nối	2	PRACTICE	Hai bảng có 4 và 5 hàng. CROSS JOIN trả về bao nhiêu hàng?	20	9	5	4	A	Tích Descartes ghép mọi cặp hàng.
+CSDL	Phép nối	2	EXAM	Một khách có 3 đơn hàng. INNER JOIN theo mã khách trả về bao nhiêu hàng cho khách đó?	1	0	4	3	D	Mỗi đơn khớp tạo một hàng.
+CSDL	SQL	2	PRACTICE	UNION ALL khác UNION ở điểm nào?	Chỉ lấy hàng chung	Chỉ lấy bảng đầu	Giữ các hàng trùng	Tự sắp xếp giảm dần	C	UNION ALL nối kết quả mà không loại trùng.
+CSDL	Khóa	2	EXAM	Bảng đăng ký có mỗi sinh viên được đăng ký nhiều môn một lần. Khóa nào phù hợp?	Chỉ mã môn	Cặp mã sinh viên và mã môn	Chỉ mã sinh viên	Tên lớp	B	Cặp mã định danh một lượt đăng ký.
+CSDL	Ràng buộc	2	PRACTICE	Muốn số lượng luôn dương và không NULL cần gì?	NOT NULL và CHECK (so_luong > 0)	Chỉ CHECK (so_luong > 0)	Chỉ DEFAULT 1	Chỉ UNIQUE	A	CHECK có thể chấp nhận kết quả chưa xác định do NULL.
+CSDL	Chỉ mục	2	EXAM	Chỉ mục B-tree trên (a,b) thường hỗ trợ tốt truy vấn nào?	WHERE c = 5	WHERE d IS NULL	WHERE e > 2	WHERE a = 5 AND b > 2	D	Truy vấn dùng cột dẫn đầu và khoảng trên cột kế tiếp.
+CSDL	Giao dịch	2	PRACTICE	Tính nguyên tử bảo đảm điều gì?	Mọi truy vấn chạy nhanh	Mọi bảng đều có khóa ngoại	Tất cả thao tác thành công hoặc cùng bị hoàn tác	Dữ liệu luôn được sắp xếp	C	Giao dịch là đơn vị thực hiện trọn vẹn.
+CSDL	Giao dịch	2	EXAM	Đọc dữ liệu chưa commit của giao dịch khác gọi là gì?	Đọc lặp lại	Đọc bẩn	Phân mảnh	Chuẩn hóa	B	Giá trị đọc được có thể bị hoàn tác.
+CSDL	Chuẩn hóa	2	PRACTICE	Một ô chứa danh sách nhiều số điện thoại. Theo mô hình quan hệ cơ bản điều này vi phạm dạng chuẩn nào?	1NF	BCNF	4NF	5NF	A	1NF yêu cầu mỗi ô chứa một giá trị nguyên tử.
+CSDL	Chuẩn hóa	2	EXAM	Bảng có khóa (A,B) và thuộc tính không khóa C chỉ phụ thuộc A. Đây là loại phụ thuộc nào?	Phụ thuộc bắc cầu	Phụ thuộc đa trị	Phụ thuộc tầm thường	Phụ thuộc bộ phận	D	A là tập con thực sự của khóa ghép.
+CSDL	SQL	2	PRACTICE	Muốn tìm khách chưa có đơn hàng bằng truy vấn con nên dùng toán tử nào?	EXISTS	UNION ALL	NOT EXISTS	LIKE	C	NOT EXISTS đúng khi không có hàng khớp.
+CSDL	Phụ thuộc hàm	3	EXAM	Cho R(A,B,C) với A xác định B và B xác định C. Bao đóng của A là gì?	A,B	A,B,C	A,C	A	B	Từ A suy ra B rồi suy ra C.
+CSDL	Phụ thuộc hàm	3	PRACTICE	Cho R(A,B,C,D) với A xác định B và C xác định D. Khóa ứng viên nào phù hợp?	A,C	A,B	B,D	C,D	A	A và C cùng xác định mọi thuộc tính và đều cần thiết.
+CSDL	Chuẩn hóa	3	EXAM	R(A,B,C) có khóa A và phụ thuộc A xác định B, B xác định C. Dạng chuẩn cao nhất là gì nếu các giá trị nguyên tử?	3NF	BCNF	1NF	2NF	D	Khóa đơn loại phụ thuộc bộ phận nhưng C phụ thuộc bắc cầu vào A.
+CSDL	Chuẩn hóa	3	PRACTICE	R(A,B,C) có A xác định B. Tách thành AB và AC có bảo toàn thông tin khi nối lại không?	Không vì thiếu B trong AC	Không vì thiếu C trong AB	Có vì A xác định AB	Chỉ khi B bằng C	C	Phần giao A là khóa của AB nên phép tách nối không mất mát.
+CSDL	SQL	3	EXAM	Bảng điểm có các giá trị 10, 10, 8, 6. DENSE_RANK giảm dần của điểm 8 là bao nhiêu?	1	2	3	4	B	Hai điểm 10 cùng hạng 1 và hạng tiếp theo là 2.
+CSDL	SQL	3	PRACTICE	Bảng điểm có giá trị 10, 10, 8, 6. RANK giảm dần của điểm 8 là bao nhiêu?	3	2	1	4	A	RANK bỏ qua vị trí thứ hai khi hai hàng cùng hạng 1.
+CSDL	SQL	3	EXAM	Truy vấn WHERE x NOT IN (1, NULL) với x bằng 2 cho kết quả logic nào?	TRUE	FALSE	Lỗi cú pháp	UNKNOWN	D	So sánh với NULL chưa xác định nên điều kiện không đúng để giữ hàng.
+CSDL	Giao dịch	3	PRACTICE	T1 giữ khóa A chờ B, T2 giữ khóa B chờ A. Hiện tượng nào xảy ra?	Đọc bẩn	Mất chỉ mục	Bế tắc	Phân mảnh	C	Hai giao dịch tạo vòng chờ khóa.
+CSDL	Giao dịch	3	EXAM	Hai giao dịch đọc số dư 100 rồi lần lượt ghi 110 và 120 dựa trên giá trị cũ. Kết quả 120 thể hiện lỗi gì?	Đọc bẩn	Mất cập nhật	Đọc ảo	Lỗi khóa ngoại	B	Lần ghi thứ hai ghi đè phần tăng 10 của lần đầu.
+CSDL	Chỉ mục	3	PRACTICE	Chỉ mục B-tree trên (a,b) dùng điều kiện a = 4. ORDER BY b ASC có thể tận dụng thứ tự chỉ mục vì sao?	Trong nhóm a cố định các khóa được xếp theo b	Mọi chỉ mục đều sắp theo b	Chỉ mục tự tạo cột b	ORDER BY bỏ qua b	A	Thứ tự từ điển của khóa ghép giữ thứ tự b trong cùng giá trị a.
