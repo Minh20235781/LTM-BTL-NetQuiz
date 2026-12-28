@@ -375,54 +375,10 @@ Thứ tư, Hình~\ref{fig:seq_question_review} minh họa luồng quản trị k
 
 Mô hình dữ liệu quan hệ trên Supabase PostgreSQL bao gồm chín bảng chuẩn hóa, trong đó hai bảng nghiệp vụ lõi sử dụng kiểu \gls{JSONB} (\texttt{exam\_\allowbreak{}results} và \texttt{exam\_\allowbreak{}session\_\allowbreak{}snapshots}) giúp lưu trọn mảng định danh câu hỏi, ánh xạ hoán vị phương án A--D cá nhân hóa và bảng đáp án đã chọn mà không phải tách hàng trăm bản ghi con rời rạc. Biểu đồ thực thể liên kết (\gls{ERD}) toàn hệ thống được thể hiện ở Hình~\ref{fig:ch4_erd}.
 
-\begin{figure}[p]
+\begin{figure}[htbp]
     \centering
-    \begin{tikzpicture}[
-        entity/.style={nqbox,minimum width=5.9cm,minimum height=2.2cm,font=\small},
-        account/.style={nqarrow,draw=nqTeal},
-        room/.style={nqarrow,draw=nqAmber}]
-        \node[entity,fill=cyan!8,draw=nqTeal] (users) at (-3.55,0)
-            {\textbf{\texttt{users}}\\PK \texttt{id}\\\texttt{username}, \texttt{role}, \texttt{status}};
-        \node[entity,fill=green!6,draw=nqGreen] (subjects) at (3.55,0)
-            {\textbf{\texttt{subjects}}\\PK \texttt{code}\\\texttt{name}, \texttt{hidden}};
-        \node[entity,minimum width=8cm,minimum height=2.7cm] (questions) at (0,-3.6)
-            {\textbf{\texttt{questions}}\\PK \texttt{id}\\FK \texttt{subject\_code}\\FK \texttt{created\_by}, \texttt{approved\_by}};
-        \node[entity,minimum width=8cm,minimum height=2.7cm,fill=nqAmber!8,draw=nqAmber] (rooms) at (0,-7.0)
-            {\textbf{\texttt{exam\_rooms}}\\PK \texttt{id}\\FK \texttt{subject\_code}\\FK \texttt{created\_by}, \texttt{closed\_by}};
-        \draw[nqarrow,draw=nqGreen] ([yshift=0.75cm]rooms.east) -- (6.9,-6.25) |- (subjects.east);
-        \draw[thick,nqGreen] (questions.east) -- (6.9,-3.6);
-        \fill[nqGreen] (6.9,-3.6) circle (1.6pt);
-
-
-        \node[entity,minimum width=8cm] (participants) at (0,-10.2)
-            {\textbf{\texttt{room\_participants}}\\PK, FK \texttt{room\_id}, \texttt{user\_id}\\FK \texttt{assigned\_by}};
-        \node[entity,minimum width=8cm] (results) at (0,-12.9)
-            {\textbf{\texttt{exam\_results}}\\PK \texttt{id}\\FK \texttt{room\_id}, \texttt{user\_id}};
-        \node[entity,minimum width=8cm] (snapshots) at (0,-15.6)
-            {\textbf{\texttt{exam\_session\_snapshots}}\\PK \texttt{token}\\FK \texttt{room\_id}, \texttt{user\_id}};
-        \node[entity] (notifications) at (-3.55,-18.4)
-            {\textbf{\texttt{notifications}}\\PK \texttt{id}\\FK \texttt{recipient}};
-        \node[entity,fill=gray!8] at (3.55,-18.4)
-            {\textbf{\texttt{activity\_logs}}\\PK \texttt{id}\\\texttt{ts}, \texttt{username}, \texttt{action}};
-
-        % Các bảng cùng tham chiếu một khóa dùng chung đường nối.
-        \draw[account] (notifications.west) -- (-7.45,-18.4) |- (users.west);
-        \draw[room] (snapshots.east) -- (7.45,-15.6) |- ([yshift=-0.75cm]rooms.east);
-        \foreach \table in {questions,rooms,participants,results,snapshots}{
-            \draw[thick,nqTeal] (\table.west) -- (-7.45,0 |- \table.west);
-            \fill[nqTeal] (-7.45,0 |- \table.west) circle (1.6pt);
-        }
-        \foreach \table in {participants,results}{
-            \draw[thick,nqAmber] (\table.east) -- (7.45,0 |- \table.east);
-            \fill[nqAmber] (7.45,0 |- \table.east) circle (1.6pt);
-        }
-        \node[align=center,font=\footnotesize] at (0,-20.25)
-            {PK là khóa chính, FK là khóa ngoại. Mũi tên chỉ bảng được tham chiếu.\\
-             \textcolor{nqTeal}{\texttt{users.id}}\quad
-             \textcolor{nqGreen}{\texttt{subjects.code}}\quad
-             \textcolor{nqAmber}{\texttt{exam\_rooms.id}}};
-    \end{tikzpicture}
-    \caption{Sơ đồ quan hệ giữa chín bảng của NetQuiz trên PostgreSQL}
+    \includegraphics[width=\textwidth,height=0.78\textheight,keepaspectratio]{HinhAnh/database-schema.png}
+    \caption{Sơ đồ quan hệ giữa chín bảng của NetQuiz trên Supabase PostgreSQL}
     \label{fig:ch4_erd}
 \end{figure}
 
