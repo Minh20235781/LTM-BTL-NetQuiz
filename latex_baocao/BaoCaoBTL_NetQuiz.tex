@@ -1,8 +1,8 @@
-\documentclass[a4paper,13pt,3p,twoside]{report}
+\documentclass[a4paper,twoside]{report}
 \usepackage{scrextend}
 \changefontsizes{13pt}
 \usepackage[utf8]{vietnam}
-\usepackage[top=2cm, bottom=2cm, left=3.5cm, right=2.5cm]{geometry}
+\usepackage[top=2.6cm,bottom=2.4cm,inner=3cm,outer=2.4cm,headheight=18pt,headsep=12pt,footskip=28pt]{geometry}
 
 \usepackage{graphicx} % Cho phép chèn hình ảnh
 \usepackage{fancybox} % Tạo khung box
@@ -40,14 +40,16 @@
 \usetikzlibrary{arrows.meta, positioning, shapes.geometric, fit, backgrounds, calc}
 
 \usepackage[nonumberlist, nopostdot, nogroupskip, acronym]{glossaries}
-\usepackage{glossary-superragged}
-\setglossarystyle{superraggedheaderborder}
+\usepackage{etoolbox}
+\setglossarystyle{longheader}
+\setlength{\glsdescwidth}{0.8\textwidth}
+
 \usepackage{setspace}
 \usepackage{parskip}
-\usepackage{tocbasic}
 
+\usepackage{tocbasic}
 % ===================================================
-\renewcommand{\bibname}{Danh_sach_tai_lieu_tham_khao}
+
 \usepackage[backend=biber,style=ieee]{biblatex}
 
 \renewcommand\appendixname{PHỤ LỤC}
@@ -99,50 +101,27 @@
 
 % ===================================================
 \fancypagestyle{plain}{%
-\fancyhf{}
-\fancyfoot[RO,RE]{\thepage}
-\renewcommand{\headrulewidth}{0pt}
-\renewcommand{\footrulewidth}{0pt}}
-
-\setlength{\headheight}{36pt}
+    \fancyhf{}
+    \fancyfoot[LE,RO]{\small\color{nqNavy}\thepage}
+    \renewcommand{\headrulewidth}{0pt}
+}
 
 \def \TITLE{BÁO CÁO BÀI TẬP LỚN LẬP TRÌNH MẠNG (IT4062) - HỆ THỐNG THI TRẮC NGHIỆM TRỰC TUYẾN QUA MẠNG LAN (NETQUIZ)}
 \def \AUTHOR{Võ Huy Hoàng, Nguyễn Nhật Minh, Lê Minh Trọng}
 
 % ===================================================
-\titleformat{\chapter}[hang]{\centering\bfseries}{CHƯƠNG \thechapter.\ }{0pt}{}[]
-\titlespacing*{\chapter}{0pt}{-20pt}{20pt}
-
-\titleformat
-    {\section}
-    [hang]
-    {\bfseries}
-    {\thechapter.\arabic{section}\ \ \ \ }
-    {0pt}
-    {}
-    []
-\titlespacing{\section}{0pt}{\parskip}{0.5\parskip}
-
-\titleformat
-    {\subsection}
-    [hang]
-    {\bfseries}
-    {\thechapter.\arabic{section}.\arabic{subsection}\ \ \ \ }
-    {0pt}
-    {}
-    []
-\titlespacing{\subsection}{20pt}{\parskip}{0.5\parskip}
-
+\titleformat{\chapter}[display]
+    {\centering\Large\bfseries\color{nqNavy}}
+    {\large\thechaptername\enspace\thechapter}{6pt}{}
+\titlespacing*{\chapter}{0pt}{0pt}{18pt}
+\titleformat{\section}{\large\bfseries\color{nqNavy}}{\thesection}{0.65em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{nqNavy}}{\thesubsection}{0.65em}{}
 \renewcommand\thesubsubsection{\alph{subsubsection}}
-\titleformat
-    {\subsubsection}
-    [hang]
-    {\bfseries}
-    {\alph{subsubsection}, \ }
-    {0pt}
-    {}
-    []
-\titlespacing{\subsubsection}{40pt}{\parskip}{0.5\parskip}
+\titleformat{\subsubsection}{\normalsize\bfseries}{\thesubsubsection)}{0.65em}{}
+\titlespacing{\section}{0pt}{14pt}{5pt}
+\titlespacing{\subsection}{0pt}{10pt}{4pt}
+\titlespacing{\subsubsection}{0pt}{8pt}{3pt}
+\newcommand{\thechaptername}{CHƯƠNG}
 
 % ===================================================
 \usepackage{hyperref}
@@ -165,10 +144,29 @@
 \theoremstyle{definition}
 \newtheorem{example}{Ví dụ}[chapter]
 
-\onehalfspacing
-\setlength{\parskip}{6pt}
+\setstretch{1.2}
+\setlength{\parskip}{4pt}
 \setlength{\parindent}{15pt}
 \emergencystretch=2.5em
+\raggedbottom
+\widowpenalty=10000
+\clubpenalty=10000
+\setlist{itemsep=2pt,topsep=4pt,parsep=0pt}
+\setlength{\textfloatsep}{14pt plus 2pt minus 2pt}
+\setlength{\intextsep}{12pt plus 2pt minus 2pt}
+\setlength{\floatsep}{12pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.75}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.72}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{5}
+\AtBeginEnvironment{table}{\small\setstretch{1.05}\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.14}}
+\AtBeginEnvironment{figure}{\setstretch{1.05}}
+\AtBeginEnvironment{theglossary}{\small\setstretch{1.08}\renewcommand{\arraystretch}{1.18}}
+\captionsetup{font={small,stretch=1.05},labelfont={bf,color=nqNavy},skip=7pt}
+\captionsetup[table]{position=top}
+\lstset{xleftmargin=1.5em,framexleftmargin=0.4em,breakatwhitespace=false,aboveskip=10pt,belowskip=10pt}
 
 % Dùng chung kiểu TikZ cho toàn bộ báo cáo
 \definecolor{nqNavy}{HTML}{004475}
@@ -195,72 +193,108 @@
 }
 
 % =========================== BODY ===============
+\newcommand{\reportcover}[1]{%
+    \begin{titlepage}
+    \thispagestyle{empty}
+    \centering
+    \setlength{\parskip}{0pt}
+    {\large\bfseries ĐẠI HỌC BÁCH KHOA HÀ NỘI\par}
+    \vspace{5pt}
+    {\normalsize Trường Công nghệ Thông tin và Truyền thông\par}
+    \vspace{12pt}
+    {\color{nqNavy}\rule{0.45\textwidth}{0.7pt}\par}
+    \vfill
+    {\Large\bfseries BÁO CÁO BÀI TẬP LỚN\par}
+    \vspace{6pt}
+    {\large Môn học: Lập trình mạng (IT4062)\par}
+    \vspace{24pt}
+    {\LARGE\bfseries\color{nqNavy} Hệ thống thi trắc nghiệm trực tuyến\\qua mạng LAN\par}
+    \vspace{8pt}
+    {\large NetQuiz --- C Socket, GTK+ 3.0 \& PostgreSQL\par}
+    \vfill
+    {\large\bfseries NHÓM SINH VIÊN THỰC HIỆN\par}
+    \vspace{12pt}
+    {\renewcommand{\arraystretch}{1.35}
+    \begin{tabular}{@{}l@{\hspace{2cm}}r@{}}
+        Võ Huy Hoàng & 20235731\\
+        Nguyễn Nhật Minh & 20235781\\
+        Lê Minh Trọng & 20239675
+    \end{tabular}\par}
+    \vspace{15pt}
+    Ngành đào tạo: Công nghệ thông tin\par
+    \vfill
+    \textbf{Giảng viên hướng dẫn:} Giảng viên môn Lập trình mạng (IT4062)\par
+    #1
+    \vfill
+    {\bfseries HÀ NỘI, 12/2026\par}
+    \end{titlepage}
+}
 \begin{document}
 \hypersetup{pageanchor=false}
 \subfile{Bia}
 \subfile{Bia_lot}
-
 \newpage
 \pagenumbering{gobble}
+
 \subfile{Chuong/0_2_Loi_cam_on.tex}
+\glsaddall
 
-\newpage
-\pagenumbering{gobble}
+\clearpage
+
 \subfile{Chuong/0_3_Tom_tat_noi_dung.tex}
 
-\newpage
-\pagenumbering{gobble}
+\clearpage
+
 \subfile{Chuong/0_4_Tom_tat_noi_dung_English.tex}
 
 % ===================================================
-\newpage
+\clearpage
 \pagenumbering{roman}
 \hypersetup{pageanchor=true}
 \renewcommand*\contentsname{MỤC LỤC}
 
 \titlecontents{chapter}
-    [0.0cm]
-    {\bfseries\vspace{0.25cm}}
-    {{\bfseries{\scshape} CHƯƠNG \thecontentslabel.\ }}
-    {}
-    {\titlerule*[0.3pc]{.}\contentspage}
-
+    [0pt]{\bfseries\color{nqNavy}\addvspace{6pt}}
+    {CHƯƠNG \thecontentslabel.\enspace}{}{\titlerule*[0.45pc]{.}\contentspage}
 \titlecontents{section}
-    [0.0cm]
-    {\vspace{0.15cm}}
-    {\thecontentslabel \ }
-    {}
-    {\titlerule*[0.3pc]{.}\contentspage}
-
+    [2.2em]{\small}{\contentslabel{2.2em}}{}{\titlerule*[0.45pc]{.}\contentspage}
 \titlecontents{subsection}
-    [0.8cm]
-    {\vspace{0.1cm}}
-    {\thecontentslabel \ }
-    {}
-    {\titlerule*[0.3pc]{.}\contentspage}
+    [4.8em]{\small}{\contentslabel{3em}}{}{\titlerule*[0.45pc]{.}\contentspage}
+\begingroup
+\setstretch{1.05}
+\setlength{\parskip}{1pt}
 
-\addtocontents{toc}{\protect\thispagestyle{empty}}
 \tableofcontents
-\thispagestyle{empty}
+\clearpage
+\endgroup
+
 \newpage
 
 \renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}
+\begingroup
+\small\setstretch{1.04}\setlength{\parskip}{0pt}
+\makeatletter
+\renewcommand{\l@figure}{\@dottedtocline{1}{0pt}{4.6em}}
+\let\l@table\l@figure
+\makeatother
 {\let\oldnumberline\numberline
-\renewcommand{\numberline}{Hình~\oldnumberline}
+\renewcommand{\numberline}[1]{\makebox[4.6em][l]{Hình~#1}}
 \listoffigures}
 \newpage
 
 \renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}
 {\let\oldnumberline\numberline
-\renewcommand{\numberline}{Bảng~\oldnumberline}
+\renewcommand{\numberline}[1]{\makebox[4.6em][l]{Bảng~#1}}
 \listoftables}
+\clearpage
+\endgroup
 
-\glsaddall
+
 \renewcommand*{\glossaryname}{Danh sách thuật ngữ}
 \renewcommand*{\acronymname}{DANH MỤC THUẬT NGỮ VÀ TỪ VIẾT TẮT}
 \renewcommand*{\entryname}{Thuật ngữ}
 \renewcommand*{\descriptionname}{Ý nghĩa}
-\printnoidxglossaries
+\printnoidxglossary[type=\acronymtype]
 
 % ===================================================
 \newpage
@@ -268,64 +302,55 @@
 
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[RE, LO]{\leftmark}
-\fancyfoot[RE, LO]{\thepage}
+\fancyhead[LE,RO]{\small\color{nqNavy}\nouppercase{\leftmark}}
+\fancyfoot[LE,RO]{\small\color{nqNavy}\thepage}
+\renewcommand{\chaptermark}[1]{\markboth{\thechaptername\ \thechapter\enspace\textbar\enspace #1}{}}
+\renewcommand{\headrulewidth}{0.4pt}
 
 \chapter{GIỚI THIỆU ĐỀ TÀI}
 \label{chapter:Introduction}
 \subfile{Chuong/1_Gioi_thieu}
 
-\newpage
 \chapter{KHẢO SÁT VÀ PHÂN TÍCH YÊU CẦU}
 \label{chapter:Requirements}
 \subfile{Chuong/2_Khao_sat}
 
-\newpage
 \chapter{NỀN TẢNG LÝ THUYẾT VÀ CÔNG NGHỆ SỬ DỤNG}
 \label{chapter:Technology}
 \subfile{Chuong/3_Cong_nghe}
 
-\newpage
 \chapter{PHÂN TÍCH THIẾT KẾ, TRIỂN KHAI VÀ ĐÁNH GIÁ HỆ THỐNG}
+\chaptermark{THIẾT KẾ VÀ ĐÁNH GIÁ HỆ THỐNG}
 \label{chapter:DesignAndImpl}
 \subfile{Chuong/4_Ket_qua_thuc_nghiem}
 
-\newpage
 \chapter{CÁC GIẢI PHÁP VÀ ĐÓNG GÓP NỔI BẬT}
 \label{chapter:SolutionAndContribution}
 \subfile{Chuong/5_Giai_phap_dong_gop}
 
-\newpage
 \chapter{KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN}
 \label{chapter:Conclusion}
 \subfile{Chuong/6_Ket_luan}
 
 % ===================================================
-\newpage
+
 \renewcommand\bibname{TÀI LIỆU THAM KHẢO}
-\printbibliography
-\phantomsection\addcontentsline{toc}{chapter}{TÀI LIỆU THAM KHẢO}
+\printbibliography[heading=bibintoc,title={TÀI LIỆU THAM KHẢO}]
 
-\appendixpage
-\appendices
-\addappheadtotoc
+\appendix
 
-\titleformat{\chapter}[hang]{\centering\bfseries}{\thechapter.\ }{0pt}{}[]
-\titlespacing*{\chapter}{0pt}{-20pt}{20pt}
-
+\renewcommand{\thechaptername}{PHỤ LỤC}
 \titlecontents{chapter}
-    [0.0cm]
-    {\bfseries\vspace{0.25cm}}
-    {{\bfseries{\scshape} \thecontentslabel.\ }}
-    {}
-    {\titlerule*[0.3pc]{.}\contentspage}
+    [0pt]{\bfseries\color{nqNavy}\addvspace{6pt}}
+    {PHỤ LỤC \thecontentslabel.\enspace}{}{\titlerule*[0.45pc]{.}\contentspage}
 
 \chapter{BẢNG TRA MÃ LỆNH GIAO THỨC VÀ HƯỚNG DẪN TRIỂN KHAI}
+\chaptermark{MÃ LỆNH VÀ TRIỂN KHAI}
 \label{appendix:Protocol}
 \subfile{Chuong/Phu_luc_A}
 
-\newpage
 \chapter{ĐẶC TẢ USE CASE BỔ SUNG VÀ CHI TIẾT MÃ NGUỒN ĐÓNG KHUNG}
+\chaptermark{ĐẶC TẢ USE CASE VÀ MÃ NGUỒN}
 \label{appendix:ExtraUC}
 \subfile{Chuong/Phu_luc_B}
 \end{document}

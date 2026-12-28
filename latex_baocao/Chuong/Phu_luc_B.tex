@@ -1,7 +1,7 @@
-\documentclass[../DoAn.tex]{subfiles}
+\documentclass[../BaoCaoBTL_NetQuiz.tex]{subfiles}
 \begin{document}
 
-Phụ lục này bổ sung đặc tả chi tiết cho năm ca sử dụng mở rộng (\texttt{UC08}--\texttt{UC12}) nhằm hoàn chỉnh bộ yêu cầu chức năng từ Chương~\ref{chapter:Requirements}, đồng thời trích dẫn trọn vẹn mã nguồn chuẩn hóa của khối đóng khung, tính tổng kiểm lỗi và truyền nhận khung tin cậy trong \texttt{common/protocol.c} và \texttt{server/protocol\_parser.h}.
+Phụ lục này bổ sung đặc tả chi tiết cho năm ca sử dụng mở rộng (\texttt{UC08}--\texttt{UC12}) nhằm hoàn chỉnh bộ yêu cầu chức năng từ Chương~\ref{chapter:Requirements}, đồng thời trích dẫn trọn vẹn mã nguồn chuẩn hóa của khối đóng khung, tính tổng kiểm lỗi và truyền nhận khung tin cậy trong \texttt{common/\allowbreak{}protocol.c} và \texttt{server/\allowbreak{}protocol\_\allowbreak{}parser.h}.
 
 \section{Đặc tả các ca sử dụng bổ sung (UC08 -- UC12)}
 \label{sec:appB_ucs}
@@ -19,12 +19,12 @@ Tác nhân chính & Quản trị viên (\texttt{ADMIN} -- thêm/sửa/ẩn môn)
 Tiền điều kiện & Đã đăng nhập hợp lệ vào hệ thống. \\
 \midrule
 Luồng sự kiện chính &
-1. Người dùng bất kỳ mở danh sách môn học hoặc hộp chọn môn khi tạo phòng/luyện tập, gửi \texttt{REQ\_LIST\_SUBJECTS} (\texttt{0x56}).\newline
-2. Máy chủ truy vấn bảng \texttt{subjects}, trả về \texttt{RES\_LIST\_SUBJECTS} (\texttt{0x57}) kèm số lượng câu \texttt{PRACTICE} đã duyệt.\newline
-3. Quản trị viên mở tab Môn học, nhập mã môn, tên môn và tùy chọn ẩn/hiện (\texttt{hidden}) rồi gửi \texttt{REQ\_ADM\_SAVE\_SUBJECT} (\texttt{0x58}).\newline
+1. Người dùng bất kỳ mở danh sách môn học hoặc hộp chọn môn khi tạo phòng/luyện tập, gửi \texttt{REQ\_\allowbreak{}LIST\_\allowbreak{}SUBJECTS} (\texttt{0x56}).\newline
+2. Máy chủ truy vấn bảng \texttt{subjects}, trả về \texttt{RES\_\allowbreak{}LIST\_\allowbreak{}SUBJECTS} (\texttt{0x57}) kèm số lượng câu \texttt{PRACTICE} đã duyệt.\newline
+3. Quản trị viên mở tab Môn học, nhập mã môn, tên môn và tùy chọn ẩn/hiện (\texttt{hidden}) rồi gửi \texttt{REQ\_\allowbreak{}ADM\_\allowbreak{}SAVE\_\allowbreak{}SUBJECT} (\texttt{0x58}).\newline
 4. Máy chủ lưu thay đổi vào \texttt{subjects}, trả \texttt{RES\_SAVED} (\texttt{0x59}) và ghi nhật ký quản trị. \\
 \midrule
-Luồng phát sinh & Nếu Giáo viên hoặc Thí sinh gửi \texttt{0x58}, máy chủ chặn với \texttt{PERMISSION\_DENIED}. \\
+Luồng phát sinh & Nếu Giáo viên hoặc Thí sinh gửi \texttt{0x58}, máy chủ chặn với \texttt{PERMISSION\_\allowbreak{}DENIED}. \\
 \midrule
 Hậu điều kiện & Môn học ẩn không xuất hiện trong lựa chọn luyện tập/tạo phòng mới nhưng vẫn giữ toàn vẹn tham chiếu khóa ngoại lịch sử. \\
 \bottomrule
@@ -41,13 +41,13 @@ Mã \& Tên UC & \textbf{UC09 -- Xem kết quả phòng thi, lịch sử và bi�
 \midrule
 Tác nhân chính & Thí sinh (\texttt{STUDENT}), Giáo viên (\texttt{TEACHER}) và Quản trị viên (\texttt{ADMIN}). \\
 \midrule
-Tiền điều kiện & Đã tồn tại các bản ghi kết quả thi hoặc luyện tập trong bảng \texttt{exam\_results}. \\
+Tiền điều kiện & Đã tồn tại các bản ghi kết quả thi hoặc luyện tập trong bảng \texttt{exam\_\allowbreak{}results}. \\
 \midrule
 Luồng sự kiện chính &
-1. Khi cần xem bảng điểm của một phòng thi, người dùng gửi \texttt{REQ\_VIEW\_RESULTS} (\texttt{0x40}) kèm định danh phòng.\newline
+1. Khi cần xem bảng điểm của một phòng thi, người dùng gửi \texttt{REQ\_\allowbreak{}VIEW\_\allowbreak{}RESULTS} (\texttt{0x40}) kèm định danh phòng.\newline
 2. Máy chủ lọc kết quả theo vai trò trong phiên: \texttt{ADMIN} xem mọi phòng; \texttt{TEACHER} chỉ xem phòng mình tạo; \texttt{STUDENT} chỉ nhận kết quả cá nhân của chính mình khi phòng đã ở trạng thái \texttt{FINISHED}.\newline
-3. Máy khách nhận \texttt{RES\_VIEW\_RESULTS} (\texttt{0x41}); với Giáo viên, mô-đun \texttt{ui\_charts.c} chia điểm thành năm khoảng (0--2, 2--4, 4--6, 6--8, 8--10) để vẽ biểu đồ cột phổ điểm bằng Cairo.\newline
-4. Để xem lịch sử tổng hợp, Sinh viên hoặc Giáo viên gửi \texttt{REQ\_VIEW\_HISTORY} (\texttt{0x42}); máy chủ trả \texttt{RES\_VIEW\_HISTORY} (\texttt{0x43}) sắp theo thời gian nộp để Cairo vẽ biểu đồ đường tiến độ. \\
+3. Máy khách nhận \texttt{RES\_\allowbreak{}VIEW\_\allowbreak{}RESULTS} (\texttt{0x41}); với Giáo viên, mô-đun \texttt{ui\_\allowbreak{}charts.c} chia điểm thành năm khoảng (0--2, 2--4, 4--6, 6--8, 8--10) để vẽ biểu đồ cột phổ điểm bằng Cairo.\newline
+4. Để xem lịch sử tổng hợp, Sinh viên hoặc Giáo viên gửi \texttt{REQ\_\allowbreak{}VIEW\_\allowbreak{}HISTORY} (\texttt{0x42}); máy chủ trả \texttt{RES\_\allowbreak{}VIEW\_\allowbreak{}HISTORY} (\texttt{0x43}) sắp theo thời gian nộp để Cairo vẽ biểu đồ đường tiến độ. \\
 \midrule
 Hậu điều kiện & Người dùng xem đúng phạm vi dữ liệu được phân quyền mà không làm lộ bảng điểm cá nhân của thí sinh khác. \\
 \bottomrule
@@ -67,9 +67,9 @@ Tác nhân chính & Quản trị viên (\texttt{ADMIN}). \\
 Tiền điều kiện & Đã đăng nhập với vai trò \texttt{ADMIN}. \\
 \midrule
 Luồng sự kiện chính &
-1. Quản trị viên mở tab Nhật ký, chọn điều kiện lọc (tên người dùng, hành động, kết quả) và gửi \texttt{REQ\_ADM\_VIEW\_LOGS} (\texttt{0x78}).\newline
-2. Máy chủ truy vấn bảng \texttt{activity\_logs} theo chỉ mục thời gian giảm dần \texttt{idx\_log\_ts} và trả về \texttt{RES\_ADM\_VIEW\_LOGS} (\texttt{0x79}).\newline
-3. Quản trị viên chuyển sang tab Thống kê, gửi \texttt{REQ\_ADM\_STATS} (\texttt{0x7A}); máy chủ tổng hợp số lượng tài khoản theo vai trò/trạng thái, số phòng thi, số câu hỏi và số lượt thi, trả về \texttt{RES\_ADM\_STATS} (\texttt{0x7B}). \\
+1. Quản trị viên mở tab Nhật ký, chọn điều kiện lọc (tên người dùng, hành động, kết quả) và gửi \texttt{REQ\_\allowbreak{}ADM\_\allowbreak{}VIEW\_\allowbreak{}LOGS} (\texttt{0x78}).\newline
+2. Máy chủ truy vấn bảng \texttt{activity\_\allowbreak{}logs} theo chỉ mục thời gian giảm dần \texttt{idx\_\allowbreak{}log\_\allowbreak{}ts} và trả về \texttt{RES\_\allowbreak{}ADM\_\allowbreak{}VIEW\_\allowbreak{}LOGS} (\texttt{0x79}).\newline
+3. Quản trị viên chuyển sang tab Thống kê, gửi \texttt{REQ\_\allowbreak{}ADM\_\allowbreak{}STATS} (\texttt{0x7A}); máy chủ tổng hợp số lượng tài khoản theo vai trò/trạng thái, số phòng thi, số câu hỏi và số lượt thi, trả về \texttt{RES\_\allowbreak{}ADM\_\allowbreak{}STATS} (\texttt{0x7B}). \\
 \midrule
 Hậu điều kiện & Quản trị viên nắm được bức tranh vận hành và các cảnh báo vi phạm phân quyền trên toàn hệ thống. \\
 \bottomrule
@@ -91,8 +91,8 @@ Tiền điều kiện & Có phiên đăng nhập bất thường hoặc phòng t
 Luồng sự kiện chính &
 1. Quản trị viên chọn đối tượng cần can thiệp trên bảng điều khiển và nhấn nút Ngắt phiên hoặc Đóng/Hủy phòng.\newline
 2. Giao diện hiển thị hộp thoại xác nhận hành động nguy hiểm để tránh thao tác nhầm.\newline
-3. Với ngắt phiên, client gửi \texttt{REQ\_ADM\_KICK\_SESSION} (\texttt{0x7E}); máy chủ thu hồi phiên bộ nhớ, đóng socket tức thì, ghi nhật ký \texttt{ADM\_KICK\_SESSION} (kích hoạt trigger \texttt{notify\_kick} báo tới nạn nhân) và trả \texttt{RES\_ADM\_KICK\_SESSION} (\texttt{0x7F}).\newline
-4. Với đóng/hủy phòng, client gửi \texttt{REQ\_ADM\_CLOSE\_ROOM} (\texttt{0x7C}); máy chủ cập nhật \texttt{exam\_rooms} kèm \texttt{closed\_by}, xử lý kết thúc phòng/chấm các bài đang dở và trả \texttt{RES\_ADM\_CLOSE\_ROOM} (\texttt{0x7D}). \\
+3. Với ngắt phiên, client gửi \texttt{REQ\_\allowbreak{}ADM\_\allowbreak{}KICK\_\allowbreak{}SESSION} (\texttt{0x7E}); máy chủ thu hồi phiên bộ nhớ, đóng socket tức thì, ghi nhật ký \texttt{ADM\_\allowbreak{}KICK\_\allowbreak{}SESSION} (kích hoạt trigger \texttt{notify\_\allowbreak{}kick} báo tới nạn nhân) và trả \texttt{RES\_\allowbreak{}ADM\_\allowbreak{}KICK\_\allowbreak{}SESSION} (\texttt{0x7F}).\newline
+4. Với đóng/hủy phòng, client gửi \texttt{REQ\_\allowbreak{}ADM\_\allowbreak{}CLOSE\_\allowbreak{}ROOM} (\texttt{0x7C}); máy chủ cập nhật \texttt{exam\_rooms} kèm \texttt{closed\_by}, xử lý kết thúc phòng/chấm các bài đang dở và trả \texttt{RES\_\allowbreak{}ADM\_\allowbreak{}CLOSE\_\allowbreak{}ROOM} (\texttt{0x7D}). \\
 \midrule
 Hậu điều kiện & Mọi phiên liên quan được dọn dẹp an toàn và hành động can thiệp được lưu vết vĩnh viễn trong nhật ký kiểm toán. \\
 \bottomrule
@@ -112,9 +112,9 @@ Tác nhân chính & Tất cả người dùng đã đăng nhập (\texttt{ADMIN}
 Tiền điều kiện & Người dùng đang mở bảng điều khiển \gls{GTK} có biểu tượng chuông thông báo. \\
 \midrule
 Luồng sự kiện chính &
-1. Bộ đếm chu kỳ 5~giây trên máy khách (hoặc thao tác nhấp vào chuông) gửi lệnh \texttt{REQ\_NOTIFICATIONS} (\texttt{0x80}).\newline
-2. Máy chủ truy vấn tối đa 20~bản ghi mới nhất thuộc \texttt{recipient} trong bảng \texttt{notifications} theo chỉ mục \texttt{idx\_notification\_inbox}.\newline
-3. Nếu người dùng trực tiếp mở hộp thông báo, máy chủ đánh dấu thời điểm \texttt{read\_at} và trả về \texttt{RES\_NOTIFICATIONS} (\texttt{0x81}).\newline
+1. Bộ đếm chu kỳ 5~giây trên máy khách (hoặc thao tác nhấp vào chuông) gửi lệnh \texttt{REQ\_\allowbreak{}NOTIFICATIONS} (\texttt{0x80}).\newline
+2. Máy chủ truy vấn tối đa 20~bản ghi mới nhất thuộc \texttt{recipient} trong bảng \texttt{notifications} theo chỉ mục \texttt{idx\_\allowbreak{}notification\_\allowbreak{}inbox}.\newline
+3. Nếu người dùng trực tiếp mở hộp thông báo, máy chủ đánh dấu thời điểm \texttt{read\_at} và trả về \texttt{RES\_\allowbreak{}NOTIFICATIONS} (\texttt{0x81}).\newline
 4. Máy khách cập nhật huy hiệu số lượng chưa đọc (\texttt{\#notification-count}) và hiển thị danh sách thông báo sự kiện (câu hỏi được duyệt, thí sinh vào phòng, vắng mặt 0đ hoặc phiên bị ngắt). \\
 \midrule
 Hậu điều kiện & Người dùng được thông báo kịp thời các sự kiện liên quan mà không cần tải lại toàn bộ trang giao diện. \\
@@ -126,7 +126,7 @@ Hậu điều kiện & Người dùng được thông báo kịp thời các s�
 \section{Mã nguồn chi tiết khối đóng khung và truyền tin cậy}
 \label{sec:appB_code}
 
-Đoạn mã~\ref{lst:appB_protocol} và Đoạn mã~\ref{lst:appB_parser} dưới đây trích xuất nguyên bản hai tệp lõi định nghĩa giao thức truyền khung tin cậy trên đường truyền byte liên tục: hàm giải mã khung, hàm đọc/ghi lặp chống thiếu byte \texttt{readn()}/\texttt{writen()} từ \texttt{common/protocol.c}, cùng cấu trúc máy trạng thái \texttt{ProtocolParser} trong \texttt{server/\allowbreak protocol\_parser.h}.
+Đoạn mã~\ref{lst:appB_protocol} và Đoạn mã~\ref{lst:appB_parser} dưới đây trích xuất nguyên bản hai tệp lõi định nghĩa giao thức truyền khung tin cậy trên đường truyền byte liên tục: hàm giải mã khung, hàm đọc/ghi lặp chống thiếu byte \texttt{readn()}/\texttt{writen()} từ \texttt{common/\allowbreak{}protocol.c}, cùng cấu trúc máy trạng thái \texttt{ProtocolParser} trong \texttt{server/\allowbreak{}\allowbreak protocol\_\allowbreak{}parser.h}.
 
 \begin{lstlisting}[language=C, basicstyle=\ttfamily\scriptsize, caption={Hàm giải mã tiêu đề 16 byte, readn/writen và protocol\_send\_frame trong common/protocol.c}, label={lst:appB_protocol}]
 static uint32_t get32(const uint8_t *p) {
