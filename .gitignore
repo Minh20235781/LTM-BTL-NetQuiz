@@ -12,3 +12,18 @@ logs/*
 __pycache__/
 .vscode/*.log
 docs/van-dap-trong.md
+
+# File tạm / phụ trợ biên dịch LaTeX trong latex_slide
+latex_slide/*.aux
+latex_slide/*.log
+latex_slide/*.nav
+latex_slide/*.out
+latex_slide/*.snm
+latex_slide/*.toc
+latex_slide/*.vrb
+latex_slide/*.bbl
+latex_slide/*.blg
+latex_slide/*.fdb_latexmk
+latex_slide/*.fls
+latex_slide/*.synctex.gz
+latex_slide/Slide_HUST.pdf
