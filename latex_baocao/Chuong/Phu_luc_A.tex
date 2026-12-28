@@ -1,7 +1,7 @@
-\documentclass[../DoAn.tex]{subfiles}
+\documentclass[../BaoCaoBTL_NetQuiz.tex]{subfiles}
 \begin{document}
 
-Phụ lục này cung cấp bảng tra cứu đầy đủ toàn bộ 68~mã lệnh giao thức ứng dụng NetQuiz được định nghĩa trong tệp \texttt{common/protocol.h}, danh mục mã lỗi chuẩn hóa, các véctơ kiểm chứng tổng kiểm lỗi RFC~1071 cùng sổ tay các câu lệnh biên dịch, khởi tạo cơ sở dữ liệu và triển khai vận hành hệ thống.
+Phụ lục này cung cấp bảng tra cứu đầy đủ toàn bộ 68~mã lệnh giao thức ứng dụng NetQuiz được định nghĩa trong tệp \texttt{common/\allowbreak{}protocol.h}, danh mục mã lỗi chuẩn hóa, các véctơ kiểm chứng tổng kiểm lỗi RFC~1071 cùng sổ tay các câu lệnh biên dịch, khởi tạo cơ sở dữ liệu và triển khai vận hành hệ thống.
 
 \section{Bảng tra cứu mã lệnh giao thức tầng ứng dụng}
 \label{sec:appA_opcodes}
@@ -81,10 +81,10 @@ Tất cả các gói tin trao đổi qua kết nối \gls{TCP} đều tuân th�
 0x42 & REQ\_VIEW\_HISTORY & C $\rightarrow$ S & STU/TCH & Truy vấn lịch sử thi và luyện tập cá nhân. \\
 0x43 & RES\_VIEW\_HISTORY & S $\rightarrow$ C & Hệ thống & Trả chuỗi điểm lịch sử cho biểu đồ tiến độ. \\
 0x50 & REQ\_ADD\_QUESTION & C $\rightarrow$ S & TEACHER & Thêm câu hỏi mới mặc định trạng thái \texttt{DRAFT}. \\
-0x51 & REQ\_REVIEW\_QUES & C $\rightarrow$ S & ADMIN & Phê duyệt (\texttt{APPROVED}) hoặc trả về \texttt{DRAFT + review\_note}. \\
+0x51 & REQ\_REVIEW\_QUES & C $\rightarrow$ S & ADMIN & Phê duyệt (\texttt{APPROVED}) hoặc trả về \texttt{DRAFT + review\_\allowbreak{}note}. \\
 0x52 & REQ\_LIST\_QUESTIONS & C $\rightarrow$ S & TCH/ADM & Lấy danh sách câu hỏi lọc theo vai trò sở hữu. \\
 0x53 & RES\_LIST\_QUESTIONS & S $\rightarrow$ C & Hệ thống & Trả danh sách câu hỏi kèm trạng thái và ghi chú duyệt. \\
-0x54 & REQ\_SUBMIT\_REVIEW & C $\rightarrow$ S & TEACHER & Gửi câu \texttt{DRAFT} của mình sang \texttt{UNDER\_REVIEW}. \\
+0x54 & REQ\_SUBMIT\_REVIEW & C $\rightarrow$ S & TEACHER & Gửi câu \texttt{DRAFT} của mình sang \texttt{UNDER\_\allowbreak{}REVIEW}. \\
 0x55 & REQ\_EDIT\_QUESTION & C $\rightarrow$ S & TEACHER & Chỉnh sửa nội dung câu \texttt{DRAFT} do bản thân tạo. \\
 0x56 & REQ\_LIST\_SUBJECTS & C $\rightarrow$ S & 3 vai trò & Tải danh mục môn học và số câu luyện tập sẵn có. \\
 0x57 & RES\_LIST\_SUBJECTS & S $\rightarrow$ C & Hệ thống & Trả danh sách môn học theo phạm vi hiển thị. \\
@@ -113,7 +113,7 @@ Tất cả các gói tin trao đổi qua kết nối \gls{TCP} đều tuân th�
 0x75 & RES\_ADM\_UPDATE\_USER & S $\rightarrow$ C & Hệ thống & Phản hồi cập nhật trạng thái/vai trò người dùng. \\
 0x76 & REQ\_ADM\_RESET\_PWD & C $\rightarrow$ S & ADMIN & Đặt lại mật khẩu tạm và buộc đổi khi đăng nhập lại. \\
 0x77 & RES\_ADM\_RESET\_PWD & S $\rightarrow$ C & Hệ thống & Xác nhận đặt lại mật khẩu thành công. \\
-0x78 & REQ\_ADM\_VIEW\_LOGS & C $\rightarrow$ S & ADMIN & Truy vấn nhật ký hoạt động từ \texttt{activity\_logs}. \\
+0x78 & REQ\_ADM\_VIEW\_LOGS & C $\rightarrow$ S & ADMIN & Truy vấn nhật ký hoạt động từ \texttt{activity\_\allowbreak{}logs}. \\
 0x79 & RES\_ADM\_VIEW\_LOGS & S $\rightarrow$ C & Hệ thống & Trả danh sách bản ghi nhật ký theo bộ lọc. \\
 0x7a & REQ\_ADM\_STATS & C $\rightarrow$ S & ADMIN & Truy vấn thống kê tổng quan hệ thống. \\
 0x7b & RES\_ADM\_STATS & S $\rightarrow$ C & Hệ thống & Trả các chỉ số tổng hợp người dùng, phòng, bài nộp. \\
@@ -131,16 +131,16 @@ Tất cả các gói tin trao đổi qua kết nối \gls{TCP} đều tuân th�
 \section{Mã lỗi chuẩn hóa và véctơ kiểm chứng RFC~1071}
 \label{sec:appA_errors}
 
-Khi yêu cầu không vượt qua kiểm tra \gls{RBAC}, sai trạng thái phòng hoặc lỗi hạ tầng, máy chủ trả về khung \texttt{RES\_ERROR (0xFF)} chứa mã lỗi văn bản tường minh. Một số mã lỗi trọng yếu được kiểm chứng trong bộ test gồm:
+Khi yêu cầu không vượt qua kiểm tra \gls{RBAC}, sai trạng thái phòng hoặc lỗi hạ tầng, máy chủ trả về khung \texttt{RES\_\allowbreak{}ERROR (0xFF)} chứa mã lỗi văn bản tường minh. Một số mã lỗi trọng yếu được kiểm chứng trong bộ test gồm:
 \begin{itemize}[leftmargin=2em]
-    \item \texttt{PERMISSION\_DENIED}: Vai trò của phiên không có quyền thực thi opcode, hoặc cố gắng thao tác trên phòng/câu hỏi không thuộc phạm vi sở hữu.
-    \item \texttt{INVALID\_STATE}: Ngữ cảnh thực thi không hợp lệ (ví dụ nộp bài khi phòng chưa chạy hoặc gửi lệnh thi mà chưa tham gia phòng).
-    \item \texttt{INVALID\_PAYLOAD}: Tải trọng sai số lượng trường phân tách \texttt{|}, sai định dạng hoặc vượt ngưỡng quy định.
-    \item \texttt{INVALID\_CREDENTIALS}, \texttt{ACCOUNT\_LOCKED}, \texttt{ACCOUNT\_PENDING}: Sai mật khẩu hoặc tên đăng nhập; tài khoản đang bị khóa hoặc chờ kích hoạt.
-    \item \texttt{DB\_DISABLED}, \texttt{DB\_ERROR}, \texttt{SERVER\_BUSY}: Máy chủ chạy chế độ không nối CSDL (\texttt{--no-db}), lỗi kết nối PostgreSQL, hoặc bảng 256~ô phiên tạm thời đầy.
+    \item \texttt{PERMISSION\_\allowbreak{}DENIED}: Vai trò của phiên không có quyền thực thi opcode, hoặc cố gắng thao tác trên phòng/câu hỏi không thuộc phạm vi sở hữu.
+    \item \texttt{INVALID\_\allowbreak{}STATE}: Ngữ cảnh thực thi không hợp lệ (ví dụ nộp bài khi phòng chưa chạy hoặc gửi lệnh thi mà chưa tham gia phòng).
+    \item \texttt{INVALID\_\allowbreak{}PAYLOAD}: Tải trọng sai số lượng trường phân tách \texttt{|}, sai định dạng hoặc vượt ngưỡng quy định.
+    \item \texttt{INVALID\_\allowbreak{}CREDENTIALS}, \texttt{ACCOUNT\_\allowbreak{}LOCKED}, \texttt{ACCOUNT\_\allowbreak{}PENDING}: Sai mật khẩu hoặc tên đăng nhập; tài khoản đang bị khóa hoặc chờ kích hoạt.
+    \item \texttt{DB\_\allowbreak{}DISABLED}, \texttt{DB\_ERROR}, \texttt{SERVER\_\allowbreak{}BUSY}: Máy chủ chạy chế độ không nối CSDL (\texttt{--no-db}), lỗi kết nối PostgreSQL, hoặc bảng 256~ô phiên tạm thời đầy.
 \end{itemize}
 
-Về phép tính tổng kiểm lỗi RFC~1071 trong \texttt{common/protocol.c}, bộ kiểm thử đơn vị \texttt{tests/test\_core.c} đối chiếu ba véctơ chuẩn sau:
+Về phép tính tổng kiểm lỗi RFC~1071 trong \texttt{common/\allowbreak{}protocol.c}, bộ kiểm thử đơn vị \texttt{tests/\allowbreak{}test\_\allowbreak{}core.c} đối chiếu ba véctơ chuẩn sau:
 \begin{enumerate}[leftmargin=2em]
     \item Chuỗi 8~byte \texttt{00 01 f2 03 f4 f5 f6 f7} cho tổng kiểm lỗi đúng bằng \texttt{0x220d} (khớp ví dụ chuẩn của RFC~1071).
     \item Chuỗi lẻ 3~byte \texttt{"abc"} (\texttt{61 62 63}) ghép thành hai từ 16-bit \texttt{0x6162 + 0x6300 = 0xc462}; đảo bit thu được \texttt{0x3b9d}.
@@ -162,12 +162,12 @@ Các câu lệnh chuẩn dùng để thiết lập môi trường, khởi tạo 
 \midrule
 bash scripts/setup-ubuntu.sh & Cài đặt bộ biên dịch, GTK3, libpq, OpenSSL, psql và Xvfb lần đầu. \\
 make doctor & Kiểm tra nhanh công cụ và phiên bản thư viện hệ thống. \\
-make -j2 CFLAGS='-std=c11 -O2 -g -Wall -Wextra -Wpedantic -Werror' & Biên dịch cả hai tệp thực thi \texttt{exam\_server} và \texttt{exam\_client} dưới chế độ cấm mọi cảnh báo. \\
+make -j2 CFLAGS='-std=c11 -O2 -g -Wall -Wextra -Wpedantic -Werror' & Biên dịch cả hai tệp thực thi \texttt{exam\_\allowbreak{}server} và \texttt{exam\_\allowbreak{}client} dưới chế độ cấm mọi cảnh báo. \\
 \midrule
-make db-init \&\& make db-seed & Khởi tạo chín bảng, trigger, RLS và dữ liệu môn học mẫu lên database trỏ bởi \texttt{DATABASE\_URL}. \\
+make db-init \&\& make db-seed & Khởi tạo chín bảng, trigger, RLS và dữ liệu môn học mẫu lên database trỏ bởi \texttt{DATABASE\_\allowbreak{}URL}. \\
 bash scripts/run-server.sh --check-db & Nạp \texttt{.env} và đối chiếu đủ bảng, cột và trigger phiên bản 2.0. \\
 bash scripts/run-server.sh --create-admin admin01 & Tạo tài khoản \texttt{ADMIN} đầu tiên qua nhập mật khẩu ẩn tương tác. \\
-bash scripts/run-server.sh 8888 & Khởi động máy chủ lắng nghe cổng \texttt{8888} trên địa chỉ cấu hình trong \texttt{SERVER\_HOST}. \\
+bash scripts/run-server.sh 8888 & Khởi động máy chủ lắng nghe cổng \texttt{8888} trên địa chỉ cấu hình trong \texttt{SERVER\_\allowbreak{}HOST}. \\
 \midrule
 ./bin/exam\_client 127.0.0.1 8888 & Khởi chạy ứng dụng máy trạm đồ họa kết nối tới máy chủ. \\
 ./bin/exam\_server --no-db 8888 & Chạy máy chủ ở chế độ không CSDL để kiểm tra \texttt{PING/PONG}. \\

@@ -1,4 +1,4 @@
-\documentclass[../DoAn.tex]{subfiles}
+\documentclass[../BaoCaoBTL_NetQuiz.tex]{subfiles}
 \begin{document}
 
 Trên nền tảng lý thuyết truyền thông, đa luồng và cơ sở dữ liệu đã phân tích ở Chương~\ref{chapter:Technology}, chương này trình bày trọn vẹn quy trình hiện thực hóa hệ thống NetQuiz. Đầu tiên, Mục~\ref{section:4.1} thiết lập kiến trúc ba lớp bất đồng bộ cùng biểu đồ phụ thuộc gói và thiết kế chi tiết từng cụm mô-đun. Tiếp theo, Mục~\ref{section:4.2} đi sâu vào thiết kế giao diện \gls{GTK}, cấu trúc dữ liệu lõi kết hợp bốn biểu đồ tuần tự cho các ca sử dụng trọng tâm, cùng lược đồ thực thể liên kết và từ điển dữ liệu đầy đủ cho chín bảng PostgreSQL. Sau đó, Mục~\ref{section:4.3} thống kê bộ công cụ, quy mô mã nguồn và các đoạn mã cài đặt then chốt, Mục~\ref{section:4.4} trình bày chiến lược kiểm thử năm tầng đi kèm kết quả thực nghiệm trung thực, và Mục~\ref{section:4.5} hướng dẫn mô hình triển khai thực tế trong mạng \gls{LAN}.
@@ -11,42 +11,32 @@ Trên nền tảng lý thuyết truyền thông, đa luồng và cơ sở dữ l
 
 Đối với một ứng dụng thi trực tuyến đa người dùng đòi hỏi độ trễ thấp ở mạng cục bộ nhưng lại lưu trữ tập trung trên cơ sở dữ liệu từ xa qua Internet, kiến trúc \textbf{Khách--Chủ ba lớp bất đồng bộ} (\textit{Asynchronous Three-Tier Client--Server Architecture}) được lựa chọn thay cho mô hình giao tiếp đồng bộ thông thường. Kiến trúc chuẩn gồm Tầng trình diễn (\textit{Presentation Tier}) đảm nhiệm tương tác người dùng, Tầng nghiệp vụ (\textit{Application Logic Tier}) thực thi quy tắc hệ thống và Tầng dữ liệu (\textit{Data Tier}) quản lý lưu trữ bền vững.
 
-Điểm cải tiến cốt lõi mà nhóm bổ sung vào mô hình ba lớp lý thuyết là thiết lập \textbf{cầu nối tách luồng bất đồng bộ} ngay trong cả máy trạm lẫn máy chủ để không lớp nào chặn lớp nào. Ở Tầng trình diễn, máy khách \texttt{exam\_client} không kết nối trực tiếp tới PostgreSQL mà tách luồng giao diện chính (\texttt{gtk\_main}) khỏi luồng mạng phụ (\texttt{client\_network} và \texttt{exam\_network}), giao tiếp ngược lại qua \texttt{g\_idle\_add()} và \texttt{GAsyncQueue}. Ở Tầng nghiệp vụ, máy chủ \texttt{exam\_server} đặt vòng lặp sự kiện \texttt{select()} đơn luồng làm bộ điều phối duy nhất cho toàn bộ kết nối \gls{TCP}, bảng phiên bộ nhớ và đồng hồ đếm ngược; mọi truy vấn sang Tầng dữ liệu (\textit{Supabase PostgreSQL}) đều đi qua hàng đợi tới bốn luồng công nhân sở hữu \texttt{PGconn} riêng và báo thức trở lại bằng \textit{self-pipe}. Kiến trúc tổng thể này được trực quan hóa ở Hình~\ref{fig:ch4_3tier_arch}.
+Điểm cải tiến cốt lõi mà nhóm bổ sung vào mô hình ba lớp lý thuyết là thiết lập \textbf{cầu nối tách luồng bất đồng bộ} ngay trong cả máy trạm lẫn máy chủ để không lớp nào chặn lớp nào. Ở Tầng trình diễn, máy khách \texttt{exam\_\allowbreak{}client} không kết nối trực tiếp tới PostgreSQL mà tách luồng giao diện chính (\texttt{gtk\_main}) khỏi luồng mạng phụ (\texttt{client\_\allowbreak{}network} và \texttt{exam\_\allowbreak{}network}), giao tiếp ngược lại qua \texttt{g\_\allowbreak{}idle\_\allowbreak{}add()} và \texttt{GAsyncQueue}. Ở Tầng nghiệp vụ, máy chủ \texttt{exam\_\allowbreak{}server} đặt vòng lặp sự kiện \texttt{select()} đơn luồng làm bộ điều phối duy nhất cho toàn bộ kết nối \gls{TCP}, bảng phiên bộ nhớ và đồng hồ đếm ngược; mọi truy vấn sang Tầng dữ liệu (\textit{Supabase PostgreSQL}) đều đi qua hàng đợi tới bốn luồng công nhân sở hữu \texttt{PGconn} riêng và báo thức trở lại bằng \textit{self-pipe}. Kiến trúc tổng thể này được trực quan hóa ở Hình~\ref{fig:ch4_3tier_arch}.
 
 \begin{figure}[htbp]
 \centering
 \resizebox{\textwidth}{!}{%
-\begin{tikzpicture}[node distance=0.7cm]
-    % Khối Tầng trình diễn (Client)
-    \draw[rounded corners=6pt, thick, draw=nqNavy, fill=blue!3] (-7.8, -3.8) rectangle (-2.9, 4.35);
-    \node[font=\bfseries\small, text=nqNavy, align=center] at (-5.35, 3.75) {Tầng trình diễn\\(\texttt{exam\_client} -- GTK3)};
-    \node[nqbox, text width=4.1cm] (ui) at (-5.35, 2.0) {Cửa sổ theo vai trò\\(\texttt{ui\_login}, \texttt{student}, \texttt{teacher}, \texttt{admin}, \texttt{exam})};
-    \node[nqbox, text width=4.1cm, fill=cyan!8, draw=nqTeal] (cairo) at (-5.35, 0.1) {Đồ họa \texttt{ui\_charts}\\(\texttt{GtkDrawingArea} + Cairo)};
-    \node[nqbox, text width=4.1cm, fill=nqAmber!10, draw=nqAmber] (cnet) at (-5.35, -2.1) {Luồng mạng nền\\(\texttt{client\_network}, \texttt{exam\_network})};
+\begin{tikzpicture}[layer/.style={nqbox,text width=4.4cm,minimum height=1.45cm}]
+    \node[font=\bfseries\small,text=nqNavy] at (0,1.25) {Máy trạm GTK+};
+    \node[font=\bfseries\small,text=nqTeal] at (7.2,1.25) {Máy chủ NetQuiz};
+    \node[font=\bfseries\small,text=nqGreen] at (14.4,1.25) {Lưu trữ};
+    \node[layer] (ui) at (0,0) {Giao diện theo vai trò\\Vẽ biểu đồ bằng Cairo};
+    \node[layer] (cnet) at (0,-2.7) {Luồng mạng nền\\\texttt{client\_network}, \texttt{exam\_network}};
+    \node[layer] (sel) at (7.2,-2.7) {Vòng lặp mạng\\Phân tích khung TCP 16 byte};
+    \node[layer] (fsm) at (7.2,0) {Quản lý phiên, phân quyền\\và đồng hồ thi};
+    \node[layer,fill=nqAmber!10,draw=nqAmber] (dbpool) at (7.2,-5.4) {Hàng đợi truy vấn\\4 luồng xử lý PostgreSQL};
+    \node[nqdb,minimum width=3.4cm] (pg) at (14.4,-5.4) {PostgreSQL\\Supabase};
+    \node[layer,fill=gray!8] (log) at (14.4,-2.7) {Nhật ký cục bộ\\Terminal và tệp log};
+    \draw[<->,thick,nqNavy] (ui) -- (cnet);
+    \draw[<->,thick,nqNavy] (cnet) -- node[above,font=\scriptsize]{TCP qua LAN} (sel);
+    \draw[<->,thick,nqNavy] (sel) -- (fsm);
+    \draw[nqarrow] ([xshift=-1cm]sel.south) -- node[left,font=\scriptsize]{Yêu cầu} ([xshift=-1cm]dbpool.north);
+    \draw[nqdash] ([xshift=1cm]dbpool.north) -- node[right,font=\scriptsize]{Kết quả và tín hiệu} ([xshift=1cm]sel.south);
+    \draw[<->,thick,nqTeal] (dbpool) -- node[above,font=\scriptsize]{libpq qua TLS} (pg);
+    \draw[nqarrow] (sel) -- (log);
+\end{tikzpicture}
 
-    % Khối Tầng nghiệp vụ (Server)
-    \draw[rounded corners=6pt, thick, draw=nqTeal, fill=cyan!3] (-1.4, -3.8) rectangle (4.0, 4.35);
-    \node[font=\bfseries\small, text=nqTeal, align=center] at (1.3, 3.75) {Tầng nghiệp vụ\\(\texttt{exam\_server} -- C11)};
-    \node[nqbox, text width=4.6cm] (sel) at (1.3, 2.0) {\texttt{NetworkServer} (\texttt{select()} 1s)\\\& \texttt{ProtocolParser} (16B + RFC 1071)};
-    \node[nqbox, text width=4.6cm] (fsm) at (1.3, 0.1) {\texttt{SessionRegistry} (256 slot),\\RBAC 2 lớp, Timer đóng băng, RPC};
-    \node[nqbox, text width=4.6cm, fill=nqAmber!10, draw=nqAmber] (dbpool) at (1.3, -2.1) {\texttt{DbEngine} (4 luồng + \texttt{PGconn})\\\& \texttt{self-pipe} wakeup};
-
-    % Khối Tầng dữ liệu
-    \draw[rounded corners=6pt, thick, draw=nqGreen, fill=green!3] (5.5, -3.8) rectangle (8.9, 4.35);
-    \node[font=\bfseries\small, text=nqGreen, align=center] at (7.2, 3.75) {Tầng dữ liệu\\(Supabase)};
-    \node[nqdb, minimum width=2.5cm] (pg) at (7.2, 0.9) {PostgreSQL 14\\(9 bảng + Trigger\\+ RLS)};
-    \node[nqbox, text width=2.7cm] (flog) at (7.2, -2.1) {Nhật ký cục bộ\\(\texttt{server\_activity.log}\\+ Console)};
-
-    % Kết nối giữa các tầng
-    \draw[nqarrow] (ui.south) -- (cairo.north);
-    \draw[<->, thick, color=nqNavy] (cairo.south) -- node[left, font=\scriptsize] {\texttt{g\_idle\_add}} (cnet.north);
-    \draw[<->, thick, color=nqRed] (cnet.east) -- node[above, font=\scriptsize, align=center] {TCP LAN\\16B Frame} (dbpool.west |- cnet.east);
-    \draw[nqarrow] (sel.south) -- (fsm.north);
-    \draw[<->, thick, color=nqAmber] (fsm.south) -- node[left, font=\scriptsize] {Queue/Pipe} (dbpool.north);
-    \draw[<->, thick, color=nqGreen] (dbpool.east) -- node[above, font=\scriptsize, align=center] {\texttt{libpq}\\TLS} (flog.west |- dbpool.east);
-    \draw[nqarrow] (fsm.east) -- (pg.west |- fsm.east);
-    \draw[nqarrow, dashed] (dbpool.east |- flog.west) -- (flog.west);
-\end{tikzpicture}%
+%
 }
 \caption{Kiến trúc Khách--Chủ ba lớp bất đồng bộ của hệ thống NetQuiz}
 \label{fig:ch4_3tier_arch}
@@ -69,29 +59,30 @@ Toàn bộ mã nguồn dự án được tổ chức thành các gói mô-đun t
 
     % Tầng 2: Mạng & Nghiệp vụ
     \node[nqbox, text width=4.4cm, fill=cyan!8] (cnet) at (-4.3, 1.5) {\textbf{\texttt{client.net}}\\ \scriptsize \texttt{client\_network}, \texttt{exam\_network}, \texttt{ui\_room\_rpc}, \texttt{ui\_live}};
-    \node[nqbox, text width=3.9cm, fill=cyan!8] (sauth) at (1.4, 1.5) {\textbf{\texttt{server.auth\_net}}\\ \scriptsize \texttt{network\_engine}, \texttt{protocol\_parser}, \texttt{auth\_session}, \texttt{admin\_manager}};
-    \node[nqbox, text width=4.2cm, fill=cyan!8] (sbiz) at (6.4, 1.5) {\textbf{\texttt{server.exam\_biz}}\\ \scriptsize \texttt{room\_setup}, \texttt{room\_rpc}, \texttt{exam\_manager}, \texttt{exam\_rpc}, \texttt{question\_bank}, \texttt{dashboard\_rpc}, \texttt{room\_audit}, \texttt{logger}};
+    \node[nqbox, text width=3.9cm, fill=cyan!8] (sauth) at (1.6, 1.5) {\textbf{\texttt{server.auth\_net}}\\ \scriptsize \texttt{network\_engine}, \texttt{protocol\_parser}, \texttt{auth\_session}, \texttt{admin\_manager}};
+    \node[nqbox, text width=4.2cm, fill=cyan!8] (sbiz) at (6.8, 1.5) {\textbf{\texttt{server.exam\_biz}}\\ \scriptsize \texttt{room\_setup}, \texttt{room\_rpc}, \texttt{exam\_manager}, \texttt{exam\_rpc}, \texttt{question\_bank}, \texttt{dashboard\_rpc}, \texttt{room\_audit}, \texttt{logger}};
 
     % Tầng 3: Truy cập CSDL
-    \node[nqbox, text width=5.8cm, fill=nqAmber!10, draw=nqAmber] (sdb) at (4.2, -1.45) {\textbf{\texttt{server.data}}\\ \scriptsize \texttt{db\_engine} (Nhóm 4 luồng + self-pipe), \texttt{exam\_db} (SQL thi cử)};
+    \node[nqbox, text width=5.8cm, fill=nqAmber!10, draw=nqAmber] (sdb) at (4.2, -2.1) {\textbf{\texttt{server.data}}\\ \scriptsize \texttt{db\_engine} (Nhóm 4 luồng + self-pipe), \texttt{exam\_db} (SQL thi cử)};
 
     % Tầng 4: Dùng chung & Hạ tầng ngoài
-    \node[nqbox, text width=6.6cm, fill=green!6, draw=nqGreen] (common) at (0, -3.9) {\textbf{\texttt{common}} (Lõi giao thức \& Mật mã dùng chung)\\ \scriptsize \texttt{protocol.h/.c}, \texttt{sha256.h/.c}, \texttt{question.h}, \texttt{room\_action.h}};
-    \node[nqbox, text width=3.7cm, fill=gray!8] (syslib) at (-5.8, -3.9) {\textbf{Thư viện hệ thống Client}\\ \scriptsize \texttt{GTK+ 3.0}, \texttt{GLib}, \texttt{Cairo}};
-    \node[nqbox, text width=3.7cm, fill=gray!8] (pglib) at (5.8, -3.9) {\textbf{Hạ tầng Server \& CSDL}\\ \scriptsize \texttt{libpq}, \texttt{OpenSSL 3.0}, \texttt{PostgreSQL}};
+    \node[nqbox, text width=6.6cm, fill=green!6, draw=nqGreen] (common) at (0, -4.8) {\textbf{\texttt{common}} (Lõi giao thức \& Mật mã dùng chung)\\ \scriptsize \texttt{protocol.h/.c}, \texttt{sha256.h/.c}, \texttt{question.h}, \texttt{room\_action.h}};
+    \node[nqbox, text width=3.7cm, fill=gray!8] (syslib) at (-5.8, -4.8) {\textbf{Thư viện hệ thống Client}\\ \scriptsize \texttt{GTK+ 3.0}, \texttt{GLib}, \texttt{Cairo}};
+    \node[nqbox, text width=3.7cm, fill=gray!8] (pglib) at (5.8, -4.8) {\textbf{Hạ tầng Server \& CSDL}\\ \scriptsize \texttt{libpq}, \texttt{OpenSSL 3.0}, \texttt{PostgreSQL}};
 
     % Đường phụ thuộc (dashed Stealth)
     \draw[nqdash] (cui.south) -- (cnet.north);
-    \draw[nqdash] (cui.west) -| (syslib.north);
-    \draw[nqdash] (cnet.south) |- (common.north west);
-    \draw[nqdash] (smain.south) -- (sauth.north);
-    \draw[nqdash] (smain.south) -- (sbiz.north);
+    \draw[nqdash] (cui.west) -- ++(-0.55,0) |- (syslib.west);
+    \draw[nqdash] (cnet.south) -- ++(0,-1.4) -| ([xshift=-2.5cm]common.north);
+    \draw[nqdash] ([xshift=-1.8cm]smain.south) -- (sauth.north);
+    \draw[nqdash] ([xshift=1.8cm]smain.south) -- (sbiz.north);
     \draw[nqdash] (sauth.south) -- (sdb.north -| sauth.south);
     \draw[nqdash] (sbiz.south) -- (sdb.north -| sbiz.south);
-    \draw[nqdash] (sauth.south west) |- (common.north east);
-    \draw[nqdash] (sdb.south) -- (common.north -| sdb.south);
-    \draw[nqdash] (sdb.east) -| (pglib.north);
+    \draw[nqdash] (sauth.south west) -- ++(0,-0.6) -| (common.north);
+    \draw[nqdash] ([xshift=-1.7cm]sdb.south) -- ([xshift=2.5cm]common.north);
+    \draw[nqdash] ([xshift=1.6cm]sdb.south) -- (pglib.north);
 \end{tikzpicture}%
+
 }
 \caption{Biểu đồ gói và phân tầng phụ thuộc giữa các mô-đun của NetQuiz}
 \label{fig:ch4_pkg_diagram}
@@ -101,7 +92,7 @@ Nhiệm vụ của bốn nhóm gói chính trong Hình~\ref{fig:ch4_pkg_diagram}
 \begin{itemize}[leftmargin=2em]
     \item \textbf{Gói \texttt{common}:} Nằm ở tầng đáy, không phụ thuộc bất kỳ gói ứng dụng nào phía trên, định nghĩa hằng số khung 16~byte, 68~mã lệnh, bộ mã hóa/giải mã trường phân cách \texttt{|}, hàm tổng kiểm lỗi RFC~1071, hàm bọc \texttt{readn()}/\texttt{writen()} và bao đóng thuật toán băm \gls{SHA256} chuẩn hóa cho cả hai phía.
     \item \textbf{Cụm gói máy khách (\texttt{client.ui} và \texttt{client.net}):} Gói \texttt{client.net} chịu trách nhiệm duy trì kết nối \gls{TCP}, khóa mutex tuần tự hóa gói tin và hàng đợi sự kiện cho chế độ thi; gói \texttt{client.ui} chỉ hiển thị giao diện và gọi xuống \texttt{client.net}.
-    \item \textbf{Cụm gói nghiệp vụ máy chủ (\texttt{server.main}, \texttt{server.auth\_net} và \texttt{server.exam\_biz}):} Gói \texttt{server.auth\_net} xử lý tách khung phân mảnh trên socket không chặn và kiểm soát phiên/phân quyền; gói \texttt{server.exam\_biz} đóng gói máy trạng thái phòng thi, bốc câu hỏi, chấm điểm, kiểm duyệt ngân hàng câu hỏi và ghi nhật ký.
+    \item \textbf{Cụm gói nghiệp vụ máy chủ (\texttt{server.main}, \texttt{server.auth\_\allowbreak{}net} và \texttt{server.exam\_\allowbreak{}biz}):} Gói \texttt{server.auth\_\allowbreak{}net} xử lý tách khung phân mảnh trên socket không chặn và kiểm soát phiên/phân quyền; gói \texttt{server.exam\_\allowbreak{}biz} đóng gói máy trạng thái phòng thi, bốc câu hỏi, chấm điểm, kiểm duyệt ngân hàng câu hỏi và ghi nhật ký.
     \item \textbf{Gói \texttt{server.data}:} Cô lập toàn bộ câu lệnh \gls{SQL} tham số hóa của \texttt{libpq}, chuyển đổi giao dịch đóng băng/nộp bài sang hàng đợi công việc để không làm tắc vòng lặp \texttt{select()}.
 \end{itemize}
 
@@ -116,7 +107,7 @@ Dù ngôn ngữ cài đặt là C11 (lập trình hướng cấu trúc thay vì 
 \begin{tikzpicture}[node distance=0.8cm]
     \node[nqbox, text width=3.4cm] (netsrv) at (-4.8, 1.8) {\textbf{\texttt{NetworkServer}}\\ \scriptsize (\texttt{network\_engine.c})};
     \node[nqbox, text width=3.4cm] (parser) at (-4.8, -0.5) {\textbf{\texttt{ProtocolParser}}\\ \scriptsize (\texttt{protocol\_parser.c})};
-    \node[nqbox, text width=3.6cm] (cb) at (0, 1.8) {\textbf{\texttt{NetworkCallbacks}}\\ \scriptsize (\texttt{main.c} điều phối)};
+    \node[nqbox, text width=3.8cm] (cb) at (0, 1.8) {\textbf{\texttt{NetworkCallbacks}}\\ \scriptsize (\texttt{main.c} điều phối)};
     \node[nqbox, text width=3.6cm] (reg) at (0, -0.5) {\textbf{\texttt{SessionRegistry}}\\ \scriptsize (tối đa 256 phiên RAM)};
     \node[nqbox, text width=3.6cm] (sess) at (0, -2.6) {\textbf{\texttt{UserSession}}\\ \scriptsize (trạng thái thi, đáp án)};
 
@@ -142,7 +133,7 @@ Dù ngôn ngữ cài đặt là C11 (lập trình hướng cấu trúc thay vì 
 
 Trong thiết kế ở Hình~\ref{fig:ch4_pkg_server}, \texttt{NetworkServer} sở hữu tối đa một \texttt{ProtocolParser} tương ứng cho mỗi \gls{FD} client đang kết nối, đảm bảo luồng byte tách rời từng phiên không bị lẫn lộn khi phân mảnh. Tương tự, \texttt{SessionRegistry} đóng vai trò bộ chứa cố định 256 phần tử \texttt{UserSession} chỉ được truy xuất trên luồng chính của \texttt{main.c}, do đó không cần khóa mutex quanh từng trường đáp án của thí sinh. Tương phản lại, \texttt{DbEngine} tách riêng bản sao thông điệp (\texttt{DbJob}) sang hàng đợi có bảo vệ khóa tương hỗ để các mô-đun nghiệp vụ như \texttt{exam\_db}, \texttt{room\_rpc} và \texttt{room\_audit} thực thi an toàn trên luồng nền.
 
-Tương ứng ở phía máy trạm, Hình~\ref{fig:ch4_pkg_client} trình bày thiết kế chi tiết gói giao diện và mạng của ứng dụng \texttt{exam\_client}. Cấu trúc \texttt{ClientSession} dùng bộ đếm tham chiếu nguyên tử (\texttt{atomic\_int refs}) và khóa tương hỗ \texttt{io\_lock} giúp màn hình chính, bảng điều khiển quản trị và các luồng nền tra cứu danh sách phòng hay thông báo không tranh chấp socket. Khi bước vào ca thi chính thức, quyền đọc liên tục từ socket được chuyển giao có kiểm soát cho đối tượng \texttt{ExamLink}, qua đó đẩy các sự kiện bất đồng bộ (\texttt{EXAM\_PREPARING}, \texttt{EXAM\_READY}, \texttt{EXAM\_PAUSED}, \texttt{EXAM\_SCORE}) vào hàng đợi \texttt{GAsyncQueue} để \texttt{ui\_exam} xử lý trên luồng đồ họa \gls{GTK} chính.
+Tương ứng ở phía máy trạm, Hình~\ref{fig:ch4_pkg_client} trình bày thiết kế chi tiết gói giao diện và mạng của ứng dụng \texttt{exam\_\allowbreak{}client}. Cấu trúc \texttt{ClientSession} dùng bộ đếm tham chiếu nguyên tử (\texttt{atomic\_\allowbreak{}int refs}) và khóa tương hỗ \texttt{io\_lock} giúp màn hình chính, bảng điều khiển quản trị và các luồng nền tra cứu danh sách phòng hay thông báo không tranh chấp socket. Khi bước vào ca thi chính thức, quyền đọc liên tục từ socket được chuyển giao có kiểm soát cho đối tượng \texttt{ExamLink}, qua đó đẩy các sự kiện bất đồng bộ (\texttt{EXAM\_\allowbreak{}PREPARING}, \texttt{EXAM\_READY}, \texttt{EXAM\_\allowbreak{}PAUSED}, \texttt{EXAM\_SCORE}) vào hàng đợi \texttt{GAsyncQueue} để \texttt{ui\_exam} xử lý trên luồng đồ họa \gls{GTK} chính.
 
 \begin{figure}[htbp]
 \centering
@@ -175,160 +166,78 @@ Tương ứng ở phía máy trạm, Hình~\ref{fig:ch4_pkg_client} trình bày 
 
 Giao diện đồ họa máy khách được thiết kế bằng bộ công cụ \gls{GTK} hướng tới màn hình máy tính phòng thực hành chuẩn X11/Wayland với độ phân giải khuyến nghị từ $1280\times 720$ trở lên (trong bộ kiểm thử tự động Xvfb được cấu hình màn hình ảo $2048\times 1200$ độ sâu màu 24-bit). Toàn bộ các cửa sổ đều tích hợp thanh cuộn tự động (\texttt{GtkScrolledWindow}) và chuyển đổi trang mượt mà bằng \texttt{GtkStack} để không bị cắt xén nút bấm ở các độ phân giải màn hình khác nhau.
 
-Để tạo tính nhất quán trực quan và giảm mỏi mắt khi thí sinh làm bài thi dài, nhóm chuẩn hóa bảng màu và quy ước bố cục trực tiếp trong mã CSS của \texttt{client/ui\_login.c} như sau: (i) khung cấu hình kết nối dùng nền xanh hải quân đậm (\texttt{\#14263d}) chữ sáng (\texttt{\#f8fbff}) tạo độ tương phản rõ cho trạng thái kết nối thành công (\texttt{\#87e3bc}) hoặc lỗi mạng (\texttt{\#ffb7aa}); (ii) khu vực nghiệp vụ dùng nền xám nhạt (\texttt{\#f3f6fa}) kết hợp các thẻ trắng bo góc (\texttt{\#ffffff}, viền \texttt{\#dae3ed}); (iii) nút hành động chính dùng tông xanh dương học thuật (\texttt{\#164985}/\texttt{\#2868ae}), trong khi nút nguy hiểm (như ngắt phiên, khóa tài khoản hoặc đóng/hủy phòng thi) yêu cầu hộp thoại xác nhận trước khi gửi lệnh; và (iv) biểu tượng chuông thông báo góc trên gắn huy hiệu đỏ (\texttt{\#d52d48}) hiển thị số lượng thông báo chưa đọc và tự làm mới định kỳ 5~giây.
+Để tạo tính nhất quán trực quan và giảm mỏi mắt khi thí sinh làm bài thi dài, nhóm chuẩn hóa bảng màu và quy ước bố cục trực tiếp trong mã CSS của \texttt{client/\allowbreak{}ui\_\allowbreak{}login.c} như sau: (i) khung cấu hình kết nối dùng nền xanh hải quân đậm (\texttt{\#14263d}) chữ sáng (\texttt{\#f8fbff}) tạo độ tương phản rõ cho trạng thái kết nối thành công (\texttt{\#87e3bc}) hoặc lỗi mạng (\texttt{\#ffb7aa}); (ii) khu vực nghiệp vụ dùng nền xám nhạt (\texttt{\#f3f6fa}) kết hợp các thẻ trắng bo góc (\texttt{\#ffffff}, viền \texttt{\#dae3ed}); (iii) nút hành động chính dùng tông xanh dương học thuật (\texttt{\#164985}/\texttt{\#2868ae}), trong khi nút nguy hiểm (như ngắt phiên, khóa tài khoản hoặc đóng/hủy phòng thi) yêu cầu hộp thoại xác nhận trước khi gửi lệnh; và (iv) biểu tượng chuông thông báo góc trên gắn huy hiệu đỏ (\texttt{\#d52d48}) hiển thị số lượng thông báo chưa đọc và tự làm mới định kỳ 5~giây.
 
 \begin{figure}[htbp]
-\centering
-\resizebox{0.96\textwidth}{!}{%
-\begin{tikzpicture}
-    % Khung cửa sổ chính
-    \draw[rounded corners=6pt, thick, draw=nqBorder, fill=nqBgLight] (0,0) rectangle (14.0, 7.2);
-    % Cột trái kết nối (#14263d)
-    \fill[nqNavy, rounded corners=4pt] (0.15, 0.15) rectangle (5.2, 7.05);
-    \node[text=white, font=\Large\bfseries, anchor=west] at (0.5, 6.2) {NetQuiz};
-    \node[text=cyan!20, font=\scriptsize, anchor=west] at (0.5, 5.65) {Hệ thống thi trực tuyến LAN};
-    \node[text=white, font=\scriptsize\bfseries, anchor=west] at (0.5, 4.75) {Địa chỉ IPv4 máy chủ:};
-    \draw[fill=nqNavy!70!black, draw=cyan!50, rounded corners=3pt] (0.5, 4.0) rectangle (4.8, 4.55);
-    \node[text=white, font=\scriptsize\ttfamily, anchor=west] at (0.65, 4.27) {127.0.0.1};
-    \node[text=white, font=\scriptsize\bfseries, anchor=west] at (0.5, 3.45) {Cổng dịch vụ TCP:};
-    \draw[fill=nqNavy!70!black, draw=cyan!50, rounded corners=3pt] (0.5, 2.7) rectangle (4.8, 3.25);
-    \node[text=white, font=\scriptsize\ttfamily, anchor=west] at (0.65, 2.97) {8888};
-    \draw[fill=nqTeal, draw=white, rounded corners=3pt] (0.5, 1.85) rectangle (2.55, 2.38);
-    \node[text=white, font=\scriptsize\bfseries] at (1.52, 2.11) {Kiểm tra PING};
-    \draw[fill=nqNavy!40!black, draw=cyan!40, rounded corners=3pt] (2.75, 1.85) rectangle (4.8, 2.38);
-    \node[text=white, font=\scriptsize] at (3.77, 2.11) {Lưu địa chỉ};
-    \node[text=green!50, font=\scriptsize, anchor=west] at (0.5, 1.1) {Trạng thái: Đã sẵn sàng (PONG)};
-
-    % Thẻ Auth bên phải
-    \draw[fill=white, draw=nqBorder, rounded corners=8pt, thick] (6.1, 0.7) rectangle (13.3, 6.5);
-    \draw[fill=blue!10, draw=nqNavy!40, rounded corners=4pt] (6.7, 5.45) rectangle (9.6, 6.05);
-    \node[text=nqNavy, font=\footnotesize\bfseries] at (8.15, 5.75) {Đăng nhập};
-    \draw[fill=nqBgLight, draw=nqBorder, rounded corners=4pt] (9.8, 5.45) rectangle (12.7, 6.05);
-    \node[text=gray, font=\footnotesize] at (11.25, 5.75) {Đăng ký (SV)};
-
-    \node[font=\scriptsize\bfseries, anchor=west] at (6.7, 4.8) {Tên đăng nhập (\textit{username}):};
-    \draw[draw=nqBorder, rounded corners=3pt] (6.7, 4.1) rectangle (12.7, 4.6);
-    \node[font=\scriptsize\bfseries, anchor=west] at (6.7, 3.55) {Mật khẩu:};
-    \draw[draw=nqBorder, rounded corners=3pt] (6.7, 2.85) rectangle (12.7, 3.35);
-    \draw[fill=nqNavy, rounded corners=4pt] (6.7, 1.75) rectangle (12.7, 2.38);
-    \node[text=white, font=\footnotesize\bfseries] at (9.7, 2.06) {Đăng nhập vào hệ thống};
-    \node[text=gray, font=\scriptsize, align=center] at (9.7, 1.15) {Tài khoản tự đăng ký mặc định là \texttt{STUDENT}};
-\end{tikzpicture}%
-}
-\caption{Thiết kế bố cục màn hình Kết nối máy chủ và Xác thực người dùng}
-\label{fig:ch4_ui_login}
+    \centering
+    \includegraphics[width=0.81\textwidth]{HinhAnh/dang-nhap.png}
+    \caption{Màn hình đăng nhập sau khi kiểm tra kết nối TCP với máy chủ}
+    \label{fig:ch4_ui_login}
 \end{figure}
 
-Bố cục thiết kế cho màn hình cấu hình kết nối và xác thực được thể hiện ở Hình~\ref{fig:ch4_ui_login}: bên trái tách riêng tham số địa chỉ IP/cổng (lưu vào \texttt{\textasciitilde/.config/netquiz/server.ini} khi nhấn nút Lưu) cùng phép thử \texttt{PING/PONG}, bên phải cho phép chuyển nhanh giữa biểu mẫu đăng nhập chung ba vai trò và biểu mẫu tự đăng ký tài khoản sinh viên.
+Màn hình cấu hình kết nối và xác thực được thể hiện ở Hình~\ref{fig:ch4_ui_login}: bên trái tách riêng tham số địa chỉ IP/cổng (lưu vào \texttt{\textasciitilde/\allowbreak{}.config/\allowbreak{}netquiz/\allowbreak{}server.ini} khi nhấn nút Lưu) cùng phép thử \texttt{PING/PONG}, bên phải cho phép chuyển nhanh giữa biểu mẫu đăng nhập chung ba vai trò và biểu mẫu tự đăng ký tài khoản sinh viên. Khi chọn thẻ Đăng ký, sinh viên nhập họ tên, tên đăng nhập và xác nhận mật khẩu như ở Hình~\ref{fig:ch4_register}.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.81\textwidth]{HinhAnh/dang-ky-sinh-vien.png}
+    \caption{Biểu mẫu đăng ký tài khoản sinh viên}
+    \label{fig:ch4_register}
+\end{figure}
 
 Đối với không gian làm bài thi chính thức (Hình~\ref{fig:ch4_ui_exam}), thanh đầu trang luôn cố định thông tin phòng thi, tên thí sinh, đồng hồ đếm ngược cá nhân theo từng giây và chỉ báo trạng thái đường truyền. Khu vực trung tâm trình bày nội dung câu hỏi kèm bốn phương án radio A--D (có thứ tự xáo riêng theo phiên) bên cạnh bảng lưới số thứ tự câu ở bên phải giúp thí sinh nhảy nhanh qua câu chưa làm trước khi nhấn Nộp bài.
 
 \begin{figure}[htbp]
-\centering
-\resizebox{0.96\textwidth}{!}{%
-\begin{tikzpicture}
-    \draw[rounded corners=6pt, thick, draw=nqBorder, fill=nqBgLight] (0,0) rectangle (14.0, 7.6);
-    % Thanh đầu trang
-    \fill[nqNavy] (0.15, 6.65) rectangle (13.85, 7.45);
-    \node[text=white, font=\footnotesize\bfseries, anchor=west] at (0.35, 7.05) {Phòng: IT4062-CK01 | TS: Nguyễn Văn A};
-    \draw[fill=nqGreen!20, draw=nqGreen, rounded corners=3pt] (9.1, 6.8) rectangle (11.2, 7.3);
-    \node[text=nqGreen!70!black, font=\scriptsize\bfseries] at (10.15, 7.05) {Đã đồng bộ};
-    \draw[fill=white, rounded corners=3pt] (11.4, 6.8) rectangle (13.65, 7.3);
-    \node[text=nqRed, font=\footnotesize\bfseries] at (12.52, 7.05) {Còn 24:18};
-
-    % Khung câu hỏi trái
-    \draw[fill=white, draw=nqBorder, rounded corners=6pt] (0.35, 0.35) rectangle (9.6, 6.4);
-    \node[text=nqNavy, font=\small\bfseries, anchor=west] at (0.65, 5.98) {Câu 4 / 30 (Mức độ: Trung bình)};
-    \draw[color=nqBorder] (0.65, 5.7) -- (9.3, 5.7);
-    \node[font=\footnotesize, text width=8.4cm, anchor=north west] at (0.65, 5.55) {Trong mô hình I/O ghép kênh bằng hàm \texttt{select()}, điều gì xảy ra nếu tập mô tả không thiết lập cờ không chặn khi đọc khung bị phân mảnh?};
-
-    \draw[draw=nqBorder, rounded corners=3pt] (0.65, 3.25) rectangle (9.3, 3.8);
-    \node[font=\scriptsize, anchor=west] at (0.85, 3.52) {( ) A. Hệ điều hành tự ghép đủ khung 64 KiB trước khi báo sẵn sàng};
-    \draw[fill=blue!8, draw=nqNavy, rounded corners=3pt, thick] (0.65, 2.5) rectangle (9.3, 3.05);
-    \node[font=\scriptsize\bfseries, text=nqNavy, anchor=west] at (0.85, 2.77) {(*) B. Lời gọi \texttt{read()} tiếp theo có thể bị chặn toàn bộ vòng lặp};
-    \draw[draw=nqBorder, rounded corners=3pt] (0.65, 1.75) rectangle (9.3, 2.3);
-    \node[font=\scriptsize, anchor=west] at (0.85, 2.02) {( ) C. Mã kiểm lỗi RFC 1071 tự động loại bỏ cờ \texttt{EINTR}};
-    \draw[draw=nqBorder, rounded corners=3pt] (0.65, 1.0) rectangle (9.3, 1.55);
-    \node[font=\scriptsize, anchor=west] at (0.85, 1.27) {( ) D. Socket tự động chuyển sang giao thức UDP};
-
-    \draw[fill=nqBgLight, draw=nqBorder, rounded corners=3pt] (0.65, 0.48) rectangle (2.6, 0.85);
-    \node[font=\scriptsize] at (1.62, 0.66) {$\leftarrow$ Câu trước};
-    \draw[fill=nqNavy, rounded corners=3pt] (7.2, 0.48) rectangle (9.3, 0.85);
-    \node[text=white, font=\scriptsize\bfseries] at (8.25, 0.66) {Câu tiếp $\rightarrow$};
-
-    % Bảng điều hướng câu bên phải
-    \draw[fill=white, draw=nqBorder, rounded corners=6pt] (9.85, 0.35) rectangle (13.65, 6.4);
-    \node[font=\footnotesize\bfseries, text=nqNavy] at (11.75, 5.98) {Danh sách câu hỏi};
-    \foreach \r in {0,1,2} {
-        \foreach \c in {1,2,3,4,5} {
-            \pgfmathtruncatemacro{\qnum}{\r*5 + \c}
-            \draw[fill=blue!5, draw=nqNavy!50, rounded corners=2pt] (9.45 + \c*0.68, 5.0 - \r*0.7) rectangle (10.02 + \c*0.68, 5.48 - \r*0.7);
-            \node[font=\scriptsize] at (9.73 + \c*0.68, 5.24 - \r*0.7) {\qnum};
-        }
-    }
-    \draw[fill=nqRed, rounded corners=4pt] (10.2, 0.65) rectangle (13.3, 1.35);
-    \node[text=white, font=\footnotesize\bfseries] at (11.75, 1.0) {Nộp bài thi};
-\end{tikzpicture}%
-}
-\caption{Thiết kế giao diện màn hình Làm bài thi chính thức của Thí sinh}
-\label{fig:ch4_ui_exam}
+    \centering
+    \includegraphics[width=0.96\textwidth,trim=0 265bp 0 0,clip]{HinhAnh/thi-chinh-thuc.png}
+    \caption{Màn hình thi chính thức với đồng hồ đếm ngược và danh sách câu hỏi}
+    \label{fig:ch4_ui_exam}
 \end{figure}
 
-Cuối cùng, giao diện bảng điều khiển theo vai trò (Hình~\ref{fig:ch4_ui_dash}) bố trí thanh điều hướng chức năng bên trái gắn chuông thông báo và huy hiệu đếm chưa đọc; khu vực chính bên phải thay đổi linh hoạt theo vai trò để hiển thị danh sách phòng thi, biểu mẫu soạn/duyệt câu hỏi, bảng quản trị người dùng, nhật ký hệ thống hay khu vực vẽ đồ thị thống kê bằng Cairo.
+Ở chế độ luyện tập, sinh viên sử dụng cùng cách chọn đáp án và chuyển câu. Hình~\ref{fig:ch4_practice} minh họa bài luyện tập môn Cơ sở dữ liệu gồm 10 câu.
 
 \begin{figure}[htbp]
-\centering
-\resizebox{0.96\textwidth}{!}{%
-\begin{tikzpicture}
-    \draw[rounded corners=6pt, thick, draw=nqBorder, fill=nqBgLight] (0,0) rectangle (14.2, 7.2);
-    % Sidebar trái
-    \fill[nqNavy] (0.15, 0.15) rectangle (3.7, 7.05);
-    \node[text=white, font=\scriptsize\bfseries, anchor=west] at (0.3, 6.45) {Bảng điều khiển};
-    \draw[fill=white, rounded corners=6pt] (2.8, 6.23) rectangle (3.55, 6.65);
-    \node[text=nqRed, font=\scriptsize\bfseries] at (3.17, 6.44) {TB:3};
-    \node[fill=nqTeal, text=white, rounded corners=3pt, text width=2.9cm, align=left, font=\scriptsize\bfseries, inner sep=5pt] at (1.92, 5.4) {Phòng thi / Sảnh};
-    \node[fill=nqNavy!70!black, text=white, rounded corners=3pt, text width=2.9cm, align=left, font=\scriptsize, inner sep=5pt] at (1.92, 4.55) {Luyện tập tự do};
-    \node[fill=nqNavy!70!black, text=white, rounded corners=3pt, text width=2.9cm, align=left, font=\scriptsize, inner sep=5pt] at (1.92, 3.7) {Lịch sử \& Đồ thị};
-    \node[fill=nqNavy!70!black, text=white, rounded corners=3pt, text width=2.9cm, align=left, font=\scriptsize, inner sep=5pt] at (1.92, 2.85) {Ngân hàng câu hỏi};
-    \node[fill=nqNavy!70!black, text=white, rounded corners=3pt, text width=2.9cm, align=left, font=\scriptsize, inner sep=5pt] at (1.92, 2.0) {Quản trị / Nhật ký};
-    \node[fill=nqRed!80!black, text=white, rounded corners=3pt, text width=2.9cm, align=center, font=\scriptsize, inner sep=5pt] at (1.92, 0.75) {Đăng xuất};
+    \centering
+    \includegraphics[width=0.96\textwidth,trim=0 392bp 0 0,clip]{HinhAnh/luyen-tap-csdl.png}
+    \caption{Màn hình luyện tập môn Cơ sở dữ liệu}
+    \label{fig:ch4_practice}
+\end{figure}
 
-    % Nội dung chính: Bảng dữ liệu + Biểu đồ Cairo
-    \draw[fill=white, draw=nqBorder, rounded corners=6pt] (3.95, 3.85) rectangle (13.9, 6.9);
-    \node[font=\footnotesize\bfseries, text=nqNavy, anchor=west] at (4.2, 6.55) {Danh sách dữ liệu lọc theo quyền RBAC (\texttt{GtkTreeView})};
-    \draw[color=nqBorder] (4.2, 6.25) -- (13.6, 6.25);
-    \fill[nqBgLight] (4.2, 5.7) rectangle (13.6, 6.15);
-    \node[font=\scriptsize\bfseries, anchor=west] at (4.25, 5.92) {Mã phòng \hspace{0.3cm} Tên phòng thi \hspace{1.05cm} Môn \hspace{0.45cm} Trạng thái \hspace{0.35cm} Thao tác};
-    \node[font=\scriptsize, anchor=west] at (4.25, 5.3) {RM-104 \hspace{0.5cm} Kiểm tra giữa kỳ \hspace{0.6cm} IT4062 \hspace{0.25cm} \texttt{RUNNING} \hspace{0.25cm} {[Tham gia]}};
-    \draw[color=nqBorder!60] (4.2, 4.95) -- (13.6, 4.95);
-    \node[font=\scriptsize, anchor=west] at (4.25, 4.55) {RM-105 \hspace{0.5cm} Thực hành Socket \hspace{0.5cm} IT4062 \hspace{0.25cm} \texttt{WAITING} \hspace{0.28cm} {[Vào sảnh]}};
+Trên bảng điều khiển của quản trị viên, các thẻ chức năng nằm ở phía trên. Hình~\ref{fig:ch4_ui_dash} cho thấy cách tìm tài khoản, lọc theo vai trò và trạng thái, cũng như kiểm tra phiên kết nối. Trong thẻ Duyệt câu hỏi, quản trị viên xem phương án, đáp án và lời giải trước khi phê duyệt hoặc từ chối (Hình~\ref{fig:ch4_review}).
 
-    % Khung đồ thị Cairo
-    \draw[fill=white, draw=nqBorder, rounded corners=6pt] (3.95, 0.3) rectangle (13.9, 3.6);
-    \node[font=\footnotesize\bfseries, text=nqNavy, anchor=west] at (4.2, 3.25) {Vùng vẽ đồ thị Cairo (\texttt{ui\_charts.c}): Phổ điểm \& Tiến độ cá nhân};
-    \draw[thick, color=nqNavy] (4.75, 0.8) -- (4.75, 2.8);
-    \draw[thick, color=nqNavy] (4.75, 0.8) -- (13.2, 0.8);
-    \foreach \x/\h/\lbl in {5.6/0.55/{0-2}, 7.2/0.95/{2-4}, 8.8/1.35/{4-6}, 10.4/1.6/{6-8}, 12.0/1.1/{8-10}} {
-        \fill[nqTeal!75] (\x, 0.82) rectangle (\x+0.8, 0.82+\h);
-        \node[font=\tiny] at (\x+0.4, 0.6) {\lbl};
-    }
-\end{tikzpicture}%
-}
-\caption{Thiết kế giao diện Bảng điều khiển đa vai trò kết hợp đồ thị Cairo}
-\label{fig:ch4_ui_dash}
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\textwidth]{HinhAnh/quan-ly-nguoi-dung.png}
+    \caption{Quản lý tài khoản và phiên kết nối của người dùng}
+    \label{fig:ch4_ui_dash}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\textwidth]{HinhAnh/duyet-cau-hoi.png}
+    \caption{Duyệt câu hỏi môn Lập trình Web trên giao diện quản trị}
+    \label{fig:ch4_review}
+\end{figure}
+
+Sinh viên có thể theo dõi riêng điểm thi chính thức và điểm luyện tập. Hình~\ref{fig:ch4_history} trình bày hai biểu đồ tiến độ và danh sách bài đã nộp theo ngày.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\textwidth]{HinhAnh/lich-su-ket-qua.png}
+    \caption{Lịch sử kết quả thi và luyện tập của sinh viên}
+    \label{fig:ch4_history}
 \end{figure}
 
 \subsection{Thiết kế lớp và cấu trúc dữ liệu}
 \label{subsection:4.2.2}
 
-Bốn cấu trúc dữ liệu trung tâm quyết định hoạt động của hệ thống gồm: \texttt{PacketHeader} (\texttt{common/protocol.h}), \texttt{UserSession} (\texttt{server/auth\_session.h}), \texttt{DbJob}/\texttt{DbResult} (\texttt{server/db\_engine.h}) và \texttt{ClientSession}/\texttt{ClientPaper} (\texttt{client/client\_network.h}, \texttt{client/exam\_network.h}). Bảng~\ref{tab:ch4_structs} tổng hợp các trường thành phần chính và vai trò tương ứng của bốn cấu trúc này.
+Bốn cấu trúc dữ liệu trung tâm quyết định hoạt động của hệ thống gồm: \texttt{PacketHeader} (\texttt{common/\allowbreak{}protocol.h}), \texttt{UserSession} (\texttt{server/\allowbreak{}auth\_\allowbreak{}session.h}), \texttt{DbJob}/\texttt{DbResult} (\texttt{server/\allowbreak{}db\_\allowbreak{}engine.h}) và \texttt{ClientSession}/\texttt{ClientPaper} (\texttt{client/\allowbreak{}client\_\allowbreak{}network.h}, \texttt{client/\allowbreak{}exam\_\allowbreak{}network.h}). Bảng~\ref{tab:ch4_structs} tổng hợp các trường thành phần chính và vai trò tương ứng của bốn cấu trúc này.
 
 \begin{table}[htbp]
 \centering
 \footnotesize
 \caption{Đặc tả chi tiết các cấu trúc dữ liệu cốt lõi của hệ thống NetQuiz}
 \label{tab:ch4_structs}
-\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.0cm} >{\ttfamily\raggedright\arraybackslash}p{4.8cm} >{\raggedright\arraybackslash}X}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\ttfamily\raggedright\arraybackslash}p{4.8cm} >{\raggedright\arraybackslash}X}
 \toprule
 Cấu trúc & Thành phần tiêu biểu & Vai trò và phạm vi sử dụng \\
 \midrule
@@ -343,7 +252,7 @@ Cấu trúc & Thành phần tiêu biểu & Vai trò và phạm vi sử dụng \\
 \end{tabularx}
 \end{table}
 
-Để minh họa rõ luồng truyền thông điệp bất đồng bộ giữa các thành phần trong Bảng~\ref{tab:ch4_structs}, bốn biểu đồ tuần tự trọng tâm được thiết kế dưới đây. Thứ nhất, Hình~\ref{fig:seq_login} mô tả luồng xác thực đăng nhập (\texttt{REQ\_LOGIN 0x03}) đi qua cầu nối \texttt{DbEngine}, kiểm tra cặp \texttt{(fd, generation)} và mốc quản trị \texttt{epoch} trước khi tạo \texttt{UserSession} nhằm chống rò rỉ bảng phiên nếu máy khách ngắt kết nối giữa chừng.
+Để minh họa rõ luồng truyền thông điệp bất đồng bộ giữa các thành phần trong Bảng~\ref{tab:ch4_structs}, bốn biểu đồ tuần tự trọng tâm được thiết kế dưới đây. Thứ nhất, Hình~\ref{fig:seq_login} mô tả luồng xác thực đăng nhập (\texttt{REQ\_\allowbreak{}LOGIN 0x03}) đi qua cầu nối \texttt{DbEngine}, kiểm tra cặp \texttt{(fd, generation)} và mốc quản trị \texttt{epoch} trước khi tạo \texttt{UserSession} nhằm chống rò rỉ bảng phiên nếu máy khách ngắt kết nối giữa chừng.
 
 \begin{figure}[htbp]
 \centering
@@ -355,24 +264,24 @@ Cấu trúc & Thành phần tiêu biểu & Vai trò và phạm vi sử dụng \\
     \node[nqdb, minimum width=2.0cm] (pg) at (12.6, 0) {PostgreSQL};
 
     \foreach \x in {0, 4.2, 8.6, 12.6} {
-        \draw[dashed, color=nqBorder] (\x, -0.5) -- (\x, -7.8);
+        \draw[dashed, color=nqBorder] (\x, -0.5) -- (\x, -8.1);
     }
 
-    \draw[nqarrow] (0, -1.1) -- node[above, font=\scriptsize] {1. \texttt{REQ\_LOGIN (0x03)} [user, pass]} (4.2, -1.1);
-    \draw[nqarrow] (4.2, -1.9) -- node[above, font=\scriptsize] {2. \texttt{enqueue(DB\_JOB\_LOGIN, fd, gen, epoch)}} (8.6, -1.9);
-    \draw[nqarrow] (8.6, -2.7) -- node[above, font=\scriptsize] {3. \texttt{BEGIN}: đọc salt, hash, khóa \texttt{ADMIN}} (12.6, -2.7);
-    \draw[nqarrow] (12.6, -3.5) -- node[above, font=\scriptsize] {4. \texttt{SHA256+Salt} hợp lệ / \texttt{COMMIT}} (8.6, -3.5);
-    \draw[nqarrow] (8.6, -4.3) -- node[above, font=\scriptsize] {5. Đẩy \texttt{DbResult} + \texttt{cleanse} + \textit{self-pipe}} (4.2, -4.3);
-    \node[nqbox, text width=5.8cm, font=\scriptsize] at (4.2, -5.3) {6. Kiểm tra \texttt{network\_client\_alive(fd, gen)} \& \texttt{epoch};\\ nếu đã rớt mạng $\rightarrow$ hủy không tạo phiên};
-    \node[nqbox, text width=4.6cm, font=\scriptsize, fill=green!6] at (4.2, -6.4) {7. Tạo \texttt{UserSession}, sinh token 32B hex};
-    \draw[nqarrow] (4.2, -7.3) -- node[above, font=\scriptsize] {8. \texttt{RES\_LOGIN (0x04)} [token, role, must\_change\_pwd]} (0, -7.3);
+    \draw[nqarrow] (0, -1.1) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {1. \texttt{REQ\_LOGIN (0x03)} [user, pass]} (4.2, -1.1);
+    \draw[nqarrow] (4.2, -1.9) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {2. \texttt{enqueue(DB\_JOB\_LOGIN, fd, gen, epoch)}} (8.6, -1.9);
+    \draw[nqarrow] (8.6, -2.7) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {3. \texttt{BEGIN}: đọc salt, hash, khóa \texttt{ADMIN}} (12.6, -2.7);
+    \draw[nqarrow] (12.6, -3.5) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {4. \texttt{SHA256+Salt} hợp lệ / \texttt{COMMIT}} (8.6, -3.5);
+    \draw[nqarrow] (8.6, -4.3) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {5. Đẩy \texttt{DbResult} + \texttt{cleanse} + \textit{self-pipe}} (4.2, -4.3);
+    \node[nqbox, text width=8.2cm, font=\scriptsize] at (4.2, -5.45) {6. Kiểm tra \texttt{network\_client\_alive(fd,gen)} \& \texttt{epoch};\\ nếu đã rớt mạng $\rightarrow$ hủy không tạo phiên};
+    \node[nqbox, text width=6.4cm, font=\scriptsize, fill=green!6] at (4.2, -6.75) {7. Tạo \texttt{UserSession}, sinh token 32B hex};
+    \draw[nqarrow] (4.2, -7.95) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {8. \texttt{RES\_LOGIN (0x04)} [token, role, must\_change\_pwd]} (0, -7.95);
 \end{tikzpicture}%
 }
 \caption{Biểu đồ tuần tự luồng Đăng nhập bất đồng bộ có kiểm tra sống kết nối}
 \label{fig:seq_login}
 \end{figure}
 
-Thứ hai, Hình~\ref{fig:seq_exam_start} mô tả quy trình tổ chức bắt đầu phòng thi chính thức từ lệnh \texttt{REQ\_START\_ROOM (0x16)}, mở cửa sổ chuẩn bị 300~giây (\texttt{NOTIFY\_EXAM\_PREP 0x1F}), hỗ trợ sinh viên được chỉ định vào trễ trong 300~giây đầu tiên, phát bộ đề xáo riêng qua \texttt{NOTIFY\_START\_EXAM (0x17)} khi thí sinh gửi \texttt{REQ\_EXAM\_READY (0x25)} hoặc hết hạn chuẩn bị, và ghi nhận \texttt{ACK\_EXAM\_RCV (0x18)}.
+Thứ hai, Hình~\ref{fig:seq_exam_start} mô tả quy trình tổ chức bắt đầu phòng thi chính thức từ lệnh \texttt{REQ\_\allowbreak{}START\_\allowbreak{}ROOM (0x16)}, mở cửa sổ chuẩn bị 300~giây (\texttt{NOTIFY\_\allowbreak{}EXAM\_\allowbreak{}PREP 0x1F}), hỗ trợ sinh viên được chỉ định vào trễ trong 300~giây đầu tiên, phát bộ đề xáo riêng qua \texttt{NOTIFY\_\allowbreak{}START\_\allowbreak{}EXAM (0x17)} khi thí sinh gửi \texttt{REQ\_\allowbreak{}EXAM\_\allowbreak{}READY (0x25)} hoặc hết hạn chuẩn bị, và ghi nhận \texttt{ACK\_\allowbreak{}EXAM\_\allowbreak{}RCV (0x18)}.
 
 \begin{figure}[htbp]
 \centering
@@ -384,26 +293,26 @@ Thứ hai, Hình~\ref{fig:seq_exam_start} mô tả quy trình tổ chức bắt 
     \node[nqbox, minimum width=2.4cm, fill=nqAmber!10, draw=nqAmber] (db) at (12.0, 0) {DB Worker};
 
     \foreach \x in {0, 3.6, 7.8, 12.0} {
-        \draw[dashed, color=nqBorder] (\x, -0.5) -- (\x, -8.3);
+        \draw[dashed, color=nqBorder] (\x, -0.5) -- (\x, -8.7);
     }
 
-    \draw[nqarrow] (0, -1.0) -- node[above, font=\scriptsize] {1. \texttt{REQ\_START\_ROOM (0x16)}} (7.8, -1.0);
-    \draw[nqarrow] (7.8, -1.6) -- node[above, font=\scriptsize] {2. \texttt{WAITING} $\rightarrow$ \texttt{RUNNING}, \texttt{start\_time}} (12.0, -1.6);
-    \draw[nqarrow] (7.8, -2.3) -- node[above, font=\scriptsize] {3. \texttt{NOTIFY\_EXAM\_PREP (0x1F)} [hạn 300s]} (3.6, -2.3);
-    \draw[nqarrow] (3.6, -3.1) -- node[above, font=\scriptsize] {4. SV vào trễ $<300$s: \texttt{REQ\_JOIN\_ROOM (0x14)}} (7.8, -3.1);
-    \draw[nqarrow] (3.6, -3.9) -- node[above, font=\scriptsize] {5. \texttt{REQ\_EXAM\_READY (0x25)} (hoặc hết 300s)} (7.8, -3.9);
-    \draw[nqarrow] (7.8, -4.6) -- node[above, font=\scriptsize] {6. Bốc câu \texttt{APPROVED/EXAM} theo cơ cấu} (12.0, -4.6);
-    \draw[nqarrow] (12.0, -5.3) -- node[above, font=\scriptsize] {7. Trả bộ câu hỏi gốc} (7.8, -5.3);
-    \draw[nqarrow] (7.8, -6.1) -- node[above, font=\scriptsize] {8. Xáo đề riêng $\rightarrow$ \texttt{NOTIFY\_START\_EXAM (0x17)}} (3.6, -6.1);
-    \draw[nqarrow] (3.6, -6.9) -- node[above, font=\scriptsize] {9. \texttt{ACK\_EXAM\_RCV (0x18)}} (7.8, -6.9);
-    \node[nqbox, text width=5.0cm, font=\scriptsize] at (7.8, -7.75) {10. Hết 300s chuẩn bị: thí sinh chưa vào\\ bị từ chối và ghi kết quả 0~điểm vắng mặt};
+    \draw[nqarrow] (0, -1.0) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {1. \texttt{REQ\_START\_ROOM (0x16)}} (7.8, -1.0);
+    \draw[nqarrow] (7.8, -1.6) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {2. \texttt{WAITING} $\rightarrow$ \texttt{RUNNING}, \texttt{start\_time}} (12.0, -1.6);
+    \draw[nqarrow] (7.8, -2.3) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {3. \texttt{NOTIFY\_EXAM\_PREP (0x1F)} [hạn 300s]} (3.6, -2.3);
+    \draw[nqarrow] (3.6, -3.1) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {4. SV vào trễ $<300$s: \texttt{REQ\_JOIN\_ROOM (0x14)}} (7.8, -3.1);
+    \draw[nqarrow] (3.6, -3.9) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {5. \texttt{REQ\_EXAM\_READY (0x25)} (hoặc hết 300s)} (7.8, -3.9);
+    \draw[nqarrow] (7.8, -4.6) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {6. Bốc câu \texttt{APPROVED/EXAM} theo cơ cấu} (12.0, -4.6);
+    \draw[nqarrow] (12.0, -5.3) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {7. Trả bộ câu hỏi gốc} (7.8, -5.3);
+    \draw[nqarrow] (7.8, -6.1) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {8. Xáo đề riêng $\rightarrow$ \texttt{NOTIFY\_START\_EXAM (0x17)}} (3.6, -6.1);
+    \draw[nqarrow] (3.6, -6.9) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {9. \texttt{ACK\_EXAM\_RCV (0x18)}} (7.8, -6.9);
+    \node[nqbox, text width=5.0cm, font=\scriptsize] at (7.8, -8.05) {10. Hết 300s chuẩn bị: thí sinh chưa vào\\ bị từ chối và ghi kết quả 0~điểm vắng mặt};
 \end{tikzpicture}%
 }
 \caption{Biểu đồ tuần tự Bắt đầu phòng thi, chuẩn bị 5 phút và phát đề cá nhân}
 \label{fig:seq_exam_start}
 \end{figure}
 
-Thứ ba, Hình~\ref{fig:seq_reconnect} trình bày chi tiết tuần tự làm bài qua \texttt{REQ\_UPDATE\_ANS (0x20)}, đóng băng đồng hồ khi \texttt{select()} phát hiện ngắt socket giữa giờ và khôi phục nguyên trạng bằng \texttt{REQ\_RECONNECT (0x06)} nếu còn trong hạn 300~giây và số lần mất mạng không vượt quá 3.
+Thứ ba, Hình~\ref{fig:seq_reconnect} trình bày chi tiết tuần tự làm bài qua \texttt{REQ\_\allowbreak{}UPDATE\_\allowbreak{}ANS (0x20)}, đóng băng đồng hồ khi \texttt{select()} phát hiện ngắt socket giữa giờ và khôi phục nguyên trạng bằng \texttt{REQ\_\allowbreak{}RECONNECT (0x06)} nếu còn trong hạn 300~giây và số lần mất mạng không vượt quá 3.
 
 \begin{figure}[htbp]
 \centering
@@ -417,22 +326,22 @@ Thứ ba, Hình~\ref{fig:seq_reconnect} trình bày chi tiết tuần tự làm 
         \draw[dashed, color=nqBorder] (\x, -0.5) -- (\x, -9.2);
     }
 
-    \draw[nqarrow] (0, -1.05) -- node[above, font=\scriptsize] {1. \texttt{REQ\_UPDATE\_ANS (0x20)} [câu $k$, đáp án]} (6.0, -1.05);
-    \draw[nqarrow] (6.0, -1.85) -- node[above, font=\scriptsize] {2. \texttt{RES\_UPDATE\_ANS (0x21)} + lưu Cache RAM} (0, -1.85);
-    \draw[nqarrow] (6.0, -2.65) -- node[above, font=\scriptsize] {3. Mỗi 10s: đồng bộ \texttt{exam\_session\_snapshots}} (12.2, -2.65);
+    \draw[nqarrow] (0, -1.05) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {1. \texttt{REQ\_UPDATE\_ANS (0x20)} [câu $k$, đáp án]} (6.0, -1.05);
+    \draw[nqarrow] (6.0, -1.85) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {2. \texttt{RES\_UPDATE\_ANS (0x21)} + lưu Cache RAM} (0, -1.85);
+    \draw[nqarrow] (6.0, -2.65) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {3. Mỗi 10s: đồng bộ \texttt{exam\_session\_snapshots}} (12.2, -2.65);
     \node[nqbox, text width=4.6cm, font=\scriptsize, draw=nqRed, fill=red!5] at (3.0, -3.65) {4. Đứt cáp TCP ($\rightarrow$ \texttt{on\_disconnect})};
-    \draw[nqarrow] (6.0, -4.65) -- node[above, font=\scriptsize] {5. Đóng băng \texttt{paused=true}, tăng \texttt{disconnect\_count}} (12.2, -4.65);
-    \draw[nqarrow] (0, -5.6) -- node[above, font=\scriptsize] {6. Mở socket mới: \texttt{REQ\_RECONNECT (0x06)} [token, room]} (6.0, -5.6);
+    \draw[nqarrow] (6.0, -4.65) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {5. Đóng băng \texttt{paused=true}, tăng \texttt{disconnect\_count}} (12.2, -4.65);
+    \draw[nqarrow] (0, -5.6) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {6. Mở socket mới: \texttt{REQ\_RECONNECT (0x06)} [token, room]} (6.0, -5.6);
     \node[nqbox, text width=6.2cm, font=\scriptsize] at (6.0, -6.65) {7. Kiểm tra $\text{đếm} \le 3$ \& trễ $\le 300$s:\\ hợp lệ $\rightarrow$ mở băng chạy tiếp từ \texttt{remaining\_sec}};
-    \draw[nqarrow] (6.0, -7.8) -- node[above, font=\scriptsize] {8. \texttt{RES\_RECONNECT (0x07)} [đề + đáp án + giây còn lại]} (0, -7.8);
-    \draw[nqarrow, draw=nqRed] (6.0, -8.7) -- node[above, font=\scriptsize] {9. Nếu vượt ngưỡng $\rightarrow$ \texttt{AUTO\_SUBMIT} vào \texttt{exam\_results}} (12.2, -8.7);
+    \draw[nqarrow] (6.0, -7.8) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {8. \texttt{RES\_RECONNECT (0x07)} [đề + đáp án + giây còn lại]} (0, -8.1);
+    \draw[nqarrow, draw=nqRed] (6.0, -8.7) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {9. Nếu vượt ngưỡng $\rightarrow$ \texttt{AUTO\_SUBMIT} vào \texttt{exam\_results}} (12.2, -8.7);
 \end{tikzpicture}%
 }
 \caption{Biểu đồ tuần tự Đổi đáp án, đóng băng khi mất kết nối và phục hồi phiên}
 \label{fig:seq_reconnect}
 \end{figure}
 
-Thứ tư, Hình~\ref{fig:seq_question_review} minh họa luồng quản trị kiểm duyệt hai bước (\texttt{TEACHER} gửi \texttt{REQ\_SUBMIT\_REVIEW 0x54}, \texttt{ADMIN} duyệt/từ chối qua \texttt{REQ\_REVIEW\_QUES 0x51}) cùng thao tác quản trị khóa tài khoản (\texttt{REQ\_ADM\_UPDATE\_USER 0x74}) làm thu hồi tức thì các phiên hoạt động qua \texttt{session\_registry\_revoke\_user()}.
+Thứ tư, Hình~\ref{fig:seq_question_review} minh họa luồng quản trị kiểm duyệt hai bước (\texttt{TEACHER} gửi \texttt{REQ\_\allowbreak{}SUBMIT\_\allowbreak{}REVIEW 0x54}, \texttt{ADMIN} duyệt/từ chối qua \texttt{REQ\_\allowbreak{}REVIEW\_\allowbreak{}QUES 0x51}) cùng thao tác quản trị khóa tài khoản (\texttt{REQ\_\allowbreak{}ADM\_\allowbreak{}UPDATE\_\allowbreak{}USER 0x74}) làm thu hồi tức thì các phiên hoạt động qua \texttt{session\_\allowbreak{}registry\_\allowbreak{}revoke\_\allowbreak{}user()}.
 
 \begin{figure}[htbp]
 \centering
@@ -447,14 +356,14 @@ Thứ tư, Hình~\ref{fig:seq_question_review} minh họa luồng quản trị k
         \draw[dashed, color=nqBorder] (\x, -0.5) -- (\x, -7.2);
     }
 
-    \draw[nqarrow] (0, -1.0) -- node[above, font=\scriptsize] {1. \texttt{REQ\_SUBMIT\_REVIEW (0x54)} [qid]} (7.8, -1.0);
-    \draw[nqarrow] (7.8, -1.6) -- node[above, font=\scriptsize] {2. \texttt{DRAFT} $\rightarrow$ \texttt{UNDER\_REVIEW}} (12.0, -1.6);
-    \draw[nqarrow] (3.7, -2.5) -- node[above, font=\scriptsize] {3. \texttt{REQ\_REVIEW\_QUES (0x51)} [APPROVED / review\_note]} (7.8, -2.5);
-    \draw[nqarrow] (7.8, -3.2) -- node[above, font=\scriptsize] {4. Trigger kiểm tra \texttt{approved\_by} là \texttt{ADMIN}} (12.0, -3.2);
-    \draw[nqarrow] (12.0, -3.9) -- node[above, font=\scriptsize] {5. Hợp lệ (hoặc hoàn trả \texttt{DRAFT} + \texttt{notify\_question})} (7.8, -3.9);
-    \draw[nqarrow] (3.7, -4.9) -- node[above, font=\scriptsize] {6. \texttt{REQ\_ADM\_UPDATE\_USER (0x74)} [khóa/đổi role]} (7.8, -4.9);
-    \draw[nqarrow] (7.8, -5.6) -- node[above, font=\scriptsize] {7. Bảo vệ \texttt{ADMIN} cuối; tăng \texttt{epoch} \& \texttt{COMMIT}} (12.0, -5.6);
-    \draw[nqarrow] (7.8, -6.4) -- node[above, font=\scriptsize] {8. \texttt{session\_registry\_revoke\_user()} + đóng mọi \texttt{fd}} (0, -6.4);
+    \draw[nqarrow] (0, -1.0) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {1. \texttt{REQ\_SUBMIT\_REVIEW (0x54)} [qid]} (7.8, -1.0);
+    \draw[nqarrow] (7.8, -1.6) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {2. \texttt{DRAFT} $\rightarrow$ \texttt{UNDER\_REVIEW}} (12.0, -1.6);
+    \draw[nqarrow] (3.7, -2.5) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {3. \texttt{REQ\_REVIEW\_QUES (0x51)} [APPROVED / review\_note]} (7.8, -2.5);
+    \draw[nqarrow] (7.8, -3.2) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {4. Trigger kiểm tra \texttt{approved\_by} là \texttt{ADMIN}} (12.0, -3.2);
+    \draw[nqarrow] (12.0, -3.9) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {5. Hợp lệ (hoặc hoàn trả \texttt{DRAFT} + \texttt{notify\_question})} (7.8, -3.9);
+    \draw[nqarrow] (3.7, -4.9) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {6. \texttt{REQ\_ADM\_UPDATE\_USER (0x74)} [khóa/đổi role]} (7.8, -4.9);
+    \draw[nqarrow] (7.8, -5.6) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {7. Bảo vệ \texttt{ADMIN} cuối; tăng \texttt{epoch} \& \texttt{COMMIT}} (12.0, -5.6);
+    \draw[nqarrow] (7.8, -6.4) -- node[above, font=\scriptsize,fill=white,inner sep=1.5pt] {8. \texttt{session\_registry\_revoke\_user()} + đóng mọi \texttt{fd}} (0, -6.4);
 \end{tikzpicture}%
 }
 \caption{Biểu đồ tuần tự Kiểm duyệt câu hỏi hai bước và Thu hồi phiên quản trị}
@@ -464,41 +373,57 @@ Thứ tư, Hình~\ref{fig:seq_question_review} minh họa luồng quản trị k
 \subsection{Thiết kế cơ sở dữ liệu}
 \label{subsection:4.2.3}
 
-Mô hình dữ liệu quan hệ trên Supabase PostgreSQL bao gồm chín bảng chuẩn hóa, trong đó hai bảng nghiệp vụ lõi sử dụng kiểu \gls{JSONB} (\texttt{exam\_results} và \texttt{exam\_session\_snapshots}) giúp lưu trọn mảng định danh câu hỏi, ánh xạ hoán vị phương án A--D cá nhân hóa và bảng đáp án đã chọn mà không phải tách hàng trăm bản ghi con rời rạc. Biểu đồ thực thể liên kết (\gls{ERD}) toàn hệ thống được thể hiện ở Hình~\ref{fig:ch4_erd}.
+Mô hình dữ liệu quan hệ trên Supabase PostgreSQL bao gồm chín bảng chuẩn hóa, trong đó hai bảng nghiệp vụ lõi sử dụng kiểu \gls{JSONB} (\texttt{exam\_\allowbreak{}results} và \texttt{exam\_\allowbreak{}session\_\allowbreak{}snapshots}) giúp lưu trọn mảng định danh câu hỏi, ánh xạ hoán vị phương án A--D cá nhân hóa và bảng đáp án đã chọn mà không phải tách hàng trăm bản ghi con rời rạc. Biểu đồ thực thể liên kết (\gls{ERD}) toàn hệ thống được thể hiện ở Hình~\ref{fig:ch4_erd}.
 
-\begin{figure}[htbp]
-\centering
-\resizebox{\textwidth}{!}{%
-\begin{tikzpicture}[node distance=0.7cm]
-    \node[nqbox, text width=3.5cm, fill=blue!6] (users) at (-5.6, 3.1) {\textbf{\texttt{users}}\\ \scriptsize \underline{id (uuid)}, username, salt, password\_hash, role, status, failed\_attempts, must\_change\_pwd};
-    \node[nqbox, text width=3.2cm, fill=cyan!8] (subj) at (0, 2.95) {\textbf{\texttt{subjects}}\\ \scriptsize \underline{code (text)}, name, hidden};
-    \node[nqbox, text width=3.8cm, fill=blue!6] (ques) at (5.6, 3.1) {\textbf{\texttt{questions}}\\ \scriptsize \underline{id}, subject\_code (FK), difficulty (1..3), usage\_type, correct\_opt, status, created\_by, approved\_by};
+\begin{figure}[p]
+    \centering
+    \begin{tikzpicture}[
+        entity/.style={nqbox,minimum width=5.9cm,minimum height=2.2cm,font=\small},
+        account/.style={nqarrow,draw=nqTeal},
+        room/.style={nqarrow,draw=nqAmber}]
+        \node[entity,fill=cyan!8,draw=nqTeal] (users) at (-3.55,0)
+            {\textbf{\texttt{users}}\\PK \texttt{id}\\\texttt{username}, \texttt{role}, \texttt{status}};
+        \node[entity,fill=green!6,draw=nqGreen] (subjects) at (3.55,0)
+            {\textbf{\texttt{subjects}}\\PK \texttt{code}\\\texttt{name}, \texttt{hidden}};
+        \node[entity,minimum width=8cm,minimum height=2.7cm] (questions) at (0,-3.6)
+            {\textbf{\texttt{questions}}\\PK \texttt{id}\\FK \texttt{subject\_code}\\FK \texttt{created\_by}, \texttt{approved\_by}};
+        \node[entity,minimum width=8cm,minimum height=2.7cm,fill=nqAmber!8,draw=nqAmber] (rooms) at (0,-7.0)
+            {\textbf{\texttt{exam\_rooms}}\\PK \texttt{id}\\FK \texttt{subject\_code}\\FK \texttt{created\_by}, \texttt{closed\_by}};
+        \draw[nqarrow,draw=nqGreen] ([yshift=0.75cm]rooms.east) -- (6.9,-6.25) |- (subjects.east);
+        \draw[thick,nqGreen] (questions.east) -- (6.9,-3.6);
+        \fill[nqGreen] (6.9,-3.6) circle (1.6pt);
 
-    \node[nqbox, text width=3.8cm, fill=green!6] (rooms) at (0, 0.25) {\textbf{\texttt{exam\_rooms}}\\ \scriptsize \underline{id}, room\_code, subject\_code (FK), num\_questions, duration\_min, easy/med/hard, status, created\_by, closed\_by};
-    \node[nqbox, text width=3.7cm, fill=green!6] (part) at (-5.6, -2.5) {\textbf{\texttt{room\_participants}}\\ \scriptsize \underline{room\_id (FK), user\_id (FK)}, assigned\_by, join\_status, joined\_at};
-    \node[nqbox, text width=4.0cm, fill=nqAmber!10] (snap) at (0, -2.9) {\textbf{\texttt{exam\_session\_snapshots}}\\ \scriptsize \underline{token (char32)}, user\_id (FK), room\_id (FK), question\_ids, answers, option\_order, remaining\_sec, paused, disconnect\_count};
-    \node[nqbox, text width=3.8cm, fill=green!6] (res) at (5.6, -2.5) {\textbf{\texttt{exam\_results}}\\ \scriptsize \underline{id}, room\_id (FK, NULL), user\_id (FK), mode, score, correct\_count, total\_questions, answers\_detail};
 
-    \node[nqbox, text width=3.5cm, fill=gray!8] (logs) at (-5.6, -5.5) {\textbf{\texttt{activity\_logs}}\\ \scriptsize \underline{id}, ts, ip, username, action, result, detail};
-    \node[nqbox, text width=3.8cm, fill=gray!8] (notif) at (5.6, -5.5) {\textbf{\texttt{notifications}}\\ \scriptsize \underline{id}, recipient (FK), message, created\_at, read\_at};
+        \node[entity,minimum width=8cm] (participants) at (0,-10.2)
+            {\textbf{\texttt{room\_participants}}\\PK, FK \texttt{room\_id}, \texttt{user\_id}\\FK \texttt{assigned\_by}};
+        \node[entity,minimum width=8cm] (results) at (0,-12.9)
+            {\textbf{\texttt{exam\_results}}\\PK \texttt{id}\\FK \texttt{room\_id}, \texttt{user\_id}};
+        \node[entity,minimum width=8cm] (snapshots) at (0,-15.6)
+            {\textbf{\texttt{exam\_session\_snapshots}}\\PK \texttt{token}\\FK \texttt{room\_id}, \texttt{user\_id}};
+        \node[entity] (notifications) at (-3.55,-18.4)
+            {\textbf{\texttt{notifications}}\\PK \texttt{id}\\FK \texttt{recipient}};
+        \node[entity,fill=gray!8] at (3.55,-18.4)
+            {\textbf{\texttt{activity\_logs}}\\PK \texttt{id}\\\texttt{ts}, \texttt{username}, \texttt{action}};
 
-    % Liên kết FK 1-N
-    \draw[nqarrow] (users.north east) to[out=22, in=158] node[above, font=\tiny] {created / approved} (ques.north west);
-    \draw[nqarrow] (subj.east) -- (ques.west);
-    \draw[nqarrow] (subj.south) -- (rooms.north);
-    \draw[nqarrow] (users.south east) -- (rooms.north west);
-    \draw[nqarrow] (rooms.west) -- (part.north east);
-    \draw[nqarrow] (users.south) -- (part.north);
-    \draw[nqarrow] (rooms.south) -- (snap.north);
-    \draw[nqarrow] (users.south east) |- (snap.west);
-    \draw[nqarrow] (rooms.east) -- (res.north west);
-    \draw[nqarrow] (users.south) |- (res.north west);
-    \draw[nqarrow] (users.south east) |- (notif.west);
-    \draw[nqarrow, dashed] (logs.east) -- node[above, font=\tiny] {trigger kick} (notif.west);
-\end{tikzpicture}%
-}
-\caption{Biểu đồ thực thể liên kết (ERD) của 9 bảng cơ sở dữ liệu NetQuiz}
-\label{fig:ch4_erd}
+        % Các bảng cùng tham chiếu một khóa dùng chung đường nối.
+        \draw[account] (notifications.west) -- (-7.45,-18.4) |- (users.west);
+        \draw[room] (snapshots.east) -- (7.45,-15.6) |- ([yshift=-0.75cm]rooms.east);
+        \foreach \table in {questions,rooms,participants,results,snapshots}{
+            \draw[thick,nqTeal] (\table.west) -- (-7.45,0 |- \table.west);
+            \fill[nqTeal] (-7.45,0 |- \table.west) circle (1.6pt);
+        }
+        \foreach \table in {participants,results}{
+            \draw[thick,nqAmber] (\table.east) -- (7.45,0 |- \table.east);
+            \fill[nqAmber] (7.45,0 |- \table.east) circle (1.6pt);
+        }
+        \node[align=center,font=\footnotesize] at (0,-20.25)
+            {PK là khóa chính, FK là khóa ngoại. Mũi tên chỉ bảng được tham chiếu.\\
+             \textcolor{nqTeal}{\texttt{users.id}}\quad
+             \textcolor{nqGreen}{\texttt{subjects.code}}\quad
+             \textcolor{nqAmber}{\texttt{exam\_rooms.id}}};
+    \end{tikzpicture}
+    \caption{Sơ đồ quan hệ giữa chín bảng của NetQuiz trên PostgreSQL}
+    \label{fig:ch4_erd}
 \end{figure}
 
 Chi tiết cấu trúc cột, kiểu dữ liệu, giá trị mặc định và ràng buộc kiểm tra toàn vẹn của toàn bộ chín bảng trên Hình~\ref{fig:ch4_erd} được chuẩn hóa trong ba bảng từ điển dữ liệu dưới đây: Bảng~\ref{tab:ch4_dd_core} mô tả nhóm bảng định danh và ngân hàng câu hỏi, Bảng~\ref{tab:ch4_dd_exam} mô tả nhóm bảng tổ chức phòng thi và kết quả, và Bảng~\ref{tab:ch4_dd_sys} mô tả nhóm bảng phục hồi phiên, nhật ký và thông báo.
@@ -513,14 +438,14 @@ Chi tiết cấu trúc cột, kiểu dữ liệu, giá trị mặc định và r
 Bảng & Tên cột & Kiểu dữ liệu & Ràng buộc \& Mô tả nghiệp vụ \\
 \midrule
 \multirow{9}{2.3cm}{\texttt{users}}
-& id & uuid (PK) & Mặc định \texttt{gen\_random\_uuid()}; khóa chính người dùng. \\
+& id & uuid (PK) & Mặc định \texttt{gen\_\allowbreak{}random\_\allowbreak{}uuid()}; khóa chính người dùng. \\
 & username & text (UNIQUE) & \texttt{NOT NULL}, khớp \texttt{\^{}[A-Za-z0-9\_.-]\{3,32\}\$}. \\
 & salt & text & \texttt{NOT NULL}, chuỗi hex 16~ký tự sinh từ OpenSSL. \\
 & password\_hash & char(64) & \texttt{NOT NULL}, chuỗi băm \gls{SHA256} hex 64~ký tự. \\
 & full\_name & text & \texttt{NOT NULL}, độ dài sau cắt khoảng trắng $> 0$. \\
 & role & text & \texttt{IN ('ADMIN','TEACHER','STUDENT')}. \\
-& status & text & Mặc định \texttt{'ACTIVE'}, thuộc \texttt{ACTIVE/PENDING/LOCKED}. \\
-& failed\_\allowbreak attempts & integer & Mặc định \texttt{0}, \texttt{CHECK (failed\_attempts >= 0)}. \\
+& status & text & Mặc định \texttt{'ACTIVE'}, thuộc \texttt{ACTIVE/\allowbreak{}PENDING/\allowbreak{}LOCKED}. \\
+& failed\_\allowbreak attempts & integer & Mặc định \texttt{0}, \texttt{CHECK (failed\_\allowbreak{}attempts >= 0)}. \\
 & must\_change\_\allowbreak pwd & boolean & Mặc định \texttt{false}; đặt \texttt{true} khi Admin tạo/reset mật khẩu. \\
 & created\_at, last\_login\_at & timestamptz & Thời điểm khởi tạo (\texttt{now()}) và lần đăng nhập gần nhất. \\
 \midrule
@@ -531,11 +456,11 @@ Bảng & Tên cột & Kiểu dữ liệu & Ràng buộc \& Mô tả nghiệp v�
 & subject\_code & text (FK) & Tham chiếu \texttt{subjects(code)}, \texttt{NOT NULL}. \\
 & topic & text & Chủ đề kiến thức của câu hỏi. \\
 & difficulty & smallint & \texttt{CHECK (difficulty BETWEEN 1 AND 3)} (1: Dễ, 2: TB, 3: Khó). \\
-& usage\_type & text & \texttt{CHECK (usage\_type IN ('PRACTICE','EXAM'))}. \\
+& usage\_type & text & \texttt{CHECK (usage\_\allowbreak{}type IN ('PRACTICE','EXAM'))}. \\
 & content, opt\_a..d & text & Nội dung câu hỏi và 4 phương án A, B, C, D. \\
-& correct\_opt & char(1) & \texttt{CHECK (correct\_opt IN ('A','B','C','D'))}. \\
+& correct\_opt & char(1) & \texttt{CHECK (correct\_\allowbreak{}opt IN ('A','B','C','D'))}. \\
 & explanation, review\_note & text (NULL) & Giải thích đáp án (luyện tập) và góp ý khi trả về bản nháp. \\
-& status & text & Mặc định \texttt{'DRAFT'}, thuộc \texttt{DRAFT/UNDER\_REVIEW/APPROVED}. \\
+& status & text & Mặc định \texttt{'DRAFT'}, thuộc \texttt{DRAFT/\allowbreak{}UNDER\_\allowbreak{}REVIEW/\allowbreak{}APPROVED}. \\
 & created\_by, approved\_by, created\_at, approved\_at & uuid (FK), timestamptz & Người tạo/duyệt (\texttt{users.id}); câu \texttt{APPROVED} bắt buộc khác \texttt{NULL} ở người duyệt và thời điểm duyệt. \\
 \bottomrule
 \end{tabularx}
@@ -546,7 +471,7 @@ Bảng & Tên cột & Kiểu dữ liệu & Ràng buộc \& Mô tả nghiệp v�
 \footnotesize
 \caption{Từ điển dữ liệu nhóm phòng thi chính thức, thí sinh tham gia và kết quả}
 \label{tab:ch4_dd_exam}
-\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.0cm} >{\ttfamily\raggedright\arraybackslash}p{3.2cm} >{\ttfamily\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}X}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.3cm} >{\ttfamily\raggedright\arraybackslash}p{3.2cm} >{\ttfamily\raggedright\arraybackslash}p{2.8cm} >{\raggedright\arraybackslash}X}
 \toprule
 Bảng & Tên cột & Kiểu dữ liệu & Ràng buộc \& Mô tả nghiệp vụ \\
 \midrule
@@ -554,18 +479,18 @@ Bảng & Tên cột & Kiểu dữ liệu & Ràng buộc \& Mô tả nghiệp v�
 & id, room\_code & bigserial (PK), text & Định danh phòng và mã phòng duy nhất (\texttt{UNIQUE}). \\
 & name, subject\_code & text, text (FK) & Tên phòng thi và mã môn tham chiếu \texttt{subjects(code)}. \\
 & num\_questions, duration\_min & integer & Tổng số câu hỏi ($>0$) và thời lượng thi (phút, $>0$). \\
-& easy\_count, med\_count, hard\_count & integer & Số câu mỗi mức ($\ge 0$); \texttt{CHECK (easy + med + hard = num\_questions)}. \\
-& status & text & Mặc định \texttt{'WAITING'}; thuộc \texttt{WAITING/\allowbreak RUNNING/\allowbreak FINISHED/\allowbreak CANCELLED}. \\
+& easy\_count, med\_count, hard\_count & integer & Số câu mỗi mức ($\ge 0$); \texttt{CHECK (easy + med + hard = num\_\allowbreak{}questions)}. \\
+& status & text & Mặc định \texttt{'WAITING'}; thuộc \texttt{WAITING/\allowbreak{}\allowbreak RUNNING/\allowbreak{}\allowbreak FINISHED/\allowbreak{}\allowbreak CANCELLED}. \\
 & start\_time, end\_time & timestamptz & Thời điểm chuyển sang \texttt{RUNNING} và lúc phòng đóng hẳn. \\
 & created\_by, closed\_by & uuid (FK) & Chủ phòng tạo và quản trị viên đóng/hủy phòng cưỡng chế. \\
 \midrule
-\multirow{4}{3.0cm}{\texttt{room\_\allowbreak participants}}
-& room\_id, user\_id & bigint, uuid & Khóa chính phức hợp \texttt{(room\_id, user\_id)}, xóa tầng theo phòng. \\
+\multirow{4}{3.0cm}{\texttt{room\_\allowbreak{}\allowbreak participants}}
+& room\_id, user\_id & bigint, uuid & Khóa chính phức hợp \texttt{(room\_\allowbreak{}id, user\_\allowbreak{}id)}, xóa tầng theo phòng. \\
 & assigned\_by, assigned\_at & uuid (FK), timestamptz & Giảng viên chỉ định và mốc thời gian phân công. \\
 & join\_status & text & Mặc định \texttt{'ASSIGNED'}; nhận \texttt{ASSIGNED} hoặc \texttt{JOINED}. \\
 & joined\_at & timestamptz & Thời điểm thí sinh thực sự vào sảnh thi. \\
 \midrule
-\multirow{5}{3.0cm}{\texttt{exam\_results}}
+\multirow{5}{3.0cm}{\texttt{exam\_\allowbreak{}results}}
 & id, room\_id, user\_id & bigserial, bigint, uuid & \texttt{room\_id} bằng \texttt{NULL} khi luyện tập, khác \texttt{NULL} khi thi chính thức. \\
 & mode & text & \texttt{IN ('EXAM','PRACTICE')}; ràng buộc nhất quán với \texttt{room\_id}. \\
 & score & numeric(4,2) & \texttt{CHECK (score BETWEEN 0 AND 10)}. \\
@@ -580,31 +505,31 @@ Bảng & Tên cột & Kiểu dữ liệu & Ràng buộc \& Mô tả nghiệp v�
 \footnotesize
 \caption{Từ điển dữ liệu nhóm ảnh chụp phục hồi phiên, nhật ký và thông báo}
 \label{tab:ch4_dd_sys}
-\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.0cm} >{\ttfamily\raggedright\arraybackslash}p{3.2cm} >{\ttfamily\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}X}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.3cm} >{\ttfamily\raggedright\arraybackslash}p{3.2cm} >{\ttfamily\raggedright\arraybackslash}p{2.8cm} >{\raggedright\arraybackslash}X}
 \toprule
 Bảng & Tên cột & Kiểu dữ liệu & Ràng buộc \& Mô tả nghiệp vụ \\
 \midrule
-\multirow{7}{3.0cm}{\texttt{exam\_session\_\allowbreak snapshots}}
+\multirow{7}{3.0cm}{\texttt{exam\_\allowbreak{}session\_\allowbreak{}\allowbreak snapshots}}
 & token & char(32) (PK) & Khớp \texttt{\^{}[0-9a-f]\{32\}\$}; khóa chính gắn với phiên thi. \\
 & user\_id, room\_id & uuid, bigint (FK) & Liên kết thí sinh và phòng thi đang tạm đóng băng. \\
 & question\_ids & jsonb & Bắt buộc là mảng JSON (\texttt{array}) lưu thứ tự câu cá nhân. \\
-& answers, option\_order & jsonb & Đều là đối tượng JSON (\texttt{object}); \texttt{option\_order} ánh xạ phương án A--D hiển thị về gốc. \\
-& remaining\_sec & integer & \texttt{CHECK (remaining\_sec >= 0)}, giây làm bài còn lại lúc đóng băng. \\
+& answers, option\_order & jsonb & Đều là đối tượng JSON (\texttt{object}); \texttt{option\_\allowbreak{}order} ánh xạ phương án A--D hiển thị về gốc. \\
+& remaining\_sec & integer & \texttt{CHECK (remaining\_\allowbreak{}sec >= 0)}, giây làm bài còn lại lúc đóng băng. \\
 & paused, disconnect\_count & boolean, integer & Cờ đóng băng (mặc định \texttt{true}) và số lần mất mạng ($\ge 0$). \\
 & disconnected\_\allowbreak at, updated\_at & timestamptz & Thời điểm đứt kết nối để tính hạn 300s và mốc cập nhật mới nhất. \\
 \midrule
-\texttt{activity\_logs} & id, ts, ip, username, action, result, detail & bigserial, timestamptz, text & Nhật ký mọi kết nối, xác thực, kiểm duyệt, thao tác phòng và từ chối quyền. \\
+\texttt{activity\_\allowbreak{}logs} & id, ts, ip, username, action, result, detail & bigserial, timestamptz, text & Nhật ký mọi kết nối, xác thực, kiểm duyệt, thao tác phòng và từ chối quyền. \\
 \midrule
 \texttt{notifications} & id, recipient (FK), message, created\_at, read\_at & bigserial, uuid, text, timestamptz & Hộp thông báo đẩy theo sự kiện (duyệt câu, vào phòng, vắng mặt 0đ, ngắt phiên). \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Bên cạnh cấu trúc bảng ở ba bảng trên, tệp \texttt{db/schema.sql} cài đặt năm cơ chế tối ưu và bảo vệ ở cấp độ hệ quản trị cơ sở dữ liệu:
+Bên cạnh cấu trúc bảng ở ba bảng trên, tệp \texttt{db/\allowbreak{}schema.sql} cài đặt năm cơ chế tối ưu và bảo vệ ở cấp độ hệ quản trị cơ sở dữ liệu:
 \begin{enumerate}[leftmargin=2em]
-    \item \textbf{Chỉ mục chuyên biệt hiệu năng cao:} Chỉ mục bán phần \texttt{idx\_q\_pick} trên \texttt{(usage\_type, subject\_code, difficulty) WHERE status = 'APPROVED'} giúp truy vấn bốc đề nhanh tức thì; chỉ mục duy nhất \texttt{uq\_result\_room\_user} trên \texttt{(room\_id, user\_id) WHERE room\_id IS NOT NULL} ngăn chặn hoàn toàn ghi trùng kết quả thi; các chỉ mục \texttt{idx\_rp\_user}, \texttt{idx\_room\_creator}, \texttt{idx\_result\_user\_time}, \texttt{idx\_log\_ts} và \texttt{idx\_notification\_inbox} tối ưu hóa truy vấn lọc lịch sử và nhật ký.
-    \item \textbf{Trigger \texttt{trg\_question\_approver}:} Kích hoạt hàm \texttt{enforce\_question\_approver()} trước mọi lệnh \texttt{INSERT} hoặc \texttt{UPDATE} trên bảng \texttt{questions}, ném ngoại lệ mã SQLSTATE \texttt{23514} nếu bất kỳ thao tác nào đặt trạng thái thành \texttt{APPROVED} mà người được gán ở \texttt{approved\_by} không có vai trò \texttt{ADMIN}.
-    \item \textbf{Hệ thống sáu Trigger thông báo tự động (\texttt{notify\_account}):} Gắn trên các bảng \texttt{activity\_logs}, \texttt{users}, \texttt{questions}, \texttt{room\_participants}, \texttt{exam\_rooms} và \texttt{exam\_results} (\texttt{notify\_kick}, \texttt{notify\_user}, \texttt{notify\_question}, \texttt{notify\_participant}, \texttt{notify\_room}, \texttt{notify\_submission}) để tự động sinh thông báo chi tiết, bao gồm thông báo vắng mặt 0~điểm khi kết quả \texttt{EXAM} được ghi với \texttt{score = 0}, \texttt{time\_taken\_sec = 0} và \texttt{answers\_detail = '\{\}'::jsonb}.
+    \item \textbf{Chỉ mục chuyên biệt hiệu năng cao:} Chỉ mục bán phần \texttt{idx\_\allowbreak{}q\_\allowbreak{}pick} trên \texttt{(usage\_\allowbreak{}type, subject\_\allowbreak{}code, difficulty) WHERE status = 'APPROVED'} giúp truy vấn bốc đề nhanh tức thì; chỉ mục duy nhất \texttt{uq\_\allowbreak{}result\_\allowbreak{}room\_\allowbreak{}user} trên \texttt{(room\_\allowbreak{}id, user\_\allowbreak{}id) WHERE room\_\allowbreak{}id IS NOT NULL} ngăn chặn hoàn toàn ghi trùng kết quả thi; các chỉ mục \texttt{idx\_\allowbreak{}rp\_\allowbreak{}user}, \texttt{idx\_\allowbreak{}room\_\allowbreak{}creator}, \texttt{idx\_\allowbreak{}result\_\allowbreak{}user\_\allowbreak{}time}, \texttt{idx\_\allowbreak{}log\_\allowbreak{}ts} và \texttt{idx\_\allowbreak{}notification\_\allowbreak{}inbox} tối ưu hóa truy vấn lọc lịch sử và nhật ký.
+    \item \textbf{Trigger \texttt{trg\_\allowbreak{}question\_\allowbreak{}approver}:}\newline Kích hoạt hàm \texttt{enforce\_\allowbreak{}question\_\allowbreak{}approver()} trước mọi lệnh \texttt{INSERT} hoặc \texttt{UPDATE} trên bảng \texttt{questions}, ném ngoại lệ mã SQLSTATE \texttt{23514} nếu bất kỳ thao tác nào đặt trạng thái thành \texttt{APPROVED} mà người được gán ở \texttt{approved\_\allowbreak{}by} không có vai trò \texttt{ADMIN}.
+    \item \textbf{Hệ thống sáu Trigger thông báo tự động (\texttt{notify\_\allowbreak{}account}):} Gắn trên các bảng \texttt{activity\_\allowbreak{}logs}, \texttt{users}, \texttt{questions}, \texttt{room\_\allowbreak{}participants}, \texttt{exam\_rooms} và \texttt{exam\_\allowbreak{}results} (\texttt{notify\_\allowbreak{}kick}, \texttt{notify\_\allowbreak{}user}, \texttt{notify\_\allowbreak{}question}, \texttt{notify\_\allowbreak{}participant}, \texttt{notify\_\allowbreak{}room}, \texttt{notify\_\allowbreak{}submission}) để tự động sinh thông báo chi tiết, bao gồm thông báo vắng mặt 0~điểm khi kết quả \texttt{EXAM} được ghi với \texttt{score = 0}, \texttt{time\_\allowbreak{}taken\_\allowbreak{}sec = 0} và \texttt{answers\_detail = '\{\}'::jsonb}.
     \item \textbf{Kiểm soát truy cập cấp hàng (\gls{RLS}) và thu hồi quyền công khai:} Kích hoạt \texttt{ENABLE ROW LEVEL SECURITY} trên cả chín bảng và thực thi lệnh \texttt{REVOKE ALL ... FROM anon, authenticated} (cũng như từ \texttt{PUBLIC} trên bảng \texttt{notifications}), vô hiệu hóa mọi truy cập trực tiếp qua API công khai của Supabase.
 \end{enumerate}
 
@@ -636,13 +561,13 @@ Kiểm thử \& Giả lập & Python 3, \texttt{psql}, \texttt{Xvfb} & Tiêu chu
 \subsection{Kết quả đạt được và thống kê mã nguồn}
 \label{subsection:4.3.2}
 
-Sản phẩm hoàn thiện của đồ án bao gồm mã nguồn sạch biên dịch không cảnh báo dưới cờ \texttt{-Werror}, hai tệp thực thi chính phục vụ triển khai mạng \gls{LAN} (\texttt{bin/exam\_server} và \texttt{bin/exam\_client}), hai tệp thực thi kiểm thử C (\texttt{build/test\_core} và \texttt{build/test\_exam\_gtk}), bộ lược đồ cùng script di trú cơ sở dữ liệu và tập kịch bản kiểm thử tự động. Quy mô đo đạc thực tế trên từng thư mục mã nguồn và các tệp nhị phân sau khi biên dịch được thống kê chi tiết tại Bảng~\ref{tab:ch4_sloc}.
+Sản phẩm hoàn thiện của đồ án bao gồm mã nguồn sạch biên dịch không cảnh báo dưới cờ \texttt{-Werror}, hai tệp thực thi chính phục vụ triển khai mạng \gls{LAN} (\texttt{bin/\allowbreak{}exam\_\allowbreak{}server} và \texttt{bin/\allowbreak{}exam\_\allowbreak{}client}), hai tệp thực thi kiểm thử C (\texttt{build/\allowbreak{}test\_\allowbreak{}core} và \texttt{build/\allowbreak{}test\_\allowbreak{}exam\_\allowbreak{}gtk}), bộ lược đồ cùng script di trú cơ sở dữ liệu và tập kịch bản kiểm thử tự động. Quy mô đo đạc thực tế trên từng thư mục mã nguồn và các tệp nhị phân sau khi biên dịch được thống kê chi tiết tại Bảng~\ref{tab:ch4_sloc}.
 
 \begin{table}[htbp]
 \centering
 \caption{Thống kê số lượng tệp, dòng mã nguồn và dung lượng sản phẩm đóng gói}
 \label{tab:ch4_sloc}
-\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.3cm} >{\centering\arraybackslash}p{2.2cm} >{\centering\arraybackslash}p{2.5cm} >{\raggedleft\arraybackslash}X}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.3cm} >{\centering\arraybackslash}p{2.2cm} >{\centering\arraybackslash}p{2.5cm} >{\raggedleft\arraybackslash}X}
 \toprule
 \textbf{Thành phần mã nguồn / Đóng gói} & \textbf{Số tệp} & \textbf{Tổng dòng} & \textbf{Dung lượng (Byte)} \\
 \midrule
@@ -655,10 +580,10 @@ Thư mục \texttt{scripts/} (Cài đặt, Doctor, Run) & 5 & 81 & 2.494 \\
 \midrule
 \textbf{Tổng cộng toàn bộ mã nguồn} & \textbf{80} & \textbf{15.200} & \textbf{781.212} \\
 \midrule
-Sản phẩm nhị phân \texttt{bin/exam\_server} & 1 & --- & 516.920 \\
-Sản phẩm nhị phân \texttt{bin/exam\_client} & 1 & --- & 909.792 \\
-Tệp kiểm thử \texttt{build/test\_core} & 1 & --- & 123.640 \\
-Tệp kiểm thử \texttt{build/test\_exam\_gtk} & 1 & --- & 765.016 \\
+Sản phẩm nhị phân \texttt{bin/\allowbreak{}exam\_\allowbreak{}server} & 1 & --- & 516.920 \\
+Sản phẩm nhị phân \texttt{bin/\allowbreak{}exam\_\allowbreak{}client} & 1 & --- & 909.792 \\
+Tệp kiểm thử \texttt{build/\allowbreak{}test\_\allowbreak{}core} & 1 & --- & 123.640 \\
+Tệp kiểm thử \texttt{build/\allowbreak{}test\_\allowbreak{}exam\_\allowbreak{}gtk} & 1 & --- & 765.016 \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -666,9 +591,9 @@ Tệp kiểm thử \texttt{build/test\_exam\_gtk} & 1 & --- & 765.016 \\
 \subsection{Cài đặt các mô-đun cốt lõi và minh họa chức năng}
 \label{subsection:4.3.3}
 
-Để chứng minh cách các thiết kế ở Mục~\ref{section:4.2} được chuyển hóa thành mã nguồn an toàn, phần này trình bày các cài đặt trọng tâm của ba phân hệ cốt lõi: đóng khung nhị phân và kiểm lỗi RFC~1071 trong \texttt{common/protocol.c}, bộ phát hiện quyền duyệt đề ở tầng cơ sở dữ liệu trong \texttt{db/schema.sql} và cơ chế kết nối hàm gọi lại của máy chủ mạng \texttt{server/network\_engine.h}.
+Để chứng minh cách các thiết kế ở Mục~\ref{section:4.2} được chuyển hóa thành mã nguồn an toàn, phần này trình bày các cài đặt trọng tâm của ba phân hệ cốt lõi: đóng khung nhị phân và kiểm lỗi RFC~1071 trong \texttt{common/\allowbreak{}protocol.c}, bộ phát hiện quyền duyệt đề ở tầng cơ sở dữ liệu trong \texttt{db/\allowbreak{}schema.sql} và cơ chế kết nối hàm gọi lại của máy chủ mạng \texttt{server/\allowbreak{}network\_\allowbreak{}engine.h}.
 
-Đầu tiên, đoạn mã~\ref{lst:protocol_checksum} trích xuất từ tệp \texttt{common/protocol.c} thể hiện cách tính tổng bù một RFC~1071 và đóng gói tường minh từng byte theo thứ tự Big-Endian vào mảng bộ đệm 16~byte mà không dựa vào bố trí bộ nhớ của trình biên dịch. Khi tải trọng rỗng ($size = 0$), biến \texttt{sum} giữ giá trị 0 nên phép đảo bit trả về đúng hằng số \texttt{0xFFFF}, đồng nhất với điều kiện kiểm tra khung rỗng của bộ phân tích trạng thái.
+Đầu tiên, đoạn mã~\ref{lst:protocol_checksum} trích xuất từ tệp \texttt{common/\allowbreak{}protocol.c} thể hiện cách tính tổng bù một RFC~1071 và đóng gói tường minh từng byte theo thứ tự Big-Endian vào mảng bộ đệm 16~byte mà không dựa vào bố trí bộ nhớ của trình biên dịch. Khi tải trọng rỗng ($size = 0$), biến \texttt{sum} giữ giá trị 0 nên phép đảo bit trả về đúng hằng số \texttt{0xFFFF}, đồng nhất với điều kiện kiểm tra khung rỗng của bộ phân tích trạng thái.
 
 \begin{lstlisting}[language=C, caption={Cài đặt tính tổng bù một RFC~1071 và đóng gói khung 16~byte trong common/protocol.c}, label={lst:protocol_checksum}]
 uint16_t protocol_checksum(const void *data, size_t size) {
@@ -698,9 +623,9 @@ int protocol_encode(uint8_t *out, size_t capacity, uint8_t opcode, uint32_t seq,
 }
 \end{lstlisting}
 
-Tiếp theo, để giải quyết triệt để hiện tượng phân mảnh và dính gói trên socket không chặn phía máy chủ, tệp tiêu đề \texttt{server/protocol\_parser.h} tổ chức máy trạng thái hai pha gồm \texttt{PARSER\_STATE\_HEADER} và \texttt{PARSER\_STATE\_PAYLOAD} riêng cho mỗi kết nối. Từng byte đọc về được tích lũy vào vùng đệm tĩnh kích thước \texttt{MAX\_FRAME\_SIZE} (\texttt{65552~byte}); ngay khi gom đủ 16~byte đầu tiên, hàm \texttt{protocol\_decode\_header()} kiểm tra ngay cặp byte nhận diện \texttt{'TE'}, phiên bản \texttt{0x01}, hai byte dự phòng \texttt{reserved = 0} và ngưỡng kích thước tải trọng trước khi cho phép chuyển sang đọc phần thân gói. Cách làm này cắt đứt hoàn toàn khả năng tấn công làm cạn kiệt bộ nhớ bằng cách khai báo giả độ dài tải trọng lớn.
+Tiếp theo, để giải quyết triệt để hiện tượng phân mảnh và dính gói trên socket không chặn phía máy chủ, tệp tiêu đề \texttt{server/\allowbreak{}protocol\_\allowbreak{}parser.h} tổ chức máy trạng thái hai pha gồm \texttt{PARSER\_\allowbreak{}STATE\_\allowbreak{}HEADER} và \texttt{PARSER\_\allowbreak{}STATE\_\allowbreak{}PAYLOAD} riêng cho mỗi kết nối. Từng byte đọc về được tích lũy vào vùng đệm tĩnh kích thước \texttt{MAX\_\allowbreak{}FRAME\_\allowbreak{}SIZE} (\texttt{65552~byte}); ngay khi gom đủ 16~byte đầu tiên, hàm \texttt{protocol\_\allowbreak{}decode\_\allowbreak{}header()} kiểm tra ngay cặp byte nhận diện \texttt{'TE'}, phiên bản \texttt{0x01}, hai byte dự phòng \texttt{reserved = 0} và ngưỡng kích thước tải trọng trước khi cho phép chuyển sang đọc phần thân gói. Cách làm này cắt đứt hoàn toàn khả năng tấn công làm cạn kiệt bộ nhớ bằng cách khai báo giả độ dài tải trọng lớn.
 
-Ở tầng nghiệp vụ máy chủ, toàn bộ sự kiện mạng, sự kiện cơ sở dữ liệu và nhịp đếm 1~giây được trừu tượng hóa qua cấu trúc \texttt{NetworkCallbacks} (Đoạn mã~\ref{lst:network_callbacks} trong \texttt{server/network\_engine.h}). Thiết kế dựa trên con trỏ hàm này giúp tầng \texttt{network\_engine} hoàn toàn độc lập với luật thi cử: một kịch bản kiểm thử đơn giản chỉ cần cung cấp hàm đáp trả \texttt{PING/PONG}, trong khi ứng dụng chính \texttt{server/main.c} gắn đầy đủ bảng \gls{RBAC} hai lớp, bộ đếm đóng băng phòng thi và trình xử lý \texttt{DbResult}.
+Ở tầng nghiệp vụ máy chủ, toàn bộ sự kiện mạng, sự kiện cơ sở dữ liệu và nhịp đếm 1~giây được trừu tượng hóa qua cấu trúc \texttt{NetworkCallbacks} (Đoạn mã~\ref{lst:network_callbacks} trong \texttt{server/\allowbreak{}network\_\allowbreak{}engine.h}). Thiết kế dựa trên con trỏ hàm này giúp tầng \texttt{network\_\allowbreak{}engine} hoàn toàn độc lập với luật thi cử: một kịch bản kiểm thử đơn giản chỉ cần cung cấp hàm đáp trả \texttt{PING/PONG}, trong khi ứng dụng chính \texttt{server/\allowbreak{}main.c} gắn đầy đủ bảng \gls{RBAC} hai lớp, bộ đếm đóng băng phòng thi và trình xử lý \texttt{DbResult}.
 
 \begin{lstlisting}[language=C, caption={Giao diện callback tách tầng I/O khỏi nghiệp vụ trong server/network\_engine.h}, label={lst:network_callbacks}]
 typedef struct {
@@ -715,7 +640,7 @@ typedef struct {
 } NetworkCallbacks;
 \end{lstlisting}
 
-Tại tầng lưu trữ cơ sở dữ liệu, Đoạn mã~\ref{lst:db_trigger} từ \texttt{db/schema.sql} cài đặt hàm trigger PL/pgSQL cưỡng chế nguyên tắc kiểm duyệt độc lập: dù tầng ứng dụng gặp sự cố logic, PostgreSQL vẫn từ chối mọi thao tác đặt câu hỏi thành \texttt{APPROVED} nếu tài khoản duyệt không mang vai trò \texttt{ADMIN}.
+Tại tầng lưu trữ cơ sở dữ liệu, Đoạn mã~\ref{lst:db_trigger} từ \texttt{db/\allowbreak{}schema.sql} cài đặt hàm trigger PL/pgSQL cưỡng chế nguyên tắc kiểm duyệt độc lập: dù tầng ứng dụng gặp sự cố logic, PostgreSQL vẫn từ chối mọi thao tác đặt câu hỏi thành \texttt{APPROVED} nếu tài khoản duyệt không mang vai trò \texttt{ADMIN}.
 
 \begin{lstlisting}[language=SQL, caption={Hàm Trigger PL/pgSQL cưỡng chế quyền ADMIN duyệt câu hỏi trong db/schema.sql}, label={lst:db_trigger}]
 CREATE FUNCTION public.enforce_question_approver() RETURNS trigger AS $$
@@ -732,14 +657,14 @@ CREATE TRIGGER trg_question_approver BEFORE INSERT OR UPDATE ON public.questions
     FOR EACH ROW EXECUTE FUNCTION public.enforce_question_approver();
 \end{lstlisting}
 
-Về phía các chức năng giao diện máy trạm, màn hình đăng nhập (\texttt{client/ui\_login.c}) tích hợp đầy đủ phép thử kết nối trước khi gửi thông tin nhạy cảm; sảnh giảng viên (\texttt{ui\_teacher.c}) phân tách danh sách phòng tự tạo với trình chọn thí sinh \texttt{ACTIVE}; màn hình thi (\texttt{ui\_exam.c} phối hợp \texttt{exam\_network.c}) hiển thị thông báo tạm hoãn và khôi phục tức thì qua \texttt{EXAM\_PAUSED} / \texttt{EXAM\_READY} khi đường truyền được nối lại; và mô-đun \texttt{ui\_charts.c} dùng trực tiếp các hàm véc-tơ Cairo (\texttt{cairo\_move\_to}, \texttt{cairo\_line\_to}, \texttt{cairo\_rectangle}) để dựng lưới tọa độ, đường tiến độ điểm cá nhân cho sinh viên và biểu đồ cột năm mức điểm cho giảng viên.
+Về phía các chức năng giao diện máy trạm, màn hình đăng nhập (\texttt{client/\allowbreak{}ui\_\allowbreak{}login.c}) tích hợp đầy đủ phép thử kết nối trước khi gửi thông tin nhạy cảm; sảnh giảng viên (\texttt{ui\_\allowbreak{}teacher.c}) phân tách danh sách phòng tự tạo với trình chọn thí sinh \texttt{ACTIVE}; màn hình thi (\texttt{ui\_exam.c} phối hợp \texttt{exam\_\allowbreak{}network.c}) hiển thị thông báo tạm hoãn và khôi phục tức thì qua \texttt{EXAM\_\allowbreak{}PAUSED} / \texttt{EXAM\_READY} khi đường truyền được nối lại; và mô-đun \texttt{ui\_\allowbreak{}charts.c} dùng trực tiếp các hàm véc-tơ Cairo (\texttt{cairo\_\allowbreak{}move\_\allowbreak{}to}, \texttt{cairo\_\allowbreak{}line\_\allowbreak{}to}, \texttt{cairo\_\allowbreak{}rectangle}) để dựng lưới tọa độ, đường tiến độ điểm cá nhân cho sinh viên và biểu đồ cột năm mức điểm cho giảng viên.
 
 \section{Kiểm thử}
 \label{section:4.4}
 
 Nhằm đánh giá toàn diện tính đúng đắn từ mức đơn vị thuật toán đến tích hợp đầu--cuối qua mạng \gls{TCP} và giao diện \gls{GTK}, nhóm áp dụng chiến lược kiểm thử năm tầng kết hợp cả kỹ thuật \textbf{hộp trắng} (\textit{white-box testing} kiểm tra từng nhánh máy trạng thái, giao dịch và bộ đếm) lẫn kỹ thuật \textbf{hộp đen} (\textit{black-box testing} giả lập khung gói tin lỗi, client chậm, đứt kết nối và thao tác trên cửa sổ ảo \texttt{Xvfb}).
 
-Năm bộ kiểm thử tự động được tổ chức trong thư mục \texttt{tests/} và cấu hình qua \texttt{Makefile} bao gồm: (1) kiểm thử đơn vị C \texttt{tests/test\_core.c}; (2) kiểm thử ràng buộc và kích hoạt PostgreSQL \texttt{tests/test\_schema.sql}; (3) kiểm thử mạng \gls{TCP} phân mảnh/dính gói/cô lập lỗi DB \texttt{tests/test\_network.py}; (4) bộ kiểm thử tích hợp DB thực tế gồm \texttt{tests/test\_auth\_db.py}, \texttt{tests/test\_exam\_db.py} và \texttt{tests/test\_dashboard\_db.py}; và (5) kiểm thử giao diện \gls{GTK} đầu--cuối dưới \texttt{Xvfb} thông qua \texttt{tests/test\_gui.py} và \texttt{build/test\_exam\_gtk}.
+Năm bộ kiểm thử tự động được tổ chức trong thư mục \texttt{tests/} và cấu hình qua \texttt{Makefile} bao gồm: (1) kiểm thử đơn vị C \texttt{tests/\allowbreak{}test\_\allowbreak{}core.c}; (2) kiểm thử ràng buộc và kích hoạt PostgreSQL \texttt{tests/\allowbreak{}test\_\allowbreak{}schema.sql}; (3) kiểm thử mạng \gls{TCP} phân mảnh/dính gói/cô lập lỗi DB \texttt{tests/\allowbreak{}test\_\allowbreak{}network.py}; (4) bộ kiểm thử tích hợp DB thực tế gồm \texttt{tests/\allowbreak{}test\_\allowbreak{}auth\_\allowbreak{}db.py}, \texttt{tests/\allowbreak{}test\_\allowbreak{}exam\_\allowbreak{}db.py} và \texttt{tests/\allowbreak{}test\_\allowbreak{}dashboard\_\allowbreak{}db.py}; và (5) kiểm thử giao diện \gls{GTK} đầu--cuối dưới \texttt{Xvfb} thông qua \texttt{tests/\allowbreak{}test\_\allowbreak{}gui.py} và \texttt{build/\allowbreak{}test\_\allowbreak{}exam\_\allowbreak{}gtk}.
 
 Bảng~\ref{tab:ch4_test_cases} trình bày thiết kế chi tiết 12~trường hợp kiểm thử tiêu biểu đại diện cho các phân hệ giao thức, xác thực, phòng thi, kiểm duyệt và phục hồi mất kết nối.
 
@@ -759,11 +684,11 @@ TC04 & Khung sai \& Chèn nhiễu & Sai \texttt{Magic}, \texttt{Version=0x02}, \
 TC05 & Cô lập client chậm \& DB lỗi & Kết nối 1 socket gửi đúng 1 byte \texttt{'T'} rồi im lặng; 30 client gửi \texttt{PING}; trỏ DB vào cổng đóng & 30 client nhận \texttt{PONG} bình thường; các truy vấn DB trả \texttt{DB\_ERROR} mà TCP vẫn sống. \\
 TC06 & Ngắt kết nối giữa chừng khi đang chờ DB & 20 socket gửi truy vấn rồi đóng ngay trước khi DB worker trả lời & Kiểm tra \texttt{(fd, gen)} loại bỏ kết quả cũ, bảng 256~phiên không rò rỉ. \\
 TC07 & Bảo vệ \texttt{ADMIN} cuối cùng & Hệ thống chỉ có 1 \texttt{ADMIN} \texttt{ACTIVE}; nhập sai mật khẩu $> 5$ lần & Hệ thống từ chối khóa hoặc hạ quyền \texttt{ADMIN} cuối cùng. \\
-TC08 & Trigger duyệt đề DB & Chèn hoặc cập nhật câu hỏi thành \texttt{APPROVED} bởi \texttt{TEACHER} & PostgreSQL ném \texttt{check\_violation (23514)}, từ chối nâng trạng thái. \\
+TC08 & Trigger duyệt đề DB & Chèn hoặc cập nhật câu hỏi thành \texttt{APPROVED} bởi \texttt{TEACHER} & PostgreSQL ném \texttt{check\_\allowbreak{}violation (23514)}, từ chối nâng trạng thái. \\
 TC09 & Tách \texttt{PRACTICE} và \texttt{EXAM} & Luyện tập vs phòng thi tạo với câu hỏi lệch loại hoặc chèn câu sai cơ cấu & Phòng sai cơ cấu tổng bị từ chối; luyện tập chỉ thấy câu \texttt{PRACTICE}. \\
-TC10 & Đóng băng \& Phục hồi mất kết nối (\texttt{UC05}) & Làm bài 3 câu, ngắt socket đóng băng \texttt{remaining\_sec}, gửi \texttt{REQ\_RECONNECT} trong 300s & Khôi phục nguyên đề, đáp án cũ, đồng hồ tiếp tục từ thời điểm đóng băng; quá 3 lần tự nộp. \\
+TC10 & Đóng băng \& Phục hồi mất kết nối (\texttt{UC05}) & Làm bài 3 câu, ngắt socket đóng băng \texttt{remaining\_\allowbreak{}sec}, gửi \texttt{REQ\_\allowbreak{}RECONNECT} trong 300s & Khôi phục nguyên đề, đáp án cũ, đồng hồ tiếp tục từ thời điểm đóng băng; quá 3 lần tự nộp. \\
 TC11 & Chống ghi trùng \& Vắng mặt & Nộp trùng bài thi \texttt{EXAM}; thí sinh không vào phòng hết hạn chuẩn bị 300s & Lần nộp lặp trả điểm cũ; người vắng nhận 0~điểm và thông báo; phòng hoàn tất \texttt{FINISHED}. \\
-TC12 & Phân quyền bảng điều khiển & Gửi trái quyền opcode (\texttt{0x70}, \texttt{0x51}, \texttt{0x20} khi chưa vào phòng) & Server trả \texttt{0xFF PERMISSION\_DENIED}, ghi log \texttt{DENIED} vào ba tầng. \\
+TC12 & Phân quyền bảng điều khiển & Gửi trái quyền opcode (\texttt{0x70}, \texttt{0x51}, \texttt{0x20} khi chưa vào phòng) & Server trả \texttt{0xFF PERMISSION\_\allowbreak{}DENIED}, ghi log \texttt{DENIED} vào ba tầng. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -779,56 +704,46 @@ Kết quả thực thi các bộ kiểm thử tự động trong đợt nghiệm
 \toprule
 \textbf{Bộ kiểm thử / Lệnh chạy} & \textbf{Trạng thái} & \textbf{Phạm vi kiểm chứng \& Ghi chú kỹ thuật quan trọng} \\
 \midrule
-\texttt{make -j4 test} (\texttt{test\_core}, \texttt{test\_network.py}, \texttt{test\_gui.py}, \texttt{test\_exam\_gtk}) & Đạt toàn bộ & Xác nhận khung 16B, RFC 1071, SHA-256, 30 client đồng thời, khung lỗi, 100 gói dính nhau, cô lập lỗi DB và smoke GTK trên Xvfb. \\
+\texttt{make -j4 test} (\texttt{test\_core}, \texttt{test\_\allowbreak{}network.py}, \texttt{test\_\allowbreak{}gui.py}, \texttt{test\_\allowbreak{}exam\_\allowbreak{}gtk}) & Đạt toàn bộ & Xác nhận khung 16B, RFC 1071, SHA-256, 30 client đồng thời, khung lỗi, 100 gói dính nhau, cô lập lỗi DB và smoke GTK trên Xvfb. \\
 \midrule
-\texttt{psql -f tests/\allowbreak test\_schema.sql} & Đạt toàn bộ & Kiểm chứng trigger chỉ ADMIN duyệt, \texttt{usage\_type}, \texttt{ASSIGNED/JOINED}, snapshot đóng băng, chống trùng kết quả và RLS trên 8~bảng cốt lõi. \\
+\texttt{psql -f tests/\allowbreak{}\allowbreak test\_\allowbreak{}schema.sql} & Đạt toàn bộ & Kiểm chứng trigger chỉ ADMIN duyệt, \texttt{usage\_type}, \texttt{ASSIGNED/\allowbreak{}JOINED}, snapshot đóng băng, chống trùng kết quả và RLS trên 8~bảng cốt lõi. \\
 \midrule
 \texttt{make test-dashboard-db} & Đạt toàn bộ & Xác thực luồng quản lý môn học, câu hỏi 2 bước, nhật ký và bảng điều khiển trên PostgreSQL thật. \\
 \midrule
-\texttt{python3 tests/\allowbreak test\_exam\_db.py} & Đạt toàn bộ & Kiểm chứng đề 3 câu chấm $1/3 = 3{,}33$~điểm, nộp lặp chống trùng, đóng băng/nối lại, vắng mặt 0đ và ADMIN đóng/hủy phòng. \\
+\texttt{python3 tests/\allowbreak{}\allowbreak test\_\allowbreak{}exam\_\allowbreak{}db.py} & Đạt toàn bộ & Kiểm chứng đề 3 câu chấm $1/3 = 3{,}33$~điểm, nộp lặp chống trùng, đóng băng/nối lại, vắng mặt 0đ và ADMIN đóng/hủy phòng. \\
 \midrule
-\texttt{python3 tests/\allowbreak test\_auth\_db.py} & 1 lần Đạt; 2 lần gặp \texttt{SERVER\_\allowbreak BUSY} & Sau 280~vòng ngắt kết nối dồn dập trước đó, lượt đăng nhập tại \texttt{seq=300} gặp \texttt{0xFF SERVER\_BUSY} do bảng 256~ô chưa kịp giải phóng hết giữa luồng mạng và dọn slot. \\
+\texttt{python3 tests/\allowbreak{}\allowbreak test\_\allowbreak{}auth\_\allowbreak{}db.py} & 1 lần Đạt; 2 lần gặp \texttt{SERVER\_\allowbreak{}\allowbreak BUSY} & Sau 280~vòng ngắt kết nối dồn dập trước đó, lượt đăng nhập tại \texttt{seq=300} gặp \texttt{0xFF SERVER\_\allowbreak{}BUSY} do bảng 256~ô chưa kịp giải phóng hết giữa luồng mạng và dọn slot. \\
 \midrule
 \texttt{make test-exam-db} (có cờ \texttt{--gtk}) & Thi chính thức Đạt; Luyện tập Dừng & Hai cửa sổ GTK hoàn tất luồng thi chính thức, nhưng dừng ở kịch bản chuyển sang luyện tập với thông báo \texttt{PRACTICE FAIL} (\textit{Missing widget: exam-submit}). \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Việc phân tích trung thực hai điểm bất thường cuối Bảng~\ref{tab:ch4_test_results} giúp nhóm nhận diện rõ giới hạn cần khắc phục: lỗi \texttt{SERVER\_BUSY} khi dồn 280 kết nối ngắt liên tiếp trong thời gian tính bằng mili-giây bắt nguồn từ việc vòng lặp kiểm tra dọn ô kết nối rỗng chưa giải phóng tức thời các kết nối vừa rớt khi đang chờ hàng đợi, còn lỗi widget luyện tập trên kịch bản tự động cho thấy bộ chọn widget giả lập của kiểm thử GTK chưa khớp với tên nút nộp mới trong giao diện \texttt{ui\_exam.c} sau khi hợp nhất bộ khởi chạy luyện tập.
+Việc phân tích trung thực hai điểm bất thường cuối Bảng~\ref{tab:ch4_test_results} giúp nhóm nhận diện rõ giới hạn cần khắc phục: lỗi \texttt{SERVER\_\allowbreak{}BUSY} khi dồn 280 kết nối ngắt liên tiếp trong thời gian tính bằng mili-giây bắt nguồn từ việc vòng lặp kiểm tra dọn ô kết nối rỗng chưa giải phóng tức thời các kết nối vừa rớt khi đang chờ hàng đợi, còn lỗi widget luyện tập trên kịch bản tự động cho thấy bộ chọn widget giả lập của kiểm thử GTK chưa khớp với tên nút nộp mới trong giao diện \texttt{ui\_exam.c} sau khi hợp nhất bộ khởi chạy luyện tập.
 
 \section{Triển khai}
 \label{section:4.5}
 
-Trong thực tế triển khai tại phòng máy thực hành trường đại học, hệ thống NetQuiz vận hành theo mô hình mạng cục bộ tập trung như Hình~\ref{fig:ch4_deploy_lan}. Chỉ duy nhất máy chủ \texttt{exam\_server} cần kết nối ra Internet để giao tiếp với cụm cơ sở dữ liệu đám mây Supabase PostgreSQL trên kênh mã hóa \gls{TLS}; toàn bộ các máy trạm của Giảng viên, Quản trị viên và Thí sinh chỉ cần giao tiếp trong nội bộ mạng \gls{LAN} tới máy chủ qua cổng \gls{TCP} mặc định 8888 và hoàn toàn có thể bị chặn truy cập Internet để phòng ngừa gian lận thi cử.
+Trong thực tế triển khai tại phòng máy thực hành trường đại học, hệ thống NetQuiz vận hành theo mô hình mạng cục bộ tập trung như Hình~\ref{fig:ch4_deploy_lan}. Chỉ duy nhất máy chủ \texttt{exam\_\allowbreak{}server} cần kết nối ra Internet để giao tiếp với cụm cơ sở dữ liệu đám mây Supabase PostgreSQL trên kênh mã hóa \gls{TLS}; toàn bộ các máy trạm của Giảng viên, Quản trị viên và Thí sinh chỉ cần giao tiếp trong nội bộ mạng \gls{LAN} tới máy chủ qua cổng \gls{TCP} mặc định 8888 và hoàn toàn có thể bị chặn truy cập Internet để phòng ngừa gian lận thi cử.
 
 \begin{figure}[htbp]
 \centering
 \resizebox{\textwidth}{!}{%
-\begin{tikzpicture}[node distance=0.8cm]
-    % Máy trạm trong LAN
-    \draw[rounded corners=6pt, dashed, thick, draw=nqNavy, fill=blue!2] (-7.6, -2.9) rectangle (-2.1, 2.9);
-    \node[font=\bfseries\scriptsize, text=nqNavy] at (-4.85, 2.5) {Phòng máy mạng LAN};
-    \node[nqbox, text width=4.4cm] (c1) at (-4.85, 1.4) {Máy trạm Thí sinh 1..N\\(\texttt{exam\_client IP\_LAN 8888})};
-    \node[nqbox, text width=4.4cm] (c2) at (-4.85, -0.15) {Máy trạm Giảng viên\\(Tạo phòng, coi thi, phổ điểm)};
-    \node[nqbox, text width=4.4cm] (c3) at (-4.85, -1.7) {Máy trạm Quản trị viên\\(Duyệt câu, log, tài khoản)};
-
-    % Máy chủ NetQuiz
-    \draw[rounded corners=6pt, thick, draw=nqTeal, fill=cyan!4] (-1.2, -2.9) rectangle (3.8, 2.9);
-    \node[font=\bfseries\scriptsize, text=nqTeal] at (1.3, 2.5) {Máy chủ phòng thi};
-    \node[nqbox, text width=4.2cm] (srv) at (1.3, 1.0) {\textbf{\texttt{exam\_server}}\\ \scriptsize \texttt{SERVER\_HOST=0.0.0.0:8888}\\ \scriptsize Cấu hình bảo mật trong \texttt{.env} (\texttt{600})};
-    \node[nqbox, text width=4.2cm, fill=white] (logf) at (1.3, -1.4) {\textbf{Nhật ký cục bộ}\\ \scriptsize Terminal + \texttt{logs/server\_activity.log}};
-
-    % Supabase Cloud
-    \draw[rounded corners=6pt, thick, draw=nqGreen, fill=green!4] (6.1, -2.3) rectangle (10.1, 2.3);
-    \node[font=\bfseries\scriptsize, text=nqGreen] at (8.1, 1.9) {Supabase Cloud};
-    \node[nqdb, minimum width=2.9cm] (supa) at (8.1, -0.25) {PostgreSQL 14\\(9 bảng + Trigger\\+ RLS)};
-
-    \draw[<->, thick, color=nqNavy] (c1.east) -- (srv.west |- c1.east);
-    \draw[<->, thick, color=nqNavy] (c2.east) -- (srv.west |- c2.east);
-    \draw[<->, thick, color=nqNavy] (c3.east) -- (srv.west |- c3.east);
-    \draw[nqarrow] (srv.south) -- (logf.north);
-    \draw[<->, thick, color=nqGreen] (3.8, 0.2) -- node[above, font=\scriptsize, align=center] {\texttt{libpq}\\ \texttt{sslmode=require}} (6.1, 0.2);
+\begin{tikzpicture}[machine/.style={nqbox,text width=4.1cm,minimum height=1.25cm}]
+    \node[font=\bfseries\small,text=nqNavy] at (0,2.7) {Máy trạm trong LAN};
+    \node[machine] (c1) at (0,1.5) {Thí sinh\\Vào phòng và làm bài};
+    \node[machine] (c2) at (0,-0.3) {Giảng viên\\Tạo phòng và theo dõi ca thi};
+    \node[machine] (c3) at (0,-2.1) {Quản trị viên\\Quản lý tài khoản và duyệt câu};
+    \node[machine,fill=cyan!5,draw=nqTeal,minimum height=4.8cm] (srv) at (7.3,-0.3)
+        {\textbf{Máy chủ NetQuiz}\\[4pt]\texttt{exam\_server}\\Cổng TCP 8888\\[4pt]Cấu hình từ \texttt{.env}};
+    \node[nqdb,minimum width=3.3cm] (pg) at (14.5,-0.3) {Supabase\\PostgreSQL};
+    \node[machine,fill=gray!8] (log) at (7.3,-4.3) {Nhật ký máy chủ\\Terminal và tệp log};
+    \foreach \client in {c1,c2,c3}
+        \draw[<->,thick,nqNavy] (\client.east) -- node[above,font=\scriptsize]{TCP 8888} (srv.west |- \client.east);
+    \draw[<->,thick,nqGreen] (srv) -- node[above,font=\scriptsize]{TLS} (pg);
+    \draw[nqarrow] (srv) -- (log);
 \end{tikzpicture}%
+
 }
 \caption{Mô hình triển khai vật lý hệ thống NetQuiz trong mạng cục bộ phòng thực hành}
 \label{fig:ch4_deploy_lan}
@@ -836,11 +751,20 @@ Trong thực tế triển khai tại phòng máy thực hành trường đại h
 
 Quy trình cấu hình và khởi chạy hệ thống trên Ubuntu~22.04 LTS gồm bốn bước chuẩn hóa:
 \begin{enumerate}[leftmargin=2em]
-    \item \textbf{Chuẩn bị môi trường và biên dịch:} Chạy \texttt{bash scripts/setup-ubuntu.sh} một lần đầu để cài đặt các gói phụ thuộc, kiểm tra lại bằng \texttt{make doctor} và biên dịch hai tệp thực thi qua \texttt{make -j2}.
-    \item \textbf{Thiết lập cấu hình bí mật \texttt{.env} chỉ trên máy chủ:} Sao chép từ \texttt{.env.example}, đặt quyền riêng tư \texttt{chmod 600 .env}, điền \texttt{DATABASE\_URL} của Supabase kèm tham số \texttt{sslmode=require\&connect\_timeout=5}. Mặc định phát triển dùng \texttt{SERVER\_HOST=127.0.0.1}; khi triển khai mạng \gls{LAN}, đặt \texttt{SERVER\_HOST=0.0.0.0} (hoặc IP tĩnh của card mạng mong muốn) và mở quy tắc tường lửa cho cổng \gls{TCP}~8888. Nếu máy chủ chạy trong WSL2 trên Windows và cần phục vụ máy tính khác trong \gls{LAN}, quản trị viên cấu hình thêm chuyển tiếp cổng \texttt{netsh interface portproxy} từ giao diện mạng Windows vào địa chỉ nội bộ của WSL2.
-    \item \textbf{Khởi tạo cơ sở dữ liệu và tài khoản quản trị đầu tiên:} Nạp tuần tự \texttt{db/schema.sql} và \texttt{db/seed.sql} (hoặc các tệp \texttt{db/migrations/*.sql} nếu nâng cấp), sau đó kiểm chứng cấu trúc đủ bảng, cột và trigger bằng lệnh \texttt{bash scripts/run-server.sh --check-db}. Tạo quản trị viên gốc bằng lệnh tương tác \texttt{bash scripts/run-server.sh --create-admin admin01} (mật khẩu ẩn, đặt sẵn \texttt{must\_change\_pwd = true}).
-    \item \textbf{Vận hành và giám sát nhật ký ba tầng:} Khởi chạy \texttt{bash scripts/run-server.sh 8888} ở máy chủ và \texttt{./bin/exam\_client <IP\_MAY\_CHU> 8888} ở các máy trạm. Mọi sự kiện khởi động socket chỉ ghi ra màn hình đầu cuối; mọi tác vụ xác thực, tạo/sửa/duyệt câu hỏi, thao tác phòng thi, từ chối phân quyền và hành động quản trị đều ghi đồng thời ra màn hình đầu cuối máy chủ, tệp \texttt{logs/server\_activity.log}, bảng \texttt{public.activity\_logs}, cũng như màn hình đầu cuối phía máy trạm thông qua hàm \texttt{client\_log()}.
+    \item \textbf{Chuẩn bị môi trường và biên dịch:} Chạy \texttt{bash scripts/\allowbreak{}setup-ubuntu.sh} một lần đầu để cài đặt các gói phụ thuộc, kiểm tra lại bằng \texttt{make doctor} và biên dịch hai tệp thực thi qua \texttt{make -j2}.
+    \item {\raggedright\textbf{Thiết lập cấu hình bí mật \texttt{.env} chỉ trên máy chủ:}\newline Sao chép từ \texttt{.env.\allowbreak{}example}, đặt quyền riêng tư \texttt{chmod 600 .env}, điền \texttt{DATABASE\_\allowbreak{}URL} của Supabase kèm tham số \texttt{sslmode=require\&\allowbreak{}connect\_\allowbreak{}timeout=5}. Mặc định phát triển dùng \texttt{SERVER\_\allowbreak{}HOST=127.0.0.1}; khi triển khai mạng \gls{LAN}, đặt \texttt{SERVER\_\allowbreak{}HOST=0.0.0.0} (hoặc IP tĩnh của card mạng mong muốn) và mở quy tắc tường lửa cho cổng \gls{TCP}~8888. Nếu máy chủ chạy trong WSL2 trên Windows và cần phục vụ máy tính khác trong \gls{LAN}, quản trị viên cấu hình thêm chuyển tiếp cổng \texttt{netsh interface portproxy} từ giao diện mạng Windows vào địa chỉ nội bộ của WSL2.\par}
+    \item \textbf{Khởi tạo cơ sở dữ liệu và tài khoản quản trị đầu tiên:} Nạp tuần tự \texttt{db/\allowbreak{}schema.sql} và \texttt{db/seed.sql} (hoặc các tệp \texttt{db/\allowbreak{}migrations/\allowbreak{}*.sql} nếu nâng cấp), sau đó kiểm chứng cấu trúc đủ bảng, cột và trigger bằng lệnh \texttt{bash scripts/\allowbreak{}run-server.sh --check-db}. Tạo quản trị viên gốc bằng lệnh tương tác \texttt{bash scripts/\allowbreak{}run-server.sh --create-admin admin01} (mật khẩu ẩn, đặt sẵn \texttt{must\_\allowbreak{}change\_\allowbreak{}pwd = true}).
+    \item \textbf{Vận hành và giám sát nhật ký ba tầng:} Khởi chạy \texttt{bash scripts/\allowbreak{}run-server.sh 8888} ở máy chủ và \texttt{./\allowbreak{}bin/\allowbreak{}exam\_\allowbreak{}client <IP\_\allowbreak{}MAY\_\allowbreak{}CHU> 8888} ở các máy trạm. Mọi sự kiện khởi động socket chỉ ghi ra màn hình đầu cuối; mọi tác vụ xác thực, tạo/sửa/duyệt câu hỏi, thao tác phòng thi, từ chối phân quyền và hành động quản trị đều ghi đồng thời ra màn hình đầu cuối máy chủ, tệp \texttt{logs/\allowbreak{}server\_\allowbreak{}activity.log}, bảng \texttt{public.activity\_\allowbreak{}logs}, cũng như màn hình đầu cuối phía máy trạm thông qua hàm \texttt{client\_\allowbreak{}log()}.
 \end{enumerate}
+
+Sau khi khởi động máy chủ, người vận hành có thể theo dõi các yêu cầu trên terminal. Hình~\ref{fig:ch4_log} ghi lại các lượt truy vấn danh sách câu hỏi của giảng viên và danh sách phòng thi của sinh viên. Mỗi dòng cho biết thời điểm, kết quả xử lý, vai trò và số thứ tự yêu cầu.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=1\textwidth,trim=0 0 140bp 0,clip]{HinhAnh/nhat-ky-may-chu.png}
+    \caption{Nhật ký xử lý yêu cầu trên terminal của máy chủ NetQuiz}
+    \label{fig:ch4_log}
+\end{figure}
 
 Chương~\ref{chapter:DesignAndImpl} đã trình bày hoàn chỉnh quá trình chuyển đổi từ đặc tả nghiệp vụ và công nghệ nền tảng sang bản thiết kế chi tiết, mã nguồn C11 đa luồng, bộ kiểm thử năm tầng và mô hình triển khai thực tế trong mạng \gls{LAN}. Chương~\ref{chapter:SolutionAndContribution} tiếp theo sẽ đúc kết bốn giải pháp kỹ thuật đột phá mà nhóm đã thiết kế và tinh chỉnh nhằm khắc phục các bài toán hóc búa về đồng bộ bất đồng bộ, an toàn xác thực, khôi phục phiên và bảo mật phân quyền nhiều lớp.
 
