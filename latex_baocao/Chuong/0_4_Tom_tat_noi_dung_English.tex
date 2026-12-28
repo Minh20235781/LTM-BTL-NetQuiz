@@ -1,0 +1,16 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+\begin{center}
+    \Large{\textbf{ABSTRACT}}\\
+\end{center}
+\vspace{1cm}
+
+Conventional web-based examination platforms deployed in university computer laboratories often depend on external Internet connectivity, incur significant HTTP and JSON serialization overhead during concurrent submissions, and offer limited isolation against network disruption. Conversely, standalone desktop testing tools lack centralized storage, role governance, and reliable session recovery. Addressing these limitations requires a local-area-network examination system capable of low-latency communication, strict role-based access control, and resilient state preservation under transient disconnections.
+
+To meet these requirements, this project adopts a client--server architecture implemented in C11 over raw TCP sockets, paired with a native GTK+~3.0 desktop interface on the client side and a PostgreSQL/Supabase relational backend accessed via \texttt{libpq} on the server side. Designing a custom application-layer binary framing protocol eliminates web runtime dependencies, provides deterministic payload parsing against TCP stream fragmentation and coalescing, and leverages PostgreSQL transactional integrity alongside row-level security policies.
+
+The NetQuiz system is structured into three decoupled layers: an asynchronous multi-threaded GTK+~3.0 client, an event-driven server combining \texttt{select()} I/O multiplexing with a dedicated background database worker coordinated through a self-pipe wakeup mechanism, and a nine-table database schema enforcing two-stage question review via database triggers and three-tier operational auditing. Every application message uses a fixed 16-byte header protected by an RFC~1071 checksum across 68~protocol opcodes covering authentication, question bank management, targeted exam rooms, practice mode, disconnect freeze-and-resume snapshots, and Cairo-rendered statistical charts.
+
+Experimental evaluation confirms clean compilation of both client and server binaries under strict \texttt{-Werror} flags, successful execution of C unit tests, PostgreSQL schema tests, TCP framing integration suites, and end-to-end exam room lifecycle tests including mid-exam disconnection recovery and idempotent grading.
+
+\end{document}

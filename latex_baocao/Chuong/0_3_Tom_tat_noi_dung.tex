@@ -1,0 +1,23 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+\begin{center}
+    \Large{\textbf{TÓM TẮT NỘI DUNG BÁO CÁO}}\\
+\end{center}
+\vspace{1cm}
+
+Trong tổ chức thi và luyện tập trắc nghiệm tại phòng máy trường đại học, các giải pháp nền web truyền thống thường phụ thuộc đường truyền Internet, khó cách ly lưu lượng mạng cục bộ và tiêu tốn chi phí tuần tự hóa HTTP/JSON khi nhiều thí sinh nộp bài đồng thời; ngược lại, các phần mềm đơn lẻ lại thiếu lưu trữ tập trung và phục hồi phiên khi mất kết nối. Vì vậy, bài toán đặt ra là xây dựng một hệ thống thi trực tuyến hoạt động ổn định trong mạng LAN với độ trễ thấp, kiểm soát quyền chặt chẽ và bảo toàn trạng thái làm bài.
+
+Để giải quyết bài toán này, nhóm lựa chọn hướng tiếp cận thiết kế hệ thống khách--chủ viết bằng ngôn ngữ C chuẩn C11 trên giao thức TCP thuần, kết hợp giao diện đồ họa bản địa GTK+~3.0 ở máy khách và hệ quản trị cơ sở dữ liệu PostgreSQL/Supabase qua thư viện \texttt{libpq} ở máy chủ. Hướng tiếp cận này cho phép kiểm soát trực tiếp cấu trúc khung gói tin trên dây truyền, tránh phụ thuộc vào các framework HTTP nặng nề và tận dụng cơ chế giao dịch nguyên tử cùng kiểm soát truy cập cấp hàng của PostgreSQL.
+
+Hệ thống NetQuiz được xây dựng theo kiến trúc ba lớp gồm Client GTK+~3.0, Server đa luồng sử dụng mô hình ghép kênh I/O \texttt{select()} kết hợp luồng công nhân truy vấn cơ sở dữ liệu bất đồng bộ qua cơ chế tự báo thức ống dẫn, và tầng lưu trữ chín bảng có kích hoạt kiểm tra chéo người duyệt đề cùng nhật ký hoạt động ba tầng. Giao thức ứng dụng định nghĩa phần đầu cố định 16~byte kèm mã kiểm lỗi RFC~1071, hỗ trợ ba nhóm vai trò gồm Quản trị viên, Giáo viên và Thí sinh trên 68~mã lệnh giao thức trải dài từ xác thực, ngân hàng câu hỏi hai bước, phòng thi chỉ định thí sinh, luyện tập tự do đến thống kê trực quan bằng Cairo.
+
+Kết quả thực nghiệm cho thấy hệ thống hoàn chỉnh với hai tệp thực thi biên dịch nghiêm ngặt dưới cờ \texttt{-Werror}, vượt qua các bài kiểm thử đơn vị C, kiểm thử schema PostgreSQL, tích hợp mạng TCP và chu trình phòng thi có tạm dừng đóng băng rồi kết nối lại sau gián đoạn, đáp ứng đầy đủ yêu cầu của bài tập lớn học phần Lập trình mạng.
+
+\vspace{0.8cm}
+\begin{flushright}
+\textbf{Nhóm sinh viên thực hiện}\\
+Võ Huy Hoàng -- 20235731\\
+Nguyễn Nhật Minh -- 20235781\\
+Lê Minh Trọng -- 20239675
+\end{flushright}
+\end{document}

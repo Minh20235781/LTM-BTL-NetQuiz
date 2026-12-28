@@ -1,0 +1,155 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+Chương~\ref{chapter:DesignAndImpl} đã trình bày kiến trúc tổng thể, thiết kế chi tiết dữ liệu, quy trình cài đặt và kết quả kiểm thử hệ thống NetQuiz. Trong quá trình xây dựng và phản biện mã nguồn cho một ứng dụng lập trình mạng thuần C kết hợp cơ sở dữ liệu đám mây, nhóm đã đối mặt nhiều bài toán hóc búa liên quan đến nghẽn vòng lặp I/O, tương tranh giao dịch, rò rỉ bộ nhớ nhạy cảm, công bằng thời gian thi khi sự cố mạng xảy ra và nguy cơ leo thang đặc quyền. Chương này đúc kết bốn giải pháp kỹ thuật trọng tâm mà nhóm đã nghiên cứu, thiết kế và tinh chỉnh hoàn thiện; mỗi giải pháp được cấu trúc rõ theo ba phần gồm bài toán nảy sinh, phương án xử lý cốt lõi (không lặp lại mô tả cài đặt cơ bản đã có ở Chương~\ref{chapter:DesignAndImpl}) và kết quả kiểm chứng đạt được.
+
+\section{Giải pháp tách luồng dữ liệu bất đồng bộ và bảo toàn tính toàn vẹn bảng phiên}
+\label{section:5.1}
+
+\subsection{Bài toán và thách thức kỹ thuật}
+\label{subsection:5.1.1}
+
+Trong mô hình tách luồng của máy chủ \texttt{exam\_server} đã giới thiệu ở Mục~\ref{subsection:4.1.1}, mọi thao tác đọc ghi tới Supabase PostgreSQL đi qua nhóm bốn luồng công nhân nền để không chặn vòng lặp \texttt{select()}. Tuy nhiên, cơ chế bất đồng bộ này làm phát sinh hai rủi ro nghiêm trọng ở biên giao tiếp giữa hai luồng:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Độ trễ thức dậy vòng lặp mạng:} Nếu luồng chính sử dụng tham số chờ \texttt{timeout = 1~giây} của \texttt{select()} và chỉ kiểm tra hàng đợi kết quả cơ sở dữ liệu sau khi \texttt{select()} hết giờ, mỗi phản hồi truy vấn đăng nhập hay đổi đáp án đều bị trì hoãn trung bình nửa giây và tối đa một giây ngay cả khi \gls{SQL} vừa hoàn tất sau vài chục mili-giây.
+    \item \textbf{Rò rỉ bảng phiên (\textit{Session Slot Leak}) và tái sử dụng mô tả tập tin (\textit{FD Reuse Race}):} Giả sử máy khách gửi yêu cầu đăng nhập \texttt{REQ\_LOGIN} trên mô tả \gls{FD} số~7 rồi đóng kết nối đột ngột trong lúc luồng nền đang truy vấn Supabase. Luồng chính xử lý sự kiện ngắt kết nối ngay lập tức và thậm chí hệ điều hành có thể cấp phát lại đúng \gls{FD}~7 cho một máy khách mới hoàn toàn khác. Khi luồng cơ sở dữ liệu trả về kết quả đăng nhập thành công vài chục mili-giây sau đó, nếu luồng chính chỉ đối chiếu theo chỉ số \texttt{fd} đơn thuần, hệ thống sẽ tạo một \texttt{UserSession} cho socket đã chết hoặc gán nhầm phiên đăng nhập cho người dùng mới. Hậu quả là thao tác gửi \texttt{RES\_LOGIN} thất bại mà ô phiên vẫn chiếm dụng bảng cố định 256~phần tử, tạo điều kiện cho lỗi từ chối phục vụ làm cạn kiệt phiên đăng nhập mới (\texttt{SERVER\_BUSY}).
+\end{enumerate}
+
+\subsection{Giải pháp thiết kế và cài đặt}
+\label{subsection:5.1.2}
+
+Để giải quyết đồng thời cả hai vấn đề trên mà không cần dùng cơ chế khóa mutex chéo phức tạp vào bảng phiên, nhóm áp dụng hai kỹ thuật hệ thống kết hợp như sau:
+
+Thứ nhất, cầu nối truyền tin ngược chiều từ nhóm bốn luồng DB về vòng lặp \texttt{select()} sử dụng cặp mô tả \textbf{đường ống tự báo thức (\textit{self-pipe})} không chặn như đã đề cập ở Hình~\ref{fig:ch3_db_selfpipe}. Ngay sau khi đẩy gói kết quả \texttt{DbResult} vào hàng đợi được bảo vệ bởi mutex, luồng DB thực hiện ghi đúng 1~byte đánh dấu vào đầu ghi \texttt{pipe[1]}. Do đầu đọc \texttt{pipe[0]} luôn được nạp vào tập \texttt{readfds} trước mỗi lần gọi \texttt{select()}, nhân Linux lập tức đánh thức luồng chính ngay trong mili-giây truy vấn vừa kết thúc; luồng chính hút sạch các byte trong đường ống rồi lấy hết các kết quả đang chờ trong hàng đợi để xử lý.
+
+Thứ hai, trong cấu trúc quản lý kết nối của \texttt{network\_engine.c}, mỗi khi chấp nhận một kết nối \texttt{accept()} mới, máy chủ cấp cho ô kết nối đó một bộ đếm thế hệ đơn điệu 64-bit (\texttt{uint64\_t generation}) bên cạnh số hiệu \texttt{fd}. Như đã ánh xạ trong các cấu trúc tại Bảng~\ref{tab:ch4_structs}, cặp giá trị \texttt{(client\_fd, client\_generation)} được sao chép vào \texttt{DbJob} khi đẩy yêu cầu sang luồng nền và hoàn trả nguyên vẹn qua \texttt{DbResult}. Khi nhận kết quả đăng nhập thành công trên luồng chính (như tuần tự tại Hình~\ref{fig:seq_login}), \texttt{server/main.c} thực hiện hai bước phòng vệ nghiêm ngặt:
+\begin{itemize}[leftmargin=2em]
+    \item Kiểm tra điều kiện \texttt{network\_client\_alive(srv, res->client\_fd, res->client\_generation)} trước khi phân bổ một ô mới trong \texttt{SessionRegistry}. Nếu socket đã đóng hoặc đã bị thay thế bởi kết nối khác (khác \texttt{generation}), kết quả tạo phiên bị hủy ngay lập tức.
+    \item Trường hợp vượt qua bước một nhưng hàm \texttt{network\_send\_packet()} không thể xếp phản hồi \texttt{RES\_LOGIN} vào hàng đợi gửi của client (do bộ đệm đóng băng hoặc lỗi ngắt đột ngột cùng thời điểm), luồng chính lập tức gọi \texttt{session\_registry\_remove()} thu hồi lại ô phiên vừa cấp thay vì để treo vĩnh viễn trong bộ nhớ.
+\end{itemize}
+
+\subsection{Kết quả đạt được}
+\label{subsection:5.1.3}
+
+Giải pháp kết hợp \textit{self-pipe} và định danh thế hệ \texttt{(fd, generation)} đem lại độ phản hồi gần như tức thời cho các phản hồi cơ sở dữ liệu trong vòng lặp \texttt{select()} mà giữ nguyên ưu thế lập trình đơn luồng đối với bảng phiên và đồng hồ thi. Thực nghiệm hồi quy trong \texttt{tests/test\_network.py} (như Bảng~\ref{tab:ch4_test_results}) với kịch bản bắn liên tiếp 20~kết nối gửi yêu cầu giả lập truy vấn DB rồi đóng socket ngay trong lúc luồng nền đang xử lý cho thấy máy chủ không phát sinh bất kỳ rò rỉ phiên nào và tiếp tục đáp ứng \texttt{PING/PONG} bình thường. Tuy nhiên, như đã ghi nhận trung thực ở Bảng~\ref{tab:ch4_test_results}, khi thử nghiệm dồn dập 280~vòng lặp ngắt kết nối liên tiếp chỉ trong vài phần giây trên \texttt{test\_auth\_db.py}, máy chủ vẫn ghi nhận thoáng qua lỗi \texttt{SERVER\_BUSY} ở chu kỳ thử lại ngay kế tiếp nếu bảng phiên chưa quét dọn kịp hoàn toàn trước khi hết chu kỳ lặp; phát hiện này giúp nhóm định hướng cải tiến cơ chế giải phóng tức thời danh sách chờ đóng socket ở phiên bản tiếp theo.
+
+\section{Giải pháp giao dịch xác thực nguyên tử, chống deadlock và bảo vệ quản trị viên cuối cùng}
+\label{section:5.2}
+
+\subsection{Bài toán và thách thức kỹ thuật}
+\label{subsection:5.2.1}
+
+Trong quá trình rà soát mã nguồn xác thực \texttt{DB\_JOB\_LOGIN} và thao tác quản trị \texttt{DB\_JOB\_ADM\_UPDATE\_USER} của tệp \texttt{server/db\_engine.c}, nhóm đã nhận diện và xử lý bốn lỗi bảo mật và đồng thời hóa rất tinh vi có thể làm sập hệ thống hoặc đánh mất quyền quản trị:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Xóa sớm vùng nhớ dùng chung mật khẩu làm mất nhật ký đăng nhập:} Ban đầu, hàm \texttt{protocol\_unpack\_fields()} tách \texttt{ip}, \texttt{username} và mật khẩu rõ cùng nằm trên một mảng tạm \texttt{scratch}. Khi gọi \texttt{OPENSSL\_cleanse(scratch, sizeof(scratch))} ngay sau bước kiểm tra mã băm để bảo vệ mật khẩu, hai con trỏ \texttt{ip} và \texttt{username} trỏ vào vùng nhớ đó bị điền toàn byte~0, khiến tên người dùng trong \texttt{UserSession} và bản ghi \texttt{activity\_logs} phía sau bị rỗng hoàn toàn.
+    \item \textbf{Điều kiện tranh chấp giữa đăng nhập và khóa/đổi quyền tài khoản (\textit{TOCTOU Race}):} Nếu thao tác đăng nhập đọc trạng thái và kiểm tra mật khẩu ở một câu lệnh \gls{SQL}, rồi cập nhật \texttt{last\_login\_at} ở một giao dịch rời rạc khác, quản trị viên có thể vừa khóa tài khoản hoặc đổi vai trò của người dùng đúng vào khe thời gian giữa hai truy vấn. Khi đó luồng đăng nhập chậm hơn vẫn hoàn tất và cấp phiên mới với vai trò cũ ngay cả sau khi các phiên cũ đã bị thu hồi.
+    \item \textbf{Nguy cơ khóa tài khoản \texttt{ADMIN} duy nhất thông qua brute-force:} Quy tắc khóa tài khoản sau 5~lần nhập sai mật khẩu liên tiếp nếu áp dụng đồng nhất cho vai trò \texttt{ADMIN} sẽ cho phép kẻ tấn công (hoặc sự cố nhập nhầm) khóa nốt tài khoản quản trị đang hoạt động cuối cùng, làm tê liệt hoàn toàn chức năng phê duyệt câu hỏi và mở khóa tài khoản của hệ thống.
+    \item \textbf{Nguy cơ khóa chết (\textit{Deadlock}) trong PostgreSQL:} Nếu giao dịch đăng nhập sai mật khẩu của một \texttt{ADMIN} khóa dòng người dùng trước rồi mới đếm số \texttt{ADMIN} đang hoạt động, trong khi một giao dịch \texttt{ADM\_UPDATE\_USER} khác đang khóa tập tài khoản \texttt{ADMIN} để đổi quyền, hai giao dịch có thể chờ chéo nhau gây deadlock.
+\end{enumerate}
+
+\subsection{Giải pháp thiết kế và cài đặt}
+\label{subsection:5.2.2}
+
+Để giải quyết đồng bộ cả bốn rủi ro trên, nhóm tái cấu trúc toàn bộ quy trình xác thực và quản trị trong \texttt{server/db\_engine.c} và \texttt{server/auth\_session.c} theo bốn nguyên tắc chuẩn mực sau:
+
+Trước hết, ngay sau khi phân tách các trường tải trọng, hai chuỗi \texttt{ip} và \texttt{username} được sao chép sang hai mảng ký tự độc lập trước khi mở giao dịch. Ngay khi hoàn tất phép so sánh hằng thời gian \texttt{secure\_equal(computed\_hash, stored\_hash)}, cả mảng băm tạm lẫn toàn bộ mảng \texttt{scratch} chứa mật khẩu thô lập tức được tẩy trắng bằng \texttt{OPENSSL\_cleanse()}, bảo đảm mật khẩu không tồn tại trong bộ nhớ trong suốt thời gian cập nhật cơ sở dữ liệu mà danh tính và địa chỉ IP cho bảng phiên cùng nhật ký vẫn nguyên vẹn.
+
+Thứ hai, để loại bỏ tranh chấp giữa \texttt{LOGIN} và \texttt{ADM\_UPDATE\_USER}, toàn bộ bước đọc dòng tài khoản (\texttt{SELECT ... FROM public.users WHERE username = \$1 FOR UPDATE}), kiểm tra khóa và cập nhật kết quả đăng nhập đều nằm gọn trong một giao dịch nguyên tử \texttt{BEGIN ... COMMIT}. Song song đó, bộ đếm \texttt{uint64\_t epoch} ở vòng lặp chính tăng lên mỗi khi quản trị viên hoàn tất thao tác khóa, đổi vai trò hoặc đặt lại mật khẩu; kết quả đăng nhập có giá trị \texttt{epoch} nhỏ hơn mốc hiện tại sẽ bị luồng chính từ chối không cấp phiên, vô hiệu hóa triệt để các yêu cầu đăng nhập đến trễ đang nằm trên hàng đợi.
+
+Thứ ba, về bảo vệ tài khoản quản trị cuối cùng không chỉ ở thao tác \texttt{ADM\_UPDATE\_USER} mà còn ngay trong luồng tăng \texttt{failed\_attempts} khi sai mật khẩu, nhóm cài đặt hàm thuần \texttt{auth\_should\_lock\_on\_failure()} chỉ cho phép chuyển \texttt{status} sang \texttt{LOCKED} khi số lần sai đạt ngưỡng 5 và (hoặc người dùng không phải \texttt{ADMIN}, hoặc số lượng \texttt{ADMIN} đang \texttt{ACTIVE} còn lớn hơn 1). Quan trọng hơn, để loại bỏ hoàn toàn deadlock khi một \texttt{ADMIN} nhập sai mật khẩu đồng thời với thao tác quản trị trên một luồng DB khác, giao dịch xử lý sai mật khẩu của \texttt{ADMIN} nhả khóa dòng đơn (\texttt{ROLLBACK}) rồi mở giao dịch mới khóa toàn bộ các bản ghi quản trị viên và dòng đích theo một \textbf{thứ tự định danh \texttt{id} tăng dần cố định} (\texttt{ORDER BY id FOR UPDATE}), đồng bộ thứ tự xin khóa giữa hai tác vụ như minh họa ở Hình~\ref{fig:ch5_lock_order}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.8cm]
+    \node[nqbox, text width=4.4cm, fill=blue!5] (t1) at (-4.2, 2.0) {\textbf{Luồng Worker A (\texttt{DB\_JOB\_LOGIN})}\\Sai mật khẩu tài khoản \texttt{ADMIN}};
+    \node[nqbox, text width=4.4cm, fill=nqAmber!10, draw=nqAmber] (t2) at (4.2, 2.0) {\textbf{Luồng Worker B (\texttt{ADM\_UPDATE\_USER})}\\Khóa hoặc hạ vai trò một \texttt{ADMIN}};
+
+    \node[nqbox, text width=10.6cm, fill=green!5, draw=nqGreen] (order) at (0, -0.1) {\textbf{Thứ tự khóa chung (Canonical Lock Ordering):} Mở giao dịch \texttt{BEGIN}; truy vấn \texttt{SELECT ... FROM public.users WHERE role = 'ADMIN' OR id = \$1 ORDER BY id FOR UPDATE}};
+
+    \node[nqbox, text width=4.4cm] (r1) at (-4.2, -2.5) {Đếm \texttt{active\_admins}; nếu là \texttt{ADMIN} duy nhất $\rightarrow$ giữ \texttt{ACTIVE}, tăng \texttt{failed\_attempts}};
+    \node[nqbox, text width=4.4cm] (r2) at (4.2, -2.5) {Nếu thao tác làm \texttt{active\_admins < 1} $\rightarrow$ \texttt{ROLLBACK} \& trả lỗi bảo vệ};
+
+    \draw[nqarrow] (t1.south) -- (order.north -| t1.south);
+    \draw[nqarrow] (t2.south) -- (order.north -| t2.south);
+    \draw[nqarrow] (order.south -| r1.north) -- (r1.north);
+    \draw[nqarrow] (order.south -| r2.north) -- (r2.north);
+\end{tikzpicture}%
+}
+\caption{Cơ chế xin khóa theo thứ tự ID chống \textit{deadlock} giữa luồng đăng nhập sai và quản trị \texttt{ADMIN}}
+\label{fig:ch5_lock_order}
+\end{figure}
+
+\subsection{Kết quả đạt được}
+\label{subsection:5.2.3}
+
+Việc thống nhất giao dịch khóa theo thứ tự tăng dần mã \texttt{uuid} kết hợp bộ đếm \texttt{epoch} và tách vùng đệm nhạy cảm giúp luồng xác thực đạt cả tính nhất quán dữ liệu lẫn tính an toàn bảo mật: mọi phiên bản sao vùng nhớ mật khẩu đều bị tẩy sạch sau kiểm tra, người dùng hợp lệ luôn giữ đủ \texttt{username} và \texttt{ip} trong bảng \texttt{activity\_logs}, các thao tác khóa/hạ quyền không thể làm hệ thống mất quản trị viên cuối cùng dù dưới tác động nhập sai mật khẩu liên tiếp hay tương tranh từ hai phiên \texttt{ADMIN} song song.
+
+\section{Giải pháp đóng băng đồng hồ cá nhân và phục hồi trạng thái bài thi qua ảnh chụp phiên}
+\label{section:5.3}
+
+\subsection{Bài toán và thách thức kỹ thuật}
+\label{subsection:5.3.1}
+
+Khác với thi trực tuyến qua web thông thường dùng chung một đồng hồ đếm ngược gắn với giờ kết thúc toàn phòng, NetQuiz áp dụng cơ chế đồng hồ cá nhân hóa cho từng thí sinh gắn liền với mô hình phòng thi có cửa sổ chuẩn bị và cho phép phục hồi sau sự cố mạng phòng máy. Thiết kế này tạo ra ba thách thức kỹ thuật phức tạp:
+\begin{enumerate}[leftmargin=2em]
+    \item \textbf{Bảo toàn chính xác bộ đề đã xáo riêng khi mất kết nối:} Mỗi thí sinh nhận một thứ tự câu hỏi và bốn phương án A--D hoán vị ngẫu nhiên khác nhau (mục đích chống nhìn màn hình bên cạnh). Khi thí sinh mất kết nối giữa giờ và mở một kết nối \gls{TCP} hoàn toàn mới (\texttt{REQ\_RECONNECT}), nếu chỉ lưu danh sách câu hỏi gốc mà đánh mất bảng ánh xạ hoán vị phương án thì toàn bộ đáp án thí sinh đã chọn trước lúc rớt mạng sẽ bị chấm sai lệch.
+    \item \textbf{Xung đột giữa hạn phòng thi chung và thí sinh đang đóng băng đồng hồ:} Giả sử một phòng thi cấu hình 15~phút bắt đầu lúc 14:00, có một thí sinh vào trễ hợp lệ lúc 14:04 hoặc bị rớt mạng 2~phút rồi quay lại dùng nốt 15~phút cá nhân đến 14:17. Nếu máy chủ đóng phòng cứng nhắc tại mốc 14:15 theo giờ mở phòng chung thì thí sinh gặp sự cố mạng hợp lệ bị mất quyền làm tiếp bài thi.
+    \item \textbf{Chống ghi trùng kết quả khi nộp sớm sát thời điểm tự động thu bài:} Nếu thí sinh nhấn nộp bài đúng tích tắc bộ đếm thời gian hết giờ hoặc quá ân hạn kích hoạt \texttt{AUTO\_SUBMIT}, hệ thống có nguy cơ chèn hai bản ghi điểm vào bảng \texttt{exam\_results}.
+\end{enumerate}
+
+\subsection{Giải pháp thiết kế và cài đặt}
+\label{subsection:5.3.2}
+
+Hệ thống giải quyết trọn vẹn bài toán trên nhờ kết hợp cơ chế bộ nhớ đệm đa tầng và điều kiện đóng phòng dựa trên trạng thái hoàn thành cá nhân:
+
+Về mặt cấu trúc dữ liệu, ngoài bản sao trên RAM trong \texttt{UserSession}, máy chủ lưu ảnh chụp đầy đủ xuống bảng \texttt{exam\_session\_snapshots} ở hai thời điểm: định kỳ mỗi 10~giây (\texttt{SNAPSHOT\_INTERVAL\_SEC = 10}) cho các phiên có đánh dấu thay đổi (\texttt{dirty = 1}) và ngay tức thì tại thời điểm phát hiện rớt socket trong hàm gọi lại \texttt{on\_disconnect}. Điểm cốt lõi là bảng ảnh chụp không chỉ lưu mảng định danh câu hỏi (\texttt{question\_ids}), đối tượng đáp án đang chọn (\texttt{answers}) và số giây còn lại (\texttt{remaining\_sec}), mà còn lưu kèm trường \gls{JSONB} \texttt{option\_order} ánh xạ trực tiếp từ phương án A--D hiển thị trên màn hình thí sinh về phương án gốc trong kho đề. Nhờ vậy, khi \texttt{REQ\_RECONNECT} khớp token được tiếp nhận trong vòng 300~giây (\texttt{SESSION\_TTL\_SEC}) với điều kiện \texttt{disconnect\_count <= MAX\_EXAM\_DISCONNECTS (3)}, luồng khôi phục nạp lại nguyên vẹn cả cấu trúc xáo đề lẫn tiến độ trả lời và cho chạy tiếp đồng hồ cá nhân đúng tại giây đóng băng.
+
+Về mặt quản lý vòng đời phòng thi, bộ đếm nhịp 1~giây tách biệt trạng thái chạy của từng thí sinh với trạng thái phòng \texttt{exam\_rooms.status}: ngay cả khi đồng hồ danh nghĩa của phòng trôi qua thời lượng chuẩn, máy chủ vẫn duy trì phòng ở trạng thái \texttt{RUNNING} nếu vẫn còn ít nhất một thí sinh trong trạng thái \texttt{EXAM\_ACTIVE}, đang đóng băng trong thời hạn ân hạn 300~giây hoặc vừa tái kết nối. Phòng thi chỉ chuyển dứt điểm sang \texttt{FINISHED} khi toàn bộ thí sinh thuộc bảng \texttt{room\_participants} đều đã có kết quả trong \texttt{exam\_results} (bao gồm cả lượt tự động nộp \texttt{AUTO\_SUBMIT} do quá ân hạn/quá 3~lần mất mạng và lượt vắng mặt 0~điểm do không vào sảnh sau 300~giây chuẩn bị). Cuối cùng, chỉ mục duy nhất từng phần \texttt{uq\_result\_room\_user} trong PostgreSQL phối hợp cờ trạng thái \texttt{EXAM\_SUBMITTING} / \texttt{EXAM\_SUBMITTED} trên \texttt{UserSession} bảo đảm mọi lệnh nộp trùng nhau đều trả về nguyên bản điểm đã chấm trước đó mà không bao giờ ghi đè hay nhân đôi bản ghi.
+
+\subsection{Kết quả đạt được}
+\label{subsection:5.3.3}
+
+Kiểm thử thực tế trên PostgreSQL qua kịch bản \texttt{tests/test\_exam\_db.py} (Bảng~\ref{tab:ch4_test_results}) đã xác thực hoàn toàn các ca phức tạp: thí sinh nộp trùng nhận nguyên kết quả cũ cùng thông điệp log đánh dấu \texttt{duplicate=true}; thí sinh đứt kết nối được đóng băng đúng \texttt{remaining\_sec}, kết nối lại giữ nguyên hoán vị câu hỏi cùng các đáp án đã chọn và được chấm đúng thang 10 ($1/3 = 3{,}33$~điểm); thí sinh không tham gia phòng sau cửa sổ chuẩn bị tự động nhận kết quả 0~điểm cùng thông báo vắng mặt, qua đó đưa phòng về trạng thái \texttt{FINISHED} sạch sẽ mà không bị treo kẹt.
+
+\section{Giải pháp phòng vệ phân quyền RBAC bốn lớp và nhật ký kiểm toán đa tầng}
+\label{section:5.4}
+
+\subsection{Bài toán và thách thức kỹ thuật}
+\label{subsection:5.4.1}
+
+Với một hệ thống phục vụ ba vai trò có xung đột lợi ích trực tiếp (\texttt{STUDENT} làm bài, \texttt{TEACHER} ra đề/tạo phòng, \texttt{ADMIN} kiểm duyệt/giám sát hệ thống), mọi lỗ hổng chỉ kiểm tra phân quyền ở một tầng đơn lẻ đều có thể bị vượt qua. Một máy khách bị chỉnh sửa vẫn có thể gửi trực tiếp khung nhị phân chứa mã lệnh quản trị \texttt{0x74} hoặc mã lệnh duyệt câu hỏi \texttt{0x51} ngay cả khi giao diện \gls{GTK} đã ẩn các nút đó. Thậm chí bên trong cùng một vai trò hợp lệ, Giáo viên B vẫn có thể cố tình gửi mã phòng thuộc quyền Giáo viên A để xem bảng điểm hoặc sửa danh sách thí sinh, hay Sinh viên chưa được chỉ định cố gắng chèn định danh phòng vào gói \texttt{REQ\_JOIN\_ROOM}.
+
+\subsection{Giải pháp thiết kế và cài đặt}
+\label{subsection:5.4.2}
+
+Để giải quyết vấn đề kiểm soát truy cập tận gốc, nhóm thiết kế kiến trúc phòng vệ theo chiều sâu gồm bốn lớp kiểm tra liên hoàn kết hợp cùng hệ thống truy vết kiểm toán ba kênh như mô tả trong Hình~\ref{fig:ch5_rbac_defense}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.6cm]
+    \node[nqbox, text width=12.0cm, fill=blue!5] (l1) at (0, 4.2) {\textbf{Lớp 1 -- Giao diện máy trạm (\gls{GTK}):} Ẩn/tách bảng điều khiển theo vai trò; yêu cầu hộp thoại xác nhận hai bước với thao tác \texttt{KICK}, \texttt{CLOSE\_ROOM}, \texttt{LOCK}.};
+    \node[nqbox, text width=12.0cm, fill=cyan!6, draw=nqTeal] (l2) at (0, 1.9) {\textbf{Lớp 2 -- Bảng quyền mã lệnh \& Phiên (\texttt{auth\_can\_execute}, \texttt{auth\_check\_request}):} Từ chối mặc định mọi opcode không nằm trong tập quyền của vai trò gắn với phiên RAM; kiểm tra token và trạng thái thi hợp lệ.};
+    \node[nqbox, text width=12.0cm, fill=nqAmber!10, draw=nqAmber] (l3) at (0, -0.5) {\textbf{Lớp 3 -- Sở hữu \& Phạm vi nghiệp vụ (\texttt{room\_rpc}, \texttt{question\_bank}, \texttt{exam\_db}):} Giáo viên chỉ thao tác phòng của mình và xem câu tự tạo/\texttt{APPROVED}; Thí sinh chỉ vào phòng \texttt{ASSIGNED} và xem điểm cá nhân sau \texttt{FINISHED}.};
+    \node[nqbox, text width=12.0cm, fill=green!6, draw=nqGreen] (l4) at (0, -2.9) {\textbf{Lớp 4 -- Tầng cơ sở dữ liệu PostgreSQL:} Trigger \texttt{enforce\_question\_approver()} chặn duyệt câu bởi \texttt{TEACHER}; chỉ mục \texttt{usage\_type}; \gls{RLS} \& \texttt{REVOKE ALL} trên \texttt{anon}/\texttt{authenticated}.};
+
+    \draw[nqarrow] (l1.south) -- (l2.north);
+    \draw[nqarrow] (l2.south) -- (l3.north);
+    \draw[nqarrow] (l3.south) -- (l4.north);
+\end{tikzpicture}%
+}
+\caption{Kiến trúc phòng vệ phân quyền RBAC bốn lớp từ giao diện đến cơ sở dữ liệu}
+\label{fig:ch5_rbac_defense}
+\end{figure}
+
+Tại Lớp~2 trên Hình~\ref{fig:ch5_rbac_defense}, bảng ánh xạ quyền theo opcode hoạt động theo nguyên tắc \textbf{từ chối mặc định} (\textit{fail-closed}): bất kỳ mã lệnh lạ nào chưa được khai báo cho vai trò của phiên hiện tại đều bị chặn ngay trước khi chạm vào tầng phân tích tải trọng hay hàng đợi cơ sở dữ liệu, trả về \texttt{RES\_ERROR} với mã \texttt{PERMISSION\_DENIED} hoặc \texttt{INVALID\_STATE}. Mọi hành vi từ chối này đều được phối hợp với mô-đun \texttt{logger.c} và \texttt{room\_audit.c} để ghi nhật ký đồng thời ra màn hình thiết bị đầu cuối, tệp \texttt{logs/server\_activity.log} và bảng \texttt{public.activity\_logs} (riêng khởi động socket chỉ xuất ra terminal máy chủ để không làm rác nhật ký cơ sở dữ liệu), tạo thành vết kiểm toán minh bạch cho tab Nhật ký của Quản trị viên. Tại Lớp~4, ngay cả khi giả định tầng mã C phía trên có sai sót logic, ràng buộc từ Trigger PostgreSQL và chính sách \gls{RLS} vẫn bảo đảm tính bất biến về phê duyệt đề và cô lập bảng dữ liệu.
+
+\subsection{Kết quả đạt được}
+\label{subsection:5.4.3}
+
+Kiểm thử đơn vị trên \texttt{tests/test\_core.c}, kiểm thử cấu trúc trên \texttt{tests/test\_schema.sql} và kiểm thử tích hợp \texttt{tests/test\_network.py} cùng \texttt{tests/test\_exam\_db.py} xác nhận toàn bộ các lệnh gửi trái vai trò, các nỗ lực tự duyệt câu hỏi bằng tài khoản \texttt{TEACHER} hoặc truy cập API công khai đều bị chặn dứt điểm kèm mã lỗi chuẩn hóa và nhật ký \texttt{DENIED} đầy đủ thông tin người thực hiện, địa chỉ IP và mã lệnh vi phạm.
+
+Chương~\ref{chapter:SolutionAndContribution} đã hệ thống hóa bốn đóng góp kỹ thuật then chốt giúp NetQuiz vận hành tin cậy trong môi trường mạng \gls{LAN}, từ đồng bộ luồng nền bằng \textit{self-pipe} và định danh thế hệ chống rò rỉ phiên, giao dịch đăng nhập chống deadlock, đóng băng phục hồi bài thi tới phòng vệ phân quyền bốn lớp. Chương~\ref{chapter:Conclusion} tiếp theo sẽ tổng kết kết quả chung của toàn bộ đề tài, thẳng thắn nhìn nhận những hạn chế còn tồn tại và phác thảo định hướng phát triển cho các phiên bản tương lai.
+
+\end{document}

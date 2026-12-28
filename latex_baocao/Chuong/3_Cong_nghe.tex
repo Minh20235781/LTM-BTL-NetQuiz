@@ -1,0 +1,187 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+Trong Chương~\ref{chapter:Requirements}, hệ thống NetQuiz đã được đặc tả đầy đủ về mặt chức năng và các yêu cầu phi chức năng khắt khe như độ trễ thấp trong mạng \gls{LAN}, chống mất gói do phân mảnh luồng \gls{TCP}, tách biệt truy vấn cơ sở dữ liệu để không chặn phòng thi, duy trì giao diện mượt mà và bảo mật dữ liệu nhiều lớp. Để hiện thực hóa tập yêu cầu đó bằng ngôn ngữ C, chương này khảo sát và luận chứng việc lựa chọn sáu trụ cột công nghệ nền tảng, bao gồm: mô hình vào/ra mạng \gls{TCP} không chặn với \texttt{select()} ở Mục~\ref{section:3.1}, thiết kế khung nhị phân 16~byte kèm mã kiểm lỗi RFC~1071 ở Mục~\ref{section:3.2}, kiến trúc đa luồng bất đồng bộ với đường ống tự báo thức ở Mục~\ref{section:3.3}, giao diện \gls{GTK} kết hợp đồ họa Cairo ở Mục~\ref{section:3.4}, hệ quản trị PostgreSQL qua thư viện \texttt{libpq} ở Mục~\ref{section:3.5} và nền tảng mật mã học OpenSSL ở Mục~\ref{section:3.6}. Với từng bài toán kỹ thuật, các công nghệ thay thế được đối chiếu cụ thể để làm rõ cơ sở lựa chọn thiết kế.
+
+\section{Giao thức TCP/IP và cơ chế ghép kênh I/O select()}
+\label{section:3.1}
+
+Bài toán ở Chương~\ref{chapter:Requirements} đòi hỏi hàng trăm máy trạm sinh viên trong phòng máy giao tiếp tin cậy với một máy chủ trung tâm, bảo toàn thứ tự gói tin (đặc biệt khi gửi liên tiếp các lần chọn đáp án, lệnh nộp bài và gói thông báo hết giờ) nhưng không làm bùng nổ chi phí tạo luồng của hệ điều hành. Ở tầng giao vận, mô hình lập trình socket POSIX trên giao thức \gls{TCP} \cite{stevens2003unix, peterson2007computer} được chọn thay vì UDP vì \gls{TCP} đảm bảo truyền tin tin cậy có đánh số thứ tự, điều khiển luồng và phát hiện rớt kết nối thông qua tín hiệu \textit{EOF} hoặc lỗi đọc/ghi.
+
+Để quản lý đồng thời nhiều socket \gls{TCP} tại máy chủ (bao gồm 256~ô phiên mục tiêu), bốn mô hình xử lý vào/ra phổ biến được cân nhắc như tổng hợp ở Bảng~\ref{tab:ch3_io_models}: (i) đa tiến trình hoặc đa luồng chặn theo từng kết nối (\textit{thread-per-client}), (ii) hàm \texttt{select()} chuẩn POSIX, (iii) hàm \texttt{poll()}, và (iv) cơ chế \texttt{epoll()} đặc thù của nhân Linux.
+
+\begin{table}[htbp]
+\centering
+\caption{Đối chiếu các mô hình xử lý đồng thời socket trên máy chủ mạng}
+\label{tab:ch3_io_models}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Mô hình I/O} & \textbf{Ưu điểm chính} & \textbf{Hạn chế đối với NetQuiz} & \textbf{Mức độ phù hợp} \\
+\midrule
+Mỗi client một luồng (\textit{Blocking}) & Lập trình tuần tự đơn giản; dễ dùng \texttt{readn()} & Đua dữ liệu khi truy cập bảng phòng, đồng hồ chung; tốn bộ nhớ ngăn xếp & Không chọn (khó đồng bộ trạng thái thi) \\
+\texttt{select()} kết hợp non-blocking & Chuẩn POSIX.1-2008; hỗ trợ sẵn \texttt{timeout}; an toàn đơn luồng sự kiện & Giới hạn \texttt{FD\_SETSIZE} (1024); quét $O(N)$ tập mô tả & \textbf{Lựa chọn chính} (dư cho 256~phiên) \\
+\texttt{poll()} & Không giới hạn số lượng \gls{FD} tĩnh & Vẫn quét mảng $O(N)$; quản lý cấp phát mảng \texttt{pollfd} & Thay thế khả dĩ \\
+\texttt{epoll()} & Độ phức tạp $O(1)$ với hàng chục nghìn kết nối & Phụ thuộc nhân Linux; phức tạp hơn với nhu cầu phòng thi LAN & Chưa cần thiết \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Dựa trên phân tích ở Bảng~\ref{tab:ch3_io_models}, nhóm lựa chọn \texttt{select()} kết hợp tập socket thiết lập cờ không chặn (\texttt{O\_NONBLOCK}) tại máy chủ. Ở quy mô phòng máy mạng \gls{LAN} (mục tiêu tối đa 256~phiên hoạt động song song), giới hạn mặc định \texttt{FD\_SETSIZE = 1024} hoàn toàn dư thừa và chi phí duyệt tập \gls{FD} là không đáng kể. Quan trọng hơn, việc toàn bộ thao tác đọc nhận khung tin, ghi phản hồi, cập nhật máy trạng thái phòng thi và đếm lùi đồng hồ đều chạy tập trung trên một luồng vòng lặp sự kiện duy nhất của \texttt{select()} giúp loại bỏ hoàn toàn các xung đột vùng nhớ (\textit{race condition}) giữa những thí sinh trong cùng phòng thi \cite{stevens2003unix}. Với tham số chờ \texttt{struct timeval} đặt ở mức 1~giây, vòng lặp tự động đánh thức định kỳ để kiểm tra hạn chuẩn bị 300~giây, trừ đồng hồ làm bài và theo dõi ngưỡng ân hạn mất kết nối như minh họa ở Hình~\ref{fig:ch3_select_loop}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.8cm]
+    \node[nqbox, text width=3.5cm] (listen) at (-5.2, 2.0) {Listener Socket\\(\texttt{accept()} mới)};
+    \node[nqbox, text width=3.5cm] (clients) at (-5.2, 0.0) {Client FDs (non-blocking)\\(đọc/ghi bộ đệm riêng)};
+    \node[nqbox, text width=3.5cm, fill=cyan!8, draw=nqTeal] (pipe) at (-5.2, -2.0) {Self-pipe Read FD\\(báo thức kết quả DB)};
+
+    \node[nqstate, text width=3.8cm, minimum height=4.4cm, fill=nqNavy!8] (sel) at (0, 0) {\textbf{Vòng lặp \texttt{select()}}\\[6pt]Theo dõi \texttt{readfds} \& \texttt{writefds}\\[6pt]\texttt{timeout = 1s}};
+
+    \node[nqbox, text width=4.0cm] (fsm) at (5.3, 2.0) {Cập nhật FSM phòng,\\Session Cache, RBAC};
+    \node[nqbox, text width=4.0cm] (tick) at (5.3, 0.0) {Chu kỳ 1s: Đếm lùi,\\ân hạn 300s, snapshot 10s};
+    \node[nqbox, text width=4.0cm] (dbq) at (5.3, -2.0) {Đẩy tác vụ SQL sang\\hàng đợi nhóm luồng DB};
+
+    \draw[nqarrow] (listen.east) -- (sel.west |- listen.east);
+    \draw[nqarrow] (clients.east) -- (sel.west);
+    \draw[nqarrow] (pipe.east) -- (sel.west |- pipe.east);
+    \draw[nqarrow] (sel.east |- fsm.west) -- (fsm.west);
+    \draw[nqarrow] (sel.east) -- (tick.west);
+    \draw[nqarrow] (sel.east |- dbq.west) -- (dbq.west);
+\end{tikzpicture}%
+}
+\caption{Cơ chế ghép kênh vào/ra tập trung bằng \texttt{select()} tại máy chủ NetQuiz}
+\label{fig:ch3_select_loop}
+\end{figure}
+
+Ngược lại, tại các tác nhân chỉ kết nối một phiên đơn như luồng mạng nền của máy trạm hoặc kịch bản kiểm thử, socket chặn tiêu chuẩn phối hợp với hai hàm trợ giúp \texttt{readn()} và \texttt{writen()} theo thiết kế kinh điển của Stevens \cite{stevens2003unix} giúp đọc và ghi đủ chính xác số byte mong muốn mà tự động thử lại khi bị ngắt bởi tín hiệu \texttt{EINTR}. Cách phân chia này kết hợp hài hòa sự đơn giản ở máy trạm với hiệu suất đồng thời cao ở máy chủ.
+
+\section{Giao thức tầng ứng dụng nhị phân và kiểm lỗi RFC~1071}
+\label{section:3.2}
+
+Do \gls{TCP} bản chất là một luồng byte liên tục không bảo tồn ranh giới bản tin của tầng ứng dụng \cite{NguyenThucHai, peterson2007computer}, một lần gọi hàm \texttt{read()} ở máy chủ có thể chỉ thu được một phần tiêu đề (hiện tượng phân mảnh -- \textit{fragmentation}), hoặc nhận gộp hai thông điệp liên tiếp trong cùng một lần đọc (hiện tượng dính gói -- \textit{packet coalescing}). Nếu không giải quyết dứt điểm bài toán ranh giới khung và toàn vẹn dữ liệu, lệnh nộp bài và lệnh sửa đáp án dễ bị phân tích sai lệch hoặc làm treo trạng thái chờ.
+
+Để giải quyết vấn đề đóng khung và tuần tự hóa dữ liệu, nhóm xem xét ba phương án: (i) sử dụng dấu phân cách kết thúc dòng (như ký tự xuống dòng hoặc cặp \texttt{\textbackslash r\textbackslash n}) kiểu HTTP/SMTP, (ii) dùng định dạng văn bản JSON đặt sau phần độ dài, và (iii) định nghĩa tiêu đề nhị phân kích thước cố định 16~byte đi kèm tải trọng phân tách trường bằng dấu gạch đứng có thoát ký tự. Phương án văn bản đơn thuần đòi hỏi phải thoát mọi ký tự xuống dòng trong nội dung câu hỏi dài nhiều đoạn và tiêu tốn thêm chi phí bộ phân tích cú pháp động dễ phát sinh lỗi tràn bộ nhớ trong C. Định dạng JSON trên C thuần yêu cầu thư viện ngoài nặng nề và làm tăng đáng kể kích thước bản tin khi truyền hàng loạt câu hỏi qua mạng.
+
+Do đó, nhóm thiết kế giao thức nhị phân cố định gồm phần tiêu đề 16~byte theo chuẩn thứ tự byte mạng Big-Endian (\textit{network byte order}) và phần tải trọng có độ dài tối đa 65.536~byte (64~KiB). Bố cục chi tiết từng byte của tiêu đề được minh họa trong Hình~\ref{fig:ch3_frame_layout}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}
+    % Trục bit 0..31
+    \foreach \b/\lbl in {0/Bit 0, 8/Bit 8, 16/Bit 16, 24/Bit 24} {
+        \node[font=\scriptsize, anchor=south west] at (\b*0.44 + 0.05, 3.3) {\lbl};
+    }
+    \node[font=\scriptsize, anchor=south east] at (14.08, 3.3) {Bit 31};
+
+    % Hàng 0: Bytes 0..3
+    \draw[thick, fill=blue!6] (0, 2.4) rectangle (3.52, 3.25) node[pos=.5, font=\scriptsize\bfseries] {\texttt{Magic[0]=0x54 ('T')}};
+    \draw[thick, fill=blue!6] (3.52, 2.4) rectangle (7.04, 3.25) node[pos=.5, font=\scriptsize\bfseries] {\texttt{Magic[1]=0x45 ('E')}};
+    \draw[thick, fill=cyan!8] (7.04, 2.4) rectangle (10.56, 3.25) node[pos=.5, font=\scriptsize\bfseries] {\texttt{Version=0x01}};
+    \draw[thick, fill=green!8] (10.56, 2.4) rectangle (14.08, 3.25) node[pos=.5, font=\scriptsize\bfseries] {\texttt{Opcode} (1B)};
+
+    % Hàng 1: Bytes 4..7
+    \draw[thick, fill=nqAmber!8] (0, 1.55) rectangle (14.08, 2.4) node[pos=.5, font=\footnotesize\bfseries] {\texttt{seq\_id} (4 byte, \texttt{uint32\_t} Big-Endian -- Mã định danh tuần tự yêu cầu)};
+
+    % Hàng 2: Bytes 8..11
+    \draw[thick, fill=nqBgLight] (0, 0.7) rectangle (14.08, 1.55) node[pos=.5, font=\footnotesize\bfseries] {\texttt{payload\_len} (4 byte, \texttt{uint32\_t} Big-Endian, $0 \le \text{len} \le 65536$)};
+
+    % Hàng 3: Bytes 12..15
+    \draw[thick, fill=red!6] (0, -0.15) rectangle (7.04, 0.7) node[pos=.5, font=\footnotesize\bfseries] {\texttt{checksum} (2 byte -- RFC 1071)};
+    \draw[thick, fill=gray!10] (7.04, -0.15) rectangle (14.08, 0.7) node[pos=.5, font=\footnotesize\bfseries] {\texttt{reserved} (2 byte, luôn = \texttt{0x0000})};
+
+    % Hàng 4: Payload
+    \draw[dashed, thick, fill=white] (0, -1.1) rectangle (14.08, -0.15) node[pos=.5, font=\footnotesize] {Tải trọng (\texttt{payload\_len} byte, định dạng UTF-8 phân tách bằng `\texttt{|}' có thoát ký tự)};
+\end{tikzpicture}%
+}
+\caption{Cấu trúc khung gói tin nhị phân 16~byte theo giao thức NetQuiz}
+\label{fig:ch3_frame_layout}
+\end{figure}
+
+Trên Hình~\ref{fig:ch3_frame_layout}, việc ghi và giải mã từng byte tường minh bằng thao tác dịch bit (thay vì gửi thẳng \texttt{struct} trong bộ nhớ) giúp giao thức độc lập hoàn toàn với cách căn chỉnh vùng nhớ (\textit{struct padding}) hoặc thứ tự byte giữa các kiến trúc CPU khác nhau. Các trường nhận diện gồm cặp byte \texttt{Magic} (\texttt{0x54}, \texttt{0x45}), phiên bản \texttt{0x01} và hai byte dự phòng \texttt{reserved = 0x0000} cho phép máy chủ loại bỏ ngay lập tức các gói rác hoặc lưu lượng không phải của NetQuiz ngay khi đọc đủ 16~byte đầu tiên.
+
+Để phát hiện lỗi hỏng dữ liệu ở lớp ứng dụng và tính nhất quán khung trống, mã kiểm lỗi 16~bit áp dụng thuật toán tổng bù một RFC~1071 \cite{rfc1071} trên vùng tải trọng. Dữ liệu tải trọng độ dài $L$~byte được chia thành các từ 16~bit ghép theo thứ tự Big-Endian (nếu $L$ lẻ thì chèn thêm byte \texttt{0x00} vào bên phải byte cuối); mọi từ 16~bit được cộng dồn vào thanh ghi 32~bit, phần nhớ tràn phía trên bit thứ 16 được cộng vòng ngược lại (\textit{end-around carry}) và đảo bit cuối cùng:
+\begin{equation}
+\label{eq:rfc1071}
+C = \overline{\left( \sum_{i=0}^{\lceil L/2 \rceil - 1} W_i \right)_{\text{1's-comp}}} \in [0, \text{0xFFFF}]
+\end{equation}
+Khi gói tin có tải trọng rỗng ($L = 0$, chẳng hạn các gói \texttt{REQ\_PING}, \texttt{REQ\_LOGOUT} hoặc \texttt{REQ\_NOTIFICATIONS}), giá trị tổng khởi tạo bằng 0 nên phép đảo bit cho kết quả chuẩn xác là \texttt{0xFFFF}. Phía nhận tính lại tổng tương tự và đối chiếu trực tiếp với trường \texttt{checksum}; bất kỳ sai khác nào đều khiến khung tin bị từ chối nhằm bảo vệ máy trạng thái nghiệp vụ.
+
+\section{Mô hình đa luồng POSIX và giao tiếp bất đồng bộ self-pipe}
+\label{section:3.3}
+
+Một nút thắt hiệu năng nghiêm trọng đã được nhận diện ở Chương~\ref{chapter:Requirements}: máy chủ thi cử nằm trong mạng \gls{LAN} cục bộ nhưng phải kết nối ra máy chủ cơ sở dữ liệu Supabase qua Internet với kết nối \gls{TLS}. Mỗi thao tác truy vấn hoặc cập nhật cơ sở dữ liệu thông qua \texttt{libpq} mất vài chục đến hàng trăm mili-giây; nếu thực hiện đồng bộ trực tiếp trong vòng lặp \texttt{select()}, toàn bộ phòng thi sẽ bị đóng băng trong suốt thời gian chờ \gls{SQL}, làm chậm nhịp cập nhật đáp án hoặc trễ gói thông báo hết giờ.
+
+Hai hướng kiến trúc bất đồng bộ được so sánh để giải quyết điểm nghẽn này: sử dụng tập hàm bất đồng bộ nội tại của \texttt{libpq} (\texttt{PQsendQuery}/\texttt{PQconsumeInput}) ghép trực tiếp vào \texttt{select()}, hoặc tách riêng một nhóm luồng công nhân cơ sở dữ liệu (\textit{DB Worker Pool}) giao tiếp qua hàng đợi khóa tương hỗ \texttt{pthread\_mutex\_t} và báo thức ngược về vòng lặp mạng bằng đường ống tự báo thức (\textit{self-pipe}). Phương án gọi \texttt{libpq} bất đồng bộ ngay trên vòng lặp mạng khiến mã quản lý phiên và đồng hồ phải chia sẻ không gian trạng thái với máy trạng thái kết nối lại của \gls{TLS} PostgreSQL, làm tăng độ phức tạp khi viết các giao dịch nhiều bước nguyên tử như đăng nhập hay chấm thi. Ngược lại, nhóm luồng công nhân tách rời cho phép mỗi luồng nền giữ một đối tượng kết nối \texttt{PGconn} chuyên biệt và thực thi trọn vẹn giao dịch \gls{SQL} tuần tự bằng API chặn chuẩn của \texttt{libpq} \cite{postgresql14} mà không làm rẽ nhánh phức tạp mã mạng.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.8cm]
+    \node[nqbox, text width=3.5cm, fill=blue!6] (main) at (-4.8, 0) {\textbf{Luồng chính (\texttt{select()})}\\[4pt]Quản lý socket, phiên,\\phòng thi, đồng hồ 1s};
+    \node[nqbox, text width=3.2cm, fill=nqAmber!10, draw=nqAmber] (reqq) at (0, 1.5) {\textbf{Hàng đợi Yêu cầu DB}\\(\texttt{mutex + cond})};
+    \node[nqbox, text width=3.2cm, fill=cyan!8, draw=nqTeal] (resq) at (0, -1.5) {\textbf{Hàng đợi Kết quả DB}\\(\texttt{mutex}) + \textbf{Self-Pipe}};
+    \node[nqbox, text width=3.6cm, fill=green!6, draw=nqGreen] (pool) at (4.9, 0) {\textbf{Nhóm 4 Luồng DB}\\[4pt]Mỗi luồng sở hữu 1 \texttt{PGconn}\\gắn kết nối \texttt{sslmode=require}};
+    \node[nqdb, minimum width=2.2cm] (pg) at (8.5, 0) {Supabase\\PostgreSQL};
+
+    \draw[nqarrow] (main.north) |- node[above, pos=0.6, font=\scriptsize] {1. Đẩy tác vụ (\texttt{enqueue})} (reqq.west);
+    \draw[nqarrow] (reqq.east) -| node[above, pos=0.4, font=\scriptsize] {2. \texttt{pthread\_cond\_wait}} (pool.north);
+    \draw[<->, thick, color=nqTeal] (pool.east) -- (pg.west);
+    \draw[nqarrow] (pool.south) |- node[below, pos=0.4, font=\scriptsize] {3. Đẩy kết quả \& \texttt{write(pipe[1], 1B)}} (resq.east);
+    \draw[nqarrow] (resq.west) -| node[below, pos=0.6, font=\scriptsize] {4. \texttt{select()} thức dậy tức thì} (main.south);
+\end{tikzpicture}%
+}
+\caption{Kiến trúc tách luồng cơ sở dữ liệu dùng hàng đợi POSIX và cơ chế \textit{self-pipe}}
+\label{fig:ch3_db_selfpipe}
+\end{figure}
+
+Nhờ mô hình phối hợp trên Hình~\ref{fig:ch3_db_selfpipe}, vòng lặp \texttt{select()} không cần chờ hết chu kỳ hết giờ 1~giây mới phát hiện tác vụ cơ sở dữ liệu đã hoàn thành: ngay khi một trong bốn luồng công nhân thực hiện xong truy vấn, luồng đó ghi một byte đánh dấu vào đầu ghi của đường ống nội bộ (\textit{self-pipe}). Do đầu đọc của đường ống nằm trong tập \texttt{readfds} của \texttt{select()}, luồng chính thức dậy gần như tức thì (mức dưới mili-giây) để xử lý kết quả, đối chiếu điều kiện còn hợp lệ của phiên và đưa gói tin trả lời vào hàng đợi gửi của client.
+
+\section{Nền tảng giao diện GTK+~3.0, GLib và đồ họa Cairo}
+\label{section:3.4}
+
+Yêu cầu hệ thống xác định ứng dụng máy trạm phải chạy trực tiếp trên máy tính phòng thực hành Linux hoặc WSLg, hiển thị đồng hồ đếm ngược mượt mà theo từng giây, tách biệt chế độ giao diện theo ba vai trò, hỗ trợ xác nhận thao tác quản trị nguy hiểm và vẽ đồ thị điểm số mà không cần cài đặt trình duyệt hoặc máy ảo ngôn ngữ ngoài. Về công nghệ giao diện cho ngôn ngữ C/C++ trên Linux, ba hướng lựa chọn phổ biến gồm ứng dụng web cục bộ kết hợp trình duyệt, thư viện Qt viết bằng C++ và bộ công cụ \gls{GTK} thuần C \cite{gtk3docs}.
+
+Lựa chọn web đòi hỏi nhúng thêm máy chủ HTTP cục bộ hoặc nền tảng Electron cồng kềnh; thư viện Qt lại buộc chuyển sang lập trình hướng đối tượng C++ và phát sinh tầng chuyển đổi rườm rà khi gọi chung tầng giao thức viết bằng C11. Ngược lại, \gls{GTK} cung cấp API C thuần nhất quán với phần còn lại của hệ thống, đi kèm thư viện nền tảng GLib quản lý chuỗi sự kiện chính (\textit{Main Loop}), các hộp thoại chuẩn (\texttt{GtkMessageDialog}, \texttt{GtkTreeView}, \texttt{GtkStack}) và vùng vẽ tùy biến \texttt{GtkDrawingArea} tích hợp sẵn thư viện đồ họa véc-tơ 2D Cairo \cite{gtk3docs, cairo_docs}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.8cm]
+    \node[nqbox, text width=3.9cm, fill=blue!6] (gtk) at (-4.8, -0.3) {\textbf{Luồng chính GTK+ 3.0}\\(\texttt{gtk\_main()})\\[3pt]Vẽ UI, bắt sự kiện nút bấm,\\đếm đồng hồ 1s, vẽ Cairo};
+    \node[nqbox, text width=3.6cm, fill=cyan!8, draw=nqTeal] (glib) at (0, 2.0) {\textbf{GLib Dispatch}\\(\texttt{g\_idle\_add()} /\\ \texttt{GAsyncQueue})};
+    \node[nqbox, text width=3.9cm, fill=nqAmber!10, draw=nqAmber] (netw) at (4.8, -0.3) {\textbf{Luồng mạng nền}\\(\texttt{pthread})\\[3pt]Gửi/nhận khung qua\\ \texttt{readn()}/\texttt{writen()}};
+
+    \draw[nqarrow] (gtk.east) -- node[above, font=\scriptsize] {Đưa yêu cầu gửi gói tin} (netw.west);
+    \draw[nqarrow] (netw.north) |- node[above, pos=0.72, font=\scriptsize] {Đẩy gói nhận/thông báo về} (glib.east);
+    \draw[nqarrow] (glib.west) -| node[above, pos=0.28, font=\scriptsize] {Thực thi an toàn trên UI Thread} (gtk.north);
+\end{tikzpicture}%
+}
+\caption{Mô hình phân tách luồng giao diện \gls{GTK} và luồng mạng tại máy trạm}
+\label{fig:ch3_gtk_threads}
+\end{figure}
+
+Nguyên tắc sống còn khi lập trình \gls{GTK} đa luồng là không bao giờ được thao tác trực tiếp lên các thành phần giao diện từ luồng mạng nền \cite{gtk3docs}. Như thể hiện ở Hình~\ref{fig:ch3_gtk_threads}, luồng mạng phụ xử lý các lệnh \texttt{protocol\_send\_frame()} và \texttt{protocol\_recv\_frame()} chặn trên TCP rồi đóng gói sự kiện phản hồi vào hàng đợi hoặc hàm \texttt{g\_idle\_add()} (hoặc kết hợp \texttt{GAsyncQueue} với \texttt{g\_timeout\_add()}) để vòng lặp GLib lấy ra cập nhật cửa sổ trên đúng luồng đồ họa chính. Đối với yêu cầu trực quan hóa dữ liệu ở Mục~2.3 và 2.4, bề mặt vẽ Cairo (\texttt{cairo\_t}) cung cấp khả năng dựng trục tọa độ, nhãn số liệu và chú giải sắc nét cho cả đồ thị đường tiến độ cá nhân lẫn biểu đồ cột năm khoảng phổ điểm thi.
+
+\section{Cơ sở dữ liệu PostgreSQL, thư viện libpq và bảo mật tầng dữ liệu}
+\label{section:3.5}
+
+Hệ thống thi trực tuyến đặt yêu cầu cao về tính toàn vẹn giao dịch (\textit{ACID}): chấm điểm và chống ghi trùng kết quả thi, bảo đảm người duyệt câu hỏi bắt buộc phải mang vai trò quản trị viên ngay cả khi bỏ qua lớp ứng dụng, lưu trữ linh hoạt danh sách câu hỏi và đáp án dạng mảng có cấu trúc cho tính năng phục hồi phiên, đồng thời bảo mật kênh kết nối từ máy chủ \gls{LAN} lên hạ tầng cơ sở dữ liệu đám mây Supabase.
+
+So với SQLite (chỉ phù hợp tệp đơn cục bộ, hạn chế cơ chế khóa đồng thời nhiều kết nối ghi và không hỗ trợ truy cập tập trung từ xa) hoặc sử dụng giao diện REST HTTP (\textit{PostgREST}) của Supabase từ ngôn ngữ C, việc kết nối trực tiếp tới nhân \textbf{PostgreSQL 14} trên Supabase thông qua thư viện C chuẩn \texttt{libpq} \cite{postgresql14} đem lại bốn ưu thế quyết định: (i) cho phép mở giao dịch \texttt{BEGIN ... COMMIT} nhiều bước kết hợp khóa hàng và truy vấn tham số hóa chống tiêm nhiễm \gls{SQL} (\textit{SQL Injection}) qua \texttt{PQexecParams()}; (ii) tận dụng kiểu dữ liệu \gls{JSONB} để lưu danh sách định danh câu hỏi và từ điển đáp án trong bảng \texttt{exam\_session\_snapshots} và \texttt{exam\_results}; (iii) hỗ trợ cài đặt kích hoạt PL/pgSQL (\textit{Trigger}) cưỡng chế quy tắc duyệt đề hai bước trực tiếp tại tầng dữ liệu; và (iv) kích hoạt cơ chế kiểm soát truy cập cấp hàng (\gls{RLS}) \cite{supabase_rls} nhằm cô lập hoàn toàn quyền truy cập trái phép từ bên ngoài qua khóa công khai của Supabase.
+
+Để bảo vệ dữ liệu truyền trên Internet giữa máy chủ phòng thi và cụm máy chủ Supabase, chuỗi kết nối \texttt{DATABASE\_URL} bắt buộc thiết lập tham số \texttt{sslmode=require} trên kênh truyền của \texttt{libpq}, đảm bảo mọi truy vấn tài khoản, mật khẩu băm và bài thi đều được mã hóa \gls{TLS} trong quá trình vận chuyển.
+
+\section{Nền tảng mật mã học OpenSSL, băm SHA-256 và RBAC}
+\label{section:3.6}
+
+Vì NetQuiz tự quản lý danh tính hoàn toàn tại máy chủ ứng dụng thay vì phụ thuộc Supabase Auth, các rủi ro bảo mật ở tầng xác thực và quản lý phiên đòi hỏi phải dùng công cụ mật mã chuẩn công nghiệp thay cho các hàm chuẩn C như \texttt{rand()} hay băm không muối. Thư viện \textbf{OpenSSL~3.0} \cite{openssl3} được tích hợp nhờ khả năng sinh chuỗi ngẫu nhiên an toàn về mặt mật mã qua hàm \texttt{RAND\_bytes()}, hàm băm \gls{SHA256} chuẩn FIPS~180-4 \cite{sha256_fips} và hàm \texttt{OPENSSL\_cleanse()} xóa sạch vùng nhớ đệm chứa mật khẩu rõ ngay sau khi đối chiếu nhằm tránh rò rỉ dữ liệu nhạy cảm trên ngăn xếp hoặc vùng nhớ tạm.
+
+Với mỗi tài khoản tạo mới, máy chủ sinh một chuỗi muối (\textit{salt}) ngẫu nhiên riêng biệt rồi tính giá trị băm \gls{SHA256} trên tổ hợp muối và mật khẩu trước khi ghi vào bảng \texttt{users}, giúp vô hiệu hóa hoàn toàn các bảng tra cứu băm dựng sẵn nếu cơ sở dữ liệu bị lộ. Mã phiên (\textit{token}) cấp sau đăng nhập gồm 32~ký tự thập lục phân (tương ứng 128~bit ngẫu nhiên từ \texttt{RAND\_bytes()}) đủ lớn để chống đoán mò trong thời gian sống phiên.
+
+Cuối cùng, mô hình \gls{RBAC} được kết hợp chặt chẽ cùng vòng đời phiên: thay vì kiểm tra phân quyền đơn lẻ rải rác, hệ thống định nghĩa bảng ánh xạ quyền theo mã lệnh ở lớp điều phối trung tâm để từ chối mặc định mọi yêu cầu không hợp lệ, sau đó mới ủy thác xuống tầng xử lý nghiệp vụ kiểm tra tiếp quyền sở hữu phòng thi hoặc tư cách thí sinh được chỉ định, tạo thành hàng rào phòng vệ nhiều lớp nhất quán xuyên suốt mã nguồn.
+
+Qua phân tích đối chiếu sáu nhóm công nghệ cốt lõi, Chương~3 đã chứng minh tính tương thích chặt chẽ giữa lựa chọn kỹ thuật (\texttt{C11}, \texttt{select()}, khung nhị phân 16~byte, nhóm luồng DB với \textit{self-pipe}, \gls{GTK}/Cairo, PostgreSQL qua \texttt{libpq} và OpenSSL~3.0) với toàn bộ bài toán hiệu năng, tin cậy và phân quyền của NetQuiz. Chương~\ref{chapter:DesignAndImpl} tiếp theo sẽ trình bày cụ thể bản thiết kế kiến trúc hệ thống, thiết kế chi tiết dữ liệu, quy trình cài đặt mã nguồn, thực nghiệm kiểm thử và hướng dẫn triển khai.
+
+\end{document}

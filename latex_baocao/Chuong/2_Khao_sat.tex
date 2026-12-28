@@ -1,0 +1,680 @@
+\documentclass[../DoAn.tex]{subfiles}
+\begin{document}
+
+Sau khi xác lập phạm vi bài toán và định hướng phát triển hệ thống NetQuiz ở Chương~\ref{chapter:Introduction}, chương này tiến hành khảo sát hiện trạng và phân tích chi tiết hệ thống yêu cầu nghiệp vụ. Trước hết, Mục~\ref{section:2.1} đối chiếu nhu cầu của ba nhóm người dùng phòng máy với các mô hình thi trắc nghiệm phổ biến hiện nay để rút ra những khoảng trống kỹ thuật cần giải quyết. Tiếp theo, Mục~\ref{section:2.2} khái quát hóa chức năng phần mềm thông qua biểu đồ ca sử dụng tổng quát, các biểu đồ phân rã theo phân hệ cùng hai quy trình nghiệp vụ cốt lõi. Từ khung tổng quan đó, Mục~\ref{section:2.3} đặc tả chi tiết bảy ca sử dụng trọng tâm nhất theo chuẩn kỹ thuật, trước khi Mục~\ref{section:2.4} hệ thống hóa các yêu cầu phi chức năng và ma trận kiểm soát truy cập theo vai trò.
+
+\section{Khảo sát hiện trạng}
+\label{section:2.1}
+
+Công tác khảo sát yêu cầu cho hệ thống NetQuiz được tổng hợp từ ba nguồn thông tin thực tế tại môi trường đào tạo đại học: (i) nhu cầu trực tiếp của các bên liên quan tại phòng thực hành gồm giảng viên ra đề/coi thi, sinh viên dự thi và cán bộ quản trị phòng máy; (ii) hiện trạng các nền tảng đánh giá trắc nghiệm đang được sử dụng phổ biến; và (iii) điều kiện hạ tầng mạng cục bộ tại các phòng máy thực hành tin học.
+
+Từ góc độ người sử dụng, giảng viên có nhu cầu xây dựng ngân hàng câu hỏi gắn nhãn rõ ràng theo môn học, chủ đề và ba mức độ nhận thức (Dễ, Trung bình, Khó), đồng thời tách biệt hoàn toàn câu hỏi dùng cho luyện tập với câu hỏi dành riêng cho kỳ thi chính thức để tránh lộ đề. Khi tổ chức kiểm tra trên lớp, giảng viên cần ấn định chính xác danh sách sinh viên đủ điều kiện vào phòng thay vì để người dùng tự do truy cập bằng mã phòng chung, cũng như có công cụ theo dõi tiến độ làm bài và xuất phổ điểm ngay sau khi thu bài. Về phía sinh viên, ngoài nhu cầu thi trực tuyến ổn định với đề bài được xáo thứ tự ngẫu nhiên, sinh viên cần chế độ tự luyện tập theo môn học kèm lời giải chi tiết sau nộp bài, và đặc biệt cần được bảo toàn thời gian làm bài lẫn các phương án đã chọn nếu dây mạng phòng máy gặp sự cố tiếp xúc lỏng hoặc mất kết nối cục bộ tạm thời. Trong khi đó, quản trị viên phòng máy cần một cơ chế quản trị tập trung để kiểm duyệt nội dung câu hỏi trước khi đưa vào sử dụng, cấp phát hoặc khóa tài khoản, theo dõi nhật ký thao tác và xử lý sự cố như buộc ngắt phiên bất thường hoặc đóng phòng thi kẹt trạng thái.
+
+Khi đối chiếu các hệ thống đang hiện hành gồm hình thức thi giấy truyền thống, hệ thống quản lý học tập nền web Moodle, dịch vụ biểu mẫu trực tuyến đám mây và phần mềm trắc nghiệm đơn lẻ chạy ngoại tuyến, mỗi giải pháp đều bộc lộ những giới hạn riêng khi đưa vào kịch bản phòng thi mạng \gls{LAN}. Kết quả so sánh đa tiêu chí giữa các hướng tiếp cận này với mục tiêu thiết kế của NetQuiz được tổng hợp trong Bảng~\ref{tab:ch2_comparison}.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{So sánh các hình thức thi trắc nghiệm hiện có và định hướng hệ thống NetQuiz}
+\label{tab:ch2_comparison}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.9cm} >{\centering\arraybackslash}p{1.55cm} >{\centering\arraybackslash}p{1.85cm} >{\centering\arraybackslash}p{1.85cm} >{\centering\arraybackslash}p{1.65cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Tiêu chí đánh giá} & \textbf{Thi giấy} & \textbf{Moodle Web} & \textbf{Biểu mẫu đám mây} & \textbf{Phần mềm offline} & \textbf{NetQuiz (Đề xuất)} \\
+\midrule
+Hoạt động khi ngắt Internet tại máy trạm & Có & Phụ thuộc máy chủ & Không & Có & Có (chỉ cần LAN tới Server) \\
+Kiểm soát băng thông \& độ trễ truyền tải & Không áp dụng & Trung bình (HTTP/JSON) & Kém (qua WAN) & Cao (cục bộ) & Cao (TCP nhị phân 16B) \\
+Đóng băng đồng hồ khi rớt mạng & Không áp dụng & Kém (đồng hồ chạy tiếp) & Mất đồng bộ & Không quản lý phiên & Có (3 lần $\times$ 300s ân hạn) \\
+Xáo câu \& phương án riêng từng thí sinh & Thủ công & Có & Hạn chế & Tùy phần mềm & Có (server sinh đề riêng) \\
+Tách kho câu \texttt{EXAM} và \texttt{PRACTICE} & Thủ công & Phải tự chia mục & Không & Hạn chế & Bắt buộc ở CSDL \\
+Duyệt đề 2 bước tách người soạn -- duyệt & Thủ công & Tùy cấu hình & Không & Không & Bắt buộc (Trigger CSDL) \\
+Chỉ định thí sinh vào phòng & Danh sách giấy & Theo khóa học & Bất kỳ có link & Không & Bắt buộc gán từng sinh viên \\
+Biểu đồ phổ điểm \& tiến độ tích hợp & Không & Báo cáo cơ bản & Thống kê thô & Không & Có (Cairo line/bar chart) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Từ kết quả phân tích trong Bảng~\ref{tab:ch2_comparison}, năm nhóm tính năng nền tảng mà NetQuiz bắt buộc phải giải quyết hoàn chỉnh bao gồm: (1) quản lý xác thực, phiên làm việc, phân quyền ba vai trò và quản trị hệ thống; (2) quản lý danh mục môn học và ngân hàng câu hỏi có quy trình kiểm duyệt hai bước; (3) quản lý vòng đời phòng thi chính thức gắn danh sách thí sinh chỉ định, cửa sổ chuẩn bị và đồng hồ đếm ngược cá nhân có khả năng đóng băng khi mất kết nối; (4) chế độ luyện tập tự do dùng nguồn câu hỏi độc lập với bài thi; và (5) tổng hợp lịch sử, phổ điểm, nhật ký hoạt động đa tầng cùng biểu đồ trực quan.
+
+\section{Tổng quan chức năng}
+\label{section:2.2}
+
+Mục này khái quát kiến trúc chức năng của phần mềm ở mức cao thông qua mô hình tác nhân và ca sử dụng trước khi đi sâu vào đặc tả từng kịch bản cụ thể ở Mục~\ref{section:2.3}.
+
+\subsection{Biểu đồ use case tổng quát}
+\label{subsection:2.2.1}
+
+Hệ thống NetQuiz tương tác trực tiếp với ba tác nhân con người chính tương ứng với ba vai trò được định nghĩa trong kiến trúc \gls{RBAC}, bao gồm \textbf{Thí sinh (\texttt{STUDENT})}, \textbf{Giáo viên (\texttt{TEACHER})} và \textbf{Quản trị viên (\texttt{ADMIN})}, bên cạnh tác nhân phụ thuộc về thời gian hệ thống (\textit{Timer Server}) chịu trách nhiệm kích hoạt hết giờ chuẩn bị, hết giờ làm bài cá nhân và hết hạn ân hạn mất kết nối. Biểu đồ ca sử dụng tổng quát được trình bày ở Hình~\ref{fig:uc_tong_quat}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.8cm]
+    % Khung hệ thống
+    \draw[rounded corners=6pt, thick, draw=nqNavy, fill=nqBgLight!40] (-4.4,-6.3) rectangle (4.4,5.4);
+    \node[font=\bfseries\small, text=nqNavy] at (0,5.0) {Hệ thống thi trực tuyến NetQuiz (LAN)};
+
+    % Tác nhân bên trái
+    \node[nqactor] (student) at (-7.0, 2.2) {Thí sinh\\(\texttt{STUDENT})};
+    \node[nqactor] (teacher) at (-7.0, -2.5) {Giáo viên\\(\texttt{TEACHER})};
+
+    % Tác nhân bên phải
+    \node[nqactor] (admin) at (7.0, 0.2) {Quản trị viên\\(\texttt{ADMIN})};
+    \node[nqactor, fill=nqAmber!12, draw=nqAmber] (timer) at (7.0, -4.2) {Bộ đếm thời gian\\(Server Timer)};
+
+    % Các Use Case mức cao
+    \node[nquc, minimum width=5.6cm] (uc_auth) at (0, 3.8) {Quản lý tài khoản và phân quyền};
+    \node[nquc, minimum width=5.6cm] (uc_prac) at (0, 2.2) {Luyện tập tự do và xem lịch sử};
+    \node[nquc, minimum width=5.6cm] (uc_take) at (0, 0.6) {Thực hiện bài thi và phục hồi phiên};
+    \node[nquc, minimum width=5.6cm] (uc_room) at (0, -1.0) {Quản lý phòng thi chính thức};
+    \node[nquc, minimum width=5.6cm] (uc_ques) at (0, -2.6) {Quản lý ngân hàng câu hỏi và môn học};
+    \node[nquc, minimum width=5.6cm] (uc_mon) at (0, -4.2) {Giám sát nhật ký, thống kê và kết quả};
+    \node[nquc, minimum width=5.6cm] (uc_notif) at (0, -5.5) {Nhận thông báo sự kiện hệ thống};
+
+    % Liên kết
+    \draw[thick, color=nqNavy] (student.east) -- (uc_auth.west);
+    \draw[thick, color=nqNavy] (student.east) -- (uc_prac.west);
+    \draw[thick, color=nqNavy] (student.east) -- (uc_take.west);
+    \draw[thick, color=nqNavy] (student.east) -- (uc_mon.west);
+    \draw[thick, color=nqNavy] (student.east) -- (uc_notif.west);
+
+    \draw[thick, color=nqTeal] (teacher.east) -- (uc_auth.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (uc_prac.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (uc_room.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (uc_ques.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (uc_mon.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (uc_notif.west);
+
+    \draw[thick, color=nqRed] (admin.west) -- (uc_auth.east);
+    \draw[thick, color=nqRed] (admin.west) -- (uc_room.east);
+    \draw[thick, color=nqRed] (admin.west) -- (uc_ques.east);
+    \draw[thick, color=nqRed] (admin.west) -- (uc_mon.east);
+    \draw[thick, color=nqRed] (admin.west) -- (uc_notif.east);
+
+    \draw[dashed, thick, color=nqAmber] (timer.west) -- (uc_take.east);
+    \draw[dashed, thick, color=nqAmber] (timer.west) -- (uc_room.east);
+\end{tikzpicture}%
+}
+\caption{Biểu đồ use case tổng quát của hệ thống NetQuiz}
+\label{fig:uc_tong_quat}
+\end{figure}
+
+Trong sơ đồ ở Hình~\ref{fig:uc_tong_quat}, mỗi tác nhân đảm nhận một tập quyền hạn phân tách rõ ràng:
+\begin{itemize}[leftmargin=2em]
+    \item \textbf{Thí sinh (\texttt{STUDENT}):} Là người dùng có quyền tự đăng ký tài khoản mới ở màn hình đăng nhập, đăng nhập, đổi mật khẩu, xem danh sách phòng thi được chỉ định, tham gia sảnh thi, thực hiện bài thi chính thức (kèm phục hồi phiên khi mất mạng), tham gia chế độ luyện tập, xem lại điểm cá nhân sau khi phòng kết thúc, xem lịch sử với biểu đồ tiến độ và nhận thông báo hệ thống.
+    \item \textbf{Giáo viên (\texttt{TEACHER}):} Không được tự đăng ký bên ngoài mà do Quản trị viên cấp tài khoản. Giáo viên chịu trách nhiệm soạn thảo câu hỏi trạng thái nháp và gửi duyệt, xem danh mục môn học, tạo phòng thi chính thức theo cơ cấu độ khó, chỉ định danh sách thí sinh, khởi chạy ca thi, theo dõi kết quả cùng biểu đồ phổ điểm của các phòng do chính mình tạo, đồng thời được phép sử dụng chế độ luyện tập.
+    \item \textbf{Quản trị viên (\texttt{ADMIN}):} Nắm quyền điều phối và kiểm toán cao nhất nhưng bị cấm soạn câu hỏi, tạo phòng hay làm bài thi nhằm bảo đảm tính khách quan. Quản trị viên quản lý toàn bộ tài khoản người dùng, quản lý danh mục môn học, phê duyệt hoặc từ chối câu hỏi đang chờ duyệt, can thiệp đóng/hủy phòng khi có sự cố, ngắt kết nối phiên vi phạm, xem nhật ký hệ thống và thống kê toàn cục.
+    \item \textbf{Bộ đếm thời gian máy chủ (\textit{Server Timer}):} Tác nhân logic nội tại của vòng lặp \texttt{select()}, tự động đóng cửa sổ chuẩn bị 5~phút và ghi nhận điểm 0 cho thí sinh vắng mặt, tự động chấm nộp bài khi hết giờ cá nhân hoặc khi vượt quá 300~giây ân hạn mất kết nối.
+\end{itemize}
+
+Ba cụm use case trọng tâm trong Hình~\ref{fig:uc_tong_quat} tiếp tục được phân rã chi tiết ở các tiểu mục kế tiếp gồm: Quản lý tài khoản và phân quyền, Quản lý ngân hàng câu hỏi và môn học, và Quản lý phòng thi cùng quy trình làm bài.
+
+\subsection{Biểu đồ use case phân rã Quản lý tài khoản và phân quyền}
+\label{subsection:2.2.2}
+
+Cụm chức năng quản lý danh tính, phiên đăng nhập và phân quyền quản trị được phân rã chi tiết trong Hình~\ref{fig:uc_auth_split}. Các thao tác xác thực cơ bản như đăng nhập, đăng xuất và đổi mật khẩu dùng chung cho cả ba vai trò, trong khi tự đăng ký chỉ mở cho khách vãng lai nhằm tạo tài khoản \texttt{STUDENT}, còn toàn bộ các ca sử dụng quản trị tài khoản chỉ dành riêng cho tác nhân \texttt{ADMIN}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}
+    \draw[rounded corners=6pt, thick, draw=nqNavy, fill=nqBgLight!35] (-5.0,-4.6) rectangle (5.0,4.7);
+    \node[font=\bfseries\small, text=nqNavy] at (0,4.3) {Phân rã: Quản lý tài khoản và phân quyền};
+
+    \node[nqactor] (guest) at (-7.6, 2.7) {Người dùng mới\\(Chưa đăng nhập)};
+    \node[nqactor] (any) at (-7.6, -0.8) {Người dùng\\hợp lệ (3 role)};
+    \node[nqactor] (admin) at (7.6, -0.3) {Quản trị viên\\(\texttt{ADMIN})};
+
+    \node[nquc, minimum width=4.0cm] (reg) at (-2.45, 3.2) {Tự đăng ký (\texttt{STUDENT})};
+    \node[nquc, minimum width=4.0cm] (login) at (-2.45, 1.8) {Đăng nhập \& Lockout};
+    \node[nquc, minimum width=4.0cm] (reconn) at (-2.45, 0.4) {Khôi phục phiên};
+    \node[nquc, minimum width=4.0cm] (chpwd) at (-2.45, -1.0) {Đổi mật khẩu};
+    \node[nquc, minimum width=4.0cm] (logout) at (-2.45, -2.4) {Đăng xuất \& hủy phiên};
+
+    \node[nquc, minimum width=4.2cm] (createu) at (2.45, 3.2) {Tạo tài khoản mới};
+    \node[nquc, minimum width=4.2cm] (updu) at (2.45, 1.8) {Khóa/Mở \& Đổi vai trò};
+    \node[nquc, minimum width=4.2cm] (guard) at (2.45, 0.2) {Bảo vệ ADMIN cuối};
+    \node[nquc, minimum width=4.2cm] (resetp) at (2.45, -1.2) {Đặt lại mật khẩu tạm};
+    \node[nquc, minimum width=4.2cm] (kick) at (2.45, -2.5) {Ngắt phiên (\textit{Kick})};
+    \node[nquc, minimum width=4.2cm] (listu) at (2.45, -3.7) {Lọc/tìm người dùng};
+
+    \draw[thick, color=nqNavy] (guest.east) -- (reg.west);
+    \draw[thick, color=nqNavy] (guest.east) -- (login.west);
+    \draw[thick, color=nqTeal] (any.east) -- (reconn.west);
+    \draw[thick, color=nqTeal] (any.east) -- (chpwd.west);
+    \draw[thick, color=nqTeal] (any.east) -- (logout.west);
+
+    \draw[thick, color=nqRed] (admin.west) -- (createu.east);
+    \draw[thick, color=nqRed] (admin.west) -- (updu.east);
+    \draw[thick, color=nqRed] (admin.west) -- (resetp.east);
+    \draw[thick, color=nqRed] (admin.west) -- (kick.east);
+    \draw[thick, color=nqRed] (admin.west) -- (listu.east);
+
+    \draw[-{Stealth[length=2mm]}, dashed, thick, color=nqAmber] (updu.south) -- (guard.north)
+        node[midway, right, font=\scriptsize\itshape] {$\ll$include$\gg$};
+\end{tikzpicture}%
+}
+\caption{Biểu đồ use case phân rã chức năng Quản lý tài khoản và phân quyền}
+\label{fig:uc_auth_split}
+\end{figure}
+
+Đáng chú ý trên Hình~\ref{fig:uc_auth_split}, thao tác khóa tài khoản hoặc hạ vai trò luôn bao hàm (\textit{include}) bước kiểm tra bảo vệ \texttt{ADMIN} cuối cùng: máy chủ từ chối mọi yêu cầu làm cho hệ thống còn ít hơn một tài khoản quản trị đang hoạt động, đồng thời ngăn chặn quản trị viên tự khóa hoặc tự hạ quyền chính mình và tự động thu hồi mọi phiên đang mở của đối tượng vừa bị khóa hay đổi mật khẩu.
+
+\subsection{Biểu đồ use case phân rã Quản lý ngân hàng câu hỏi và môn học}
+\label{subsection:2.2.3}
+
+Quy trình chuẩn bị học liệu phục vụ thi và luyện tập dựa trên mô hình tách biệt vai trò biên soạn với vai trò phê duyệt. Cấu trúc phân rã các ca sử dụng thuộc nhóm này được minh họa trong Hình~\ref{fig:uc_ques_split}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}
+    \draw[rounded corners=6pt, thick, draw=nqNavy, fill=nqBgLight!35] (-4.4,-3.8) rectangle (4.4,3.8);
+    \node[font=\bfseries\small, text=nqNavy] at (0,3.4) {Phân rã: Quản lý ngân hàng câu hỏi \& môn học};
+
+    \node[nqactor] (teacher) at (-6.9, 1.0) {Giáo viên\\(\texttt{TEACHER})};
+    \node[nqactor] (student) at (-6.9, -2.0) {Thí sinh\\(\texttt{STUDENT})};
+    \node[nqactor] (admin) at (6.9, 0.2) {Quản trị viên\\(\texttt{ADMIN})};
+
+    \node[nquc, minimum width=5.2cm] (addq) at (0, 2.5) {Thêm câu hỏi mới (\texttt{DRAFT})};
+    \node[nquc, minimum width=5.2cm] (editq) at (0, 1.3) {Sửa câu \texttt{DRAFT} của mình};
+    \node[nquc, minimum width=5.2cm] (subr) at (0, 0.1) {Gửi duyệt (\texttt{UNDER\_REVIEW})};
+    \node[nquc, minimum width=5.2cm] (listq) at (0, -1.1) {Xem/lọc câu hỏi theo phạm vi};
+    \node[nquc, minimum width=5.2cm] (revq) at (0, -2.3) {Duyệt (\texttt{APPROVED}) / Từ chối (\texttt{DRAFT})};
+    \node[nquc, minimum width=5.2cm] (subj) at (0, -3.3) {Quản lý / Xem danh mục môn học};
+
+    \draw[thick, color=nqTeal] (teacher.east) -- (addq.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (editq.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (subr.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (listq.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (subj.west);
+
+    \draw[thick, color=nqNavy] (student.east) -- (subj.west);
+
+    \draw[thick, color=nqRed] (admin.west) -- (listq.east);
+    \draw[thick, color=nqRed] (admin.west) -- (revq.east);
+    \draw[thick, color=nqRed] (admin.west) -- (subj.east);
+\end{tikzpicture}%
+}
+\caption{Biểu đồ use case phân rã chức năng Quản lý ngân hàng câu hỏi và môn học}
+\label{fig:uc_ques_split}
+\end{figure}
+
+Trên Hình~\ref{fig:uc_ques_split}, Giáo viên chỉ nhìn thấy câu hỏi do bản thân tạo ở mọi trạng thái cùng các câu hỏi đã đạt trạng thái \texttt{APPROVED}, nhưng chỉ được phép chỉnh sửa nội dung khi câu hỏi còn ở trạng thái \texttt{DRAFT}. Khi gửi duyệt sang \texttt{UNDER\_REVIEW}, chỉ Quản trị viên mới có quyền phê duyệt hoặc trả lại về \texttt{DRAFT} kèm trường ghi chú \texttt{review\_note}. Đối với danh mục môn học, cả Giáo viên và Thí sinh chỉ có quyền xem danh sách môn đang hiển thị, còn quyền thêm hoặc ẩn môn học thuộc về Quản trị viên.
+
+\subsection{Biểu đồ use case phân rã Quản lý phòng thi và làm bài}
+\label{subsection:2.2.4}
+
+Hoạt động thi chính thức bao gồm sự phối hợp đồng bộ giữa khâu tổ chức phòng của Giáo viên, quá trình tham gia bài thi của Thí sinh và quyền can thiệp khẩn cấp của Quản trị viên, được phân rã trong Hình~\ref{fig:uc_exam_split}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}
+    \draw[rounded corners=6pt, thick, draw=nqNavy, fill=nqBgLight!35] (-4.7,-4.6) rectangle (4.7,4.5);
+    \node[font=\bfseries\small, text=nqNavy] at (0,4.1) {Phân rã: Quản lý phòng thi và làm bài};
+
+    \node[nqactor] (teacher) at (-7.2, 2.0) {Giáo viên\\(\texttt{TEACHER})};
+    \node[nqactor] (student) at (-7.2, -1.6) {Thí sinh\\(\texttt{STUDENT})};
+    \node[nqactor] (admin) at (7.2, 1.0) {Quản trị viên\\(\texttt{ADMIN})};
+
+    \node[nquc, minimum width=5.4cm] (croom) at (0, 3.2) {Tạo phòng \& kiểm tra kho câu \texttt{EXAM}};
+    \node[nquc, minimum width=5.4cm] (assign) at (0, 2.1) {Tìm kiếm \& chỉ định danh sách thí sinh};
+    \node[nquc, minimum width=5.4cm] (start) at (0, 1.0) {Bắt đầu ca thi (\texttt{WAITING} $\rightarrow$ \texttt{RUNNING})};
+    \node[nquc, minimum width=5.4cm] (lroom) at (0, -0.1) {Xem danh sách phòng theo quyền};
+    \node[nquc, minimum width=5.4cm] (join) at (0, -1.2) {Vào / rời sảnh phòng thi};
+    \node[nquc, minimum width=5.4cm] (ready) at (0, -2.3) {Xác nhận sẵn sàng \& nhận đề đã xáo};
+    \node[nquc, minimum width=5.4cm] (ans) at (0, -3.3) {Chọn/đổi đáp án \& nộp bài thi};
+    \node[nquc, minimum width=5.4cm] (close) at (0, -4.2) {Đóng / hủy phòng cưỡng chế};
+
+    \draw[thick, color=nqTeal] (teacher.east) -- (croom.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (assign.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (start.west);
+    \draw[thick, color=nqTeal] (teacher.east) -- (lroom.west);
+
+    \draw[thick, color=nqNavy] (student.east) -- (lroom.west);
+    \draw[thick, color=nqNavy] (student.east) -- (join.west);
+    \draw[thick, color=nqNavy] (student.east) -- (ready.west);
+    \draw[thick, color=nqNavy] (student.east) -- (ans.west);
+
+    \draw[thick, color=nqRed] (admin.west) -- (lroom.east);
+    \draw[thick, color=nqRed] (admin.west) -- (close.east);
+\end{tikzpicture}%
+}
+\caption{Biểu đồ use case phân rã chức năng Quản lý phòng thi và làm bài}
+\label{fig:uc_exam_split}
+\end{figure}
+
+Mô hình phân rã ở Hình~\ref{fig:uc_exam_split} thể hiện rõ nguyên tắc phòng thi đóng: sinh viên không thể tự ý tham gia phòng nếu chưa được chủ phòng gán trước qua ca sử dụng chỉ định thí sinh. Ngoài ra, thao tác đóng hoặc hủy phòng trước hạn được tách riêng khỏi quyền của chủ phòng thông thường để tránh gián đoạn nhầm phiên thi đang chạy, chỉ cho phép Quản trị viên thực hiện khi cần xử lý sự cố vận hành.
+
+\subsection{Quy trình nghiệp vụ}
+\label{subsection:2.2.5}
+
+Để làm rõ sự phối hợp liên hoàn giữa nhiều ca sử dụng và nhiều vai trò người dùng trong thực tế vận hành, phần này mô tả hai quy trình nghiệp vụ then chốt của hệ thống NetQuiz bằng biểu đồ hoạt động đa làn (\textit{swimlane activity diagram}).
+
+Quy trình đầu tiên là \textbf{tổ chức một ca thi chính thức khép kín}, kết nối chuỗi nghiệp vụ từ lúc chuẩn bị phòng, phân bổ đề, tổ chức thi, xử lý đóng băng mất kết nối cho tới lúc chấm điểm và kết thúc phòng. Diễn biến luồng hoạt động giữa Giáo viên, Máy chủ NetQuiz và Thí sinh được minh họa trong Hình~\ref{fig:act_exam_workflow}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.55cm]
+    % Đường phân làn
+    \draw[dashed, color=nqBorder] (-3.2, 0.8) -- (-3.2, -10.8);
+    \draw[dashed, color=nqBorder] (3.2, 0.8) -- (3.2, -10.8);
+    \node[font=\bfseries\small, text=nqTeal] at (-5.6, 0.5) {Giáo viên (\texttt{TEACHER})};
+    \node[font=\bfseries\small, text=nqNavy] at (0.0, 0.5) {Máy chủ NetQuiz};
+    \node[font=\bfseries\small, text=nqRed] at (5.6, 0.5) {Thí sinh (\texttt{STUDENT})};
+
+    % Nút bắt đầu
+    \node[circle, fill=nqNavy, inner sep=3.5pt] (start) at (-5.6, -0.3) {};
+
+    % Hoạt động
+    \node[nqstate, text width=3.8cm] (t1) at (-5.6, -1.2) {Tạo phòng, cấu hình số câu, độ khó};
+    \node[nqstate, text width=3.8cm] (t2) at (-5.6, -2.5) {Chỉ định danh sách thí sinh \texttt{ACTIVE}};
+    \node[nqstate, text width=3.8cm] (t3) at (-5.6, -3.8) {Bấm Bắt đầu phòng thi};
+
+    \node[nqbox, text width=4.6cm] (s1) at (0, -1.2) {Kiểm tra đủ câu \texttt{APPROVED/EXAM}; lưu phòng \texttt{WAITING}};
+    \node[nqbox, text width=4.6cm] (s2) at (0, -2.5) {Ghi \texttt{room\_participants} (\texttt{ASSIGNED})};
+    \node[nqbox, text width=4.6cm] (s3) at (0, -3.8) {Chuyển \texttt{RUNNING}, mở cửa sổ chuẩn bị 300s};
+    \node[nqbox, text width=4.6cm] (s4) at (0, -5.2) {Sinh đề riêng đã xáo câu/đáp án; khởi động đồng hồ cá nhân};
+    \node[nqbox, text width=4.6cm] (s5) at (0, -6.7) {Lưu Cache \& Snapshot mỗi 10s; đóng băng nếu đứt TCP};
+    \node[nqbox, text width=4.6cm] (s6) at (0, -8.2) {Chấm điểm (nộp/hết giờ/hết ân hạn) \& ghi 0đ người vắng};
+    \node[nqbox, text width=4.6cm] (s7) at (0, -9.6) {Đủ mọi kết quả $\rightarrow$ chuyển phòng sang \texttt{FINISHED}};
+
+    \node[nqstate, text width=3.8cm] (st1) at (5.6, -2.5) {Thấy phòng được giao \& vào sảnh chờ};
+    \node[nqstate, text width=3.8cm] (st2) at (5.6, -3.8) {Nhận màn hình chờ 5 phút (hoặc vào trễ trong 300s)};
+    \node[nqstate, text width=3.8cm] (st3) at (5.6, -5.2) {Bấm Sẵn sàng $\rightarrow$ nhận đề \& gửi \texttt{ACK\_EXAM\_RCV}};
+    \node[nqstate, text width=3.8cm] (st4) at (5.6, -6.7) {Chọn/sửa đáp án; mất mạng thì Reconnect trong 300s};
+    \node[nqstate, text width=3.8cm] (st5) at (5.6, -8.2) {Nộp bài (hoặc hệ thống tự thu bài)};
+    \node[nqstate, text width=3.8cm] (st6) at (5.6, -9.6) {Xem điểm cá nhân sau khi phòng kết thúc};
+
+    \node[nqstate, text width=3.8cm] (t4) at (-5.6, -9.6) {Xem bảng điểm \& phổ điểm Cairo phòng mình};
+
+    % Mũi tên
+    \draw[nqarrow] (start) -- (t1);
+    \draw[nqarrow] (t1) -- (s1);
+    \draw[nqarrow] (s1) -- (t2);
+    \draw[nqarrow] (t2) -- (s2);
+    \draw[nqarrow] (s2) -- (st1);
+    \draw[nqarrow] (s2) -- (t3);
+    \draw[nqarrow] (t3) -- (s3);
+    \draw[nqarrow] (s3) -- (st2);
+    \draw[nqarrow] (st2) -- (st3);
+    \draw[nqarrow] (st3) -- (s4);
+    \draw[nqarrow] (s4) -- (st4);
+    \draw[nqarrow] (st4) -- (s5);
+    \draw[nqarrow] (st4) -- (st5);
+    \draw[nqarrow] (st5) -- (s6);
+    \draw[nqarrow] (s6) -- (s7);
+    \draw[nqarrow] (s7) -- (t4);
+    \draw[nqarrow] (s7) -- (st6);
+\end{tikzpicture}%
+}
+\caption{Biểu đồ hoạt động quy trình nghiệp vụ tổ chức một ca thi chính thức}
+\label{fig:act_exam_workflow}
+\end{figure}
+
+Theo Hình~\ref{fig:act_exam_workflow}, một điểm thiết kế quan trọng của quy trình là tách biệt thời điểm kết thúc phòng (\texttt{FINISHED}) khỏi thời điểm từng thí sinh nộp bài. Ngay cả khi thời lượng làm bài tiêu chuẩn của phòng đã trôi qua, nếu còn thí sinh đang bị đóng băng đồng hồ và vẫn nằm trong thời gian ân hạn 300~giây hoặc mới kết nối lại để dùng nốt quỹ thời gian cá nhân, máy chủ tiếp tục giữ phòng ở trạng thái \texttt{RUNNING} và chỉ chuyển sang \texttt{FINISHED} khi toàn bộ thí sinh trong bảng \texttt{room\_participants} đã có bản ghi kết quả tương ứng.
+
+Quy trình nghiệp vụ thứ hai là \textbf{soạn thảo và kiểm duyệt câu hỏi hai bước} giữa Giáo viên, Tầng kích hoạt cơ sở dữ liệu và Quản trị viên, được mô tả ở Hình~\ref{fig:act_question_workflow}. Quy trình này bảo đảm mọi câu hỏi sử dụng trong đề thi hoặc luyện tập đều trải qua ít nhất hai cặp mắt thẩm định độc lập.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.55cm]
+    \draw[dashed, color=nqBorder] (-2.9, 0.8) -- (-2.9, -6.9);
+    \draw[dashed, color=nqBorder] (2.9, 0.8) -- (2.9, -6.9);
+    \node[font=\bfseries\small, text=nqTeal] at (-5.3, 0.5) {Giáo viên (\texttt{TEACHER})};
+    \node[font=\bfseries\small, text=nqNavy] at (0.0, 0.5) {Server \& CSDL PostgreSQL};
+    \node[font=\bfseries\small, text=nqRed] at (5.3, 0.5) {Quản trị viên (\texttt{ADMIN})};
+
+    \node[circle, fill=nqNavy, inner sep=3.5pt] (start) at (-5.3, -0.3) {};
+    \node[nqstate, text width=3.6cm] (t1) at (-5.3, -1.2) {Soạn câu hỏi (\texttt{PRACTICE}/\texttt{EXAM}), chọn độ khó 1--3};
+    \node[nqbox, text width=4.4cm] (s1) at (0, -1.2) {Lưu bảng \texttt{questions} trạng thái \texttt{DRAFT}};
+    \node[nqstate, text width=3.6cm] (t2) at (-5.3, -2.6) {Chỉnh sửa hoàn thiện \& bấm Gửi duyệt};
+    \node[nqbox, text width=4.4cm] (s2) at (0, -2.6) {Kiểm tra sở hữu; chuyển sang \texttt{UNDER\_REVIEW}};
+    \node[nqstate, text width=3.6cm] (a1) at (5.3, -2.6) {Mở hàng đợi duyệt \& kiểm tra nội dung, đáp án};
+    \node[diamond, aspect=2.2, draw=nqAmber, fill=yellow!8, thick, font=\footnotesize\bfseries, align=center] (dec) at (5.3, -4.2) {Đạt chuẩn?};
+    \node[nqbox, text width=4.4cm] (s3) at (0, -4.2) {Cập nhật \texttt{DRAFT} kèm \texttt{review\_note}};
+    \node[nqstate, text width=3.6cm] (t3) at (-5.3, -4.2) {Xem góp ý \& sửa lại câu hỏi};
+    \node[nqbox, text width=4.4cm] (s4) at (0, -5.8) {Trigger kiểm tra \texttt{approved\_by} là \texttt{ADMIN}; lưu \texttt{APPROVED}};
+
+    \draw[nqarrow] (start) -- (t1);
+    \draw[nqarrow] (t1) -- (s1);
+    \draw[nqarrow] (s1) -- (t2);
+    \draw[nqarrow] (t2) -- (s2);
+    \draw[nqarrow] (s2) -- (a1);
+    \draw[nqarrow] (a1) -- (dec);
+    \draw[nqarrow] (dec.west) -- node[above, font=\scriptsize] {Từ chối} (s3.east);
+    \draw[nqarrow] (s3.west) -- (t3.east);
+    \draw[nqarrow] (t3.north) -- (t2.south);
+    \draw[nqarrow] (dec.south) |- node[near end, above, font=\scriptsize] {Phê duyệt} (s4.east);
+\end{tikzpicture}%
+}
+\caption{Biểu đồ hoạt động quy trình nghiệp vụ kiểm duyệt câu hỏi hai bước}
+\label{fig:act_question_workflow}
+\end{figure}
+
+Nhờ cơ chế phản hồi trên Hình~\ref{fig:act_question_workflow}, hệ thống không sinh thêm trạng thái dư thừa kiểu từ chối vĩnh viễn mà đưa câu hỏi về lại \texttt{DRAFT} kèm ghi chú sửa đổi, cho phép Giáo viên chỉnh sửa và tái trình duyệt liên tục cho tới khi đạt chất lượng chuyên môn. Đồng thời, ngay cả trong tình huống mã tầng ứng dụng gặp lỗi phân quyền, hàm trigger \texttt{enforce\_question\_approver()} trên PostgreSQL vẫn khóa cứng mọi lệnh cập nhật thành \texttt{APPROVED} nếu định danh người duyệt không mang vai trò \texttt{ADMIN}.
+
+\section{Đặc tả chức năng}
+\label{section:2.3}
+
+Dựa trên bảy nhóm nghiệp vụ cốt lõi quyết định tính đúng đắn, an toàn và khả năng phục hồi sự cố của hệ thống NetQuiz, mục này đặc tả chi tiết bảy ca sử dụng trọng tâm (từ \texttt{UC01} đến \texttt{UC07}); năm ca sử dụng mở rộng còn lại liên quan đến quản trị môn học, lịch sử, nhật ký và can thiệp phòng được bổ sung đầy đủ trong Phụ lục~\ref{appendix:ExtraUC}.
+
+\subsection{UC01: Đăng nhập và khôi phục phiên kết nối}
+\label{subsection:uc01}
+
+Ca sử dụng \texttt{UC01} đảm nhận vai trò cổng kiểm soát danh tính đầu vào, phát hành mã phiên 32~ký tự thập lục phân và bảo vệ tài khoản trước nguy cơ dò mật khẩu. Đặc tả chi tiết được trình bày ở Bảng~\ref{tab:uc01}.
+
+\begin{table}[htbp]
+\centering
+\caption{Đặc tả ca sử dụng UC01 -- Đăng nhập và khôi phục phiên kết nối}
+\label{tab:uc01}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC01 -- Đăng nhập và khôi phục phiên kết nối} \\
+\midrule
+Tác nhân chính & Người dùng hợp lệ (\texttt{STUDENT}, \texttt{TEACHER}, \texttt{ADMIN}). \\
+\midrule
+Tiền điều kiện & Client đã kết nối \gls{TCP} tới \texttt{exam\_server} và hiển thị màn hình đăng nhập (hoặc vừa thiết lập lại kết nối mang theo token phiên cũ). \\
+\midrule
+Luồng sự kiện chính (Đăng nhập mới) &
+1. Người dùng nhập tên đăng nhập (\textit{username}) và mật khẩu trên giao diện \gls{GTK} và nhấn Đăng nhập.\newline
+2. Client đóng gói bản tin \texttt{REQ\_LOGIN} (mã lệnh \texttt{0x03}) gửi lên máy chủ.\newline
+3. Máy chủ đẩy tác vụ sang nhóm luồng cơ sở dữ liệu kiểm tra tài khoản trong giao dịch \gls{SQL}: băm mật khẩu với \textit{salt} lưu trong bảng \texttt{users} bằng \gls{SHA256} và so sánh hằng thời gian với \texttt{password\_hash}.\newline
+4. Xác thực thành công: máy chủ xóa đếm sai (\texttt{failed\_attempts = 0}), cập nhật \texttt{last\_login\_at}, sinh ngẫu nhiên token 32~ký tự hex qua OpenSSL, tạo bản ghi phiên trong bộ nhớ (\texttt{auth\_session}) và trả về \texttt{RES\_LOGIN} (\texttt{0x04}) kèm \textit{role}, \textit{full\_name} và cờ \texttt{must\_change\_pwd}.\newline
+5. Client lưu token phiên, ghi nhật ký thiết bị đầu cuối và chuyển sang bảng điều khiển tương ứng theo vai trò (hoặc hộp thoại bắt buộc đổi mật khẩu nếu \texttt{must\_change\_pwd = 1}). \\
+\midrule
+Luồng sự kiện thay thế &
+\textbf{A1 -- Khôi phục phiên (\texttt{REQ\_RECONNECT}):} Khi mất kết nối tạm thời lúc đang làm bài hoặc đang đăng nhập, client mở socket \gls{TCP} mới và gửi \texttt{REQ\_RECONNECT} (\texttt{0x06}) kèm token cũ. Nếu phiên còn hiệu lực trong bộ nhớ hoặc khôi phục được từ \texttt{exam\_session\_snapshots}, máy chủ trả \texttt{RES\_RECONNECT} (\texttt{0x07}) kèm trạng thái làm bài đóng băng. \\
+\midrule
+Luồng sự kiện phát sinh (Lỗi) &
+\textbf{E1 -- Sai mật khẩu:} Máy chủ tăng \texttt{failed\_attempts} và trả \texttt{RES\_ERROR}. Khi sai liên tiếp 5~lần, tài khoản tự chuyển sang \texttt{LOCKED}, ngoại trừ trường hợp tài khoản là \texttt{ADMIN} đang hoạt động duy nhất trong hệ thống thì không bị khóa để tránh mất quyền quản trị.\newline
+\textbf{E2 -- Tài khoản bị khóa hoặc chờ duyệt:} Máy chủ từ chối với lỗi \texttt{ACCOUNT\_LOCKED} và ghi log \texttt{FAIL}.\newline
+\textbf{E3 -- Client ngắt kết nối giữa lúc chờ DB:} Luồng chính kiểm tra cặp \textit{file descriptor} và chỉ số thế hệ kết nối (\textit{generation}) trước khi cấp phiên; nếu client đã đóng socket thì hủy kết quả tạo phiên nhằm chống rò rỉ bảng phiên. \\
+\midrule
+Hậu điều kiện & Phiên làm việc gắn vai trò được kích hoạt và ánh xạ duy nhất với socket hiện tại; sự kiện đăng nhập được ghi vào \texttt{activity\_logs}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{UC02: Quản lý tài khoản và bảo vệ quản trị viên cuối cùng}
+\label{subsection:uc02}
+
+Ca sử dụng \texttt{UC02} quy định các nghiệp vụ quản trị vòng đời người dùng và nguyên tắc an toàn chống mất quyền điều hành hệ thống, được tổng hợp trong Bảng~\ref{tab:uc02}.
+
+\begin{table}[htbp]
+\centering
+\caption{Đặc tả ca sử dụng UC02 -- Quản lý tài khoản và bảo vệ ADMIN cuối cùng}
+\label{tab:uc02}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC02 -- Quản lý tài khoản và bảo vệ quản trị viên cuối cùng} \\
+\midrule
+Tác nhân chính & Quản trị viên (\texttt{ADMIN}). \\
+\midrule
+Tiền điều kiện & Người dùng đã đăng nhập với vai trò \texttt{ADMIN}; các tài khoản không phải \texttt{ADMIN} nếu gọi mã lệnh quản trị sẽ nhận lỗi \texttt{PERMISSION\_DENIED}. \\
+\midrule
+Luồng sự kiện chính &
+1. Quản trị viên mở tab quản lý người dùng, lọc danh sách theo vai trò, trạng thái hoặc từ khóa thông qua lệnh \texttt{REQ\_ADM\_LIST\_USERS} (\texttt{0x70}).\newline
+2. Để cấp tài khoản giảng viên hoặc quản trị viên mới, quản trị viên nhập thông tin và gửi \texttt{REQ\_ADM\_CREATE\_USER} (\texttt{0x72}); máy chủ sinh \textit{salt} ngẫu nhiên, băm mật khẩu khởi tạo và đánh dấu bắt buộc đổi mật khẩu khi đăng nhập lần đầu.\newline
+3. Để thay đổi trạng thái (\texttt{ACTIVE}/\texttt{LOCKED}) hoặc chuyển đổi vai trò, quản trị viên xác nhận trên hộp thoại cảnh báo và gửi \texttt{REQ\_ADM\_UPDATE\_USER} (\texttt{0x74}).\newline
+4. Để cấp lại quyền truy cập cho người dùng quên mật khẩu, quản trị viên dùng \texttt{REQ\_ADM\_RESET\_PWD} (\texttt{0x76}) để đặt mật khẩu tạm và đặt lại \texttt{failed\_attempts = 0}.\newline
+5. Khi cập nhật trạng thái khóa, đổi vai trò hoặc đặt lại mật khẩu thành công, máy chủ lập tức thu hồi mọi phiên bộ nhớ đang hoạt động của tài khoản đích, ngắt socket liên quan và ghi đầy đủ người thực hiện, đối tượng, hành động vào nhật ký. \\
+\midrule
+Luồng sự kiện phát sinh (Lỗi) &
+\textbf{E1 -- Tự khóa hoặc tự hạ quyền chính mình:} Máy chủ kiểm tra \textit{user\_id} đích trùng với phiên hiện tại và từ chối ngay.\newline
+\textbf{E2 -- Khóa hoặc hạ quyền \texttt{ADMIN} cuối cùng:} Trong giao dịch nguyên tử của cơ sở dữ liệu, nếu câu lệnh sẽ khiến số lượng bản ghi có \texttt{role = 'ADMIN'} và \texttt{status = 'ACTIVE'} giảm xuống 0, giao dịch hoàn tác và trả về lỗi bảo vệ hệ thống.\newline
+\textbf{E3 -- Trùng tên đăng nhập:} Lệnh tạo mới bị từ chối với lỗi trùng lặp dữ liệu. \\
+\midrule
+Hậu điều kiện & Dữ liệu trong bảng \texttt{users} được cập nhật nguyên tử, các phiên cũ bị vô hiệu hóa tức thì và nhật ký kiểm toán được lưu vết đầy đủ. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{UC03: Tạo phòng thi và chỉ định danh sách thí sinh}
+\label{subsection:uc03}
+
+Ca sử dụng \texttt{UC03} bảo đảm tính khép kín của phòng thi chính thức bằng cách kiểm tra đủ ngân hàng câu hỏi đầu vào và khóa danh sách thí sinh được chỉ định ngay từ giai đoạn chuẩn bị, như trình bày ở Bảng~\ref{tab:uc03}.
+
+\begin{table}[htbp]
+\centering
+\caption{Đặc tả ca sử dụng UC03 -- Tạo phòng thi và chỉ định danh sách thí sinh}
+\label{tab:uc03}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC03 -- Tạo phòng thi và chỉ định danh sách thí sinh} \\
+\midrule
+Tác nhân chính & Giáo viên (\texttt{TEACHER}). \\
+\midrule
+Tiền điều kiện & Đã đăng nhập với vai trò \texttt{TEACHER}; hệ thống có danh mục môn học và đủ câu hỏi đã duyệt thuộc mục đích thi chính thức (\texttt{status = 'APPROVED'}, \texttt{usage\_type = 'EXAM'}). \\
+\midrule
+Luồng sự kiện chính &
+1. Giáo viên mở biểu mẫu tạo phòng, chọn môn học, tên phòng, thời lượng làm bài (phút), tổng số câu hỏi và phân bổ số câu theo ba mức độ khó (\texttt{easy\_count}, \texttt{med\_count}, \texttt{hard\_count}).\newline
+2. Client gửi \texttt{REQ\_CREATE\_ROOM} (\texttt{0x10}); máy chủ kiểm tra ràng buộc tổng ba mức độ bằng tổng số câu và truy vấn đếm số câu \texttt{APPROVED} loại \texttt{EXAM} cho từng mức khó trong môn đã chọn.\newline
+3. Khi ngân hàng câu hỏi đáp ứng đủ, máy chủ sinh mã phòng duy nhất, ghi bản ghi mới vào \texttt{exam\_rooms} với trạng thái \texttt{WAITING} và \texttt{created\_by} là định danh giáo viên, trả \texttt{RES\_CREATE\_ROOM} (\texttt{0x11}).\newline
+4. Giáo viên yêu cầu danh sách sinh viên đang hoạt động qua \texttt{REQ\_LIST\_STUDENTS} (\texttt{0x1B}), chọn những thí sinh tham gia ca thi và gửi \texttt{REQ\_ASSIGN\_STUDENTS} (\texttt{0x19}).\newline
+5. Máy chủ xác minh quyền sở hữu phòng của giáo viên, kiểm tra các tài khoản được gán đều có vai trò \texttt{STUDENT} và trạng thái \texttt{ACTIVE}, sau đó cập nhật bảng \texttt{room\_participants} với \texttt{join\_status = 'ASSIGNED'}. \\
+\midrule
+Luồng sự kiện phát sinh (Lỗi) &
+\textbf{E1 -- Thiếu câu hỏi theo cơ cấu:} Nếu bất kỳ mức độ khó nào không đủ câu \texttt{APPROVED/EXAM}, máy chủ từ chối tạo phòng và thông báo số lượng câu thiếu.\newline
+\textbf{E2 -- Không phải chủ phòng:} Nếu giáo viên khác hoặc vai trò khác gửi lệnh chỉ định thí sinh cho phòng không do mình tạo, máy chủ trả \texttt{PERMISSION\_DENIED}.\newline
+\textbf{E3 -- Gán tài khoản không hợp lệ:} Tài khoản không phải \texttt{STUDENT} hoặc đang bị khóa sẽ bị từ chối chỉ định. \\
+\midrule
+Hậu điều kiện & Phòng thi tồn tại ở trạng thái \texttt{WAITING}; danh sách thí sinh được phép vào phòng được cố định trong \texttt{room\_participants} và hiển thị trên bảng phòng của đúng các sinh viên đó. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{UC04: Bắt đầu ca thi, chuẩn bị 5 phút và phát đề cá nhân}
+\label{subsection:uc04}
+
+Ca sử dụng \texttt{UC04} điều phối giai đoạn chuyển tiếp nhạy cảm từ phòng chờ sang phòng thi đang chạy, xử lý thí sinh vào trễ trong ngưỡng 300~giây chuẩn bị và cấp đề riêng đã xáo cho từng thí sinh, theo Bảng~\ref{tab:uc04}.
+
+\begin{table}[htbp]
+\centering
+\caption{Đặc tả ca sử dụng UC04 -- Bắt đầu ca thi, chuẩn bị 5 phút và phát đề cá nhân}
+\label{tab:uc04}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC04 -- Bắt đầu ca thi, chuẩn bị 5 phút và phát đề cá nhân} \\
+\midrule
+Tác nhân chính & Giáo viên (chủ phòng) và Thí sinh được chỉ định; Bộ đếm thời gian máy chủ. \\
+\midrule
+Tiền điều kiện & Phòng đang ở trạng thái \texttt{WAITING}; chủ phòng có quyền bắt đầu phòng ngay cả khi chưa có sinh viên nào vào sảnh trước đó. \\
+\midrule
+Luồng sự kiện chính &
+1. Sinh viên thuộc danh sách chỉ định vào sảnh bằng \texttt{REQ\_JOIN\_ROOM} (\texttt{0x14}); hệ thống ghi \texttt{join\_status = 'JOINED'} và thời điểm \texttt{joined\_at}.\newline
+2. Giáo viên bấm Bắt đầu ca thi gửi \texttt{REQ\_START\_ROOM} (\texttt{0x16}); máy chủ cập nhật có điều kiện trạng thái phòng từ \texttt{WAITING} sang \texttt{RUNNING}, ghi nhận mốc \texttt{start\_time}.\newline
+3. Máy chủ phát thông báo \texttt{NOTIFY\_EXAM\_PREP} (\texttt{0x1F}) cho thí sinh đã có mặt trong sảnh và mở cửa sổ chuẩn bị dài 300~giây (5~phút) tính từ mốc chuyển \texttt{RUNNING}.\newline
+4. Sinh viên bấm nút xác nhận sẵn sàng làm bài gửi \texttt{REQ\_EXAM\_READY} (\texttt{0x25}) (hoặc máy chủ tự chuyển tiếp khi hết 300~giây chuẩn bị).\newline
+5. Với từng thí sinh sẵn sàng, máy chủ bốc đúng cơ cấu câu \texttt{APPROVED/EXAM}, xáo thứ tự câu hỏi và xáo ngẫu nhiên bốn phương án A/B/C/D riêng cho phiên đó, lưu ánh xạ chấm điểm phía máy chủ và gửi \texttt{NOTIFY\_START\_EXAM} (\texttt{0x17}) (không chứa đáp án đúng).\newline
+6. Client dựng màn hình làm bài và phản hồi gói tin \texttt{ACK\_EXAM\_RCV} (\texttt{0x18}). Đồng hồ cá nhân của thí sinh đếm ngược đủ thời lượng cấu hình của phòng. \\
+\midrule
+Luồng sự kiện phát sinh &
+\textbf{A1 -- Vào trễ trong 5 phút đầu:} Sinh viên được chỉ định kết nối sau khi phòng vừa chuyển sang \texttt{RUNNING} vẫn được phép vào sảnh qua \texttt{REQ\_JOIN\_ROOM} miễn chưa hết 300~giây từ \texttt{start\_time}, và dùng phần thời gian chuẩn bị còn lại.\newline
+\textbf{E1 -- Vắng mặt quá cửa sổ chuẩn bị:} Hết 300~giây từ lúc bắt đầu phòng, sinh viên còn trạng thái \texttt{ASSIGNED} bị từ chối vào phòng, máy chủ tự ghi kết quả 0~điểm cho sinh viên vắng mặt và phát thông báo vào hộp thông báo cá nhân.\newline
+\textbf{E2 -- Sinh viên ngoài danh sách:} Lệnh \texttt{REQ\_JOIN\_ROOM} bị từ chối ngay. \\
+\midrule
+Hậu điều kiện & Từng thí sinh có mặt sở hữu bộ đề xáo riêng và bộ đếm thời gian độc lập trên máy chủ; thí sinh vắng mặt được chốt kết quả 0~điểm để không cản trở việc đóng phòng. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{UC05: Làm bài, đóng băng đồng hồ và phục hồi mất kết nối}
+\label{subsection:uc05}
+
+Vì \texttt{UC05} chứa nhiều nhánh rẽ bất đồng bộ về quản lý thời gian cá nhân, lưu đệm định kỳ và xử lý mất kết nối vượt ngưỡng, ngoài Bảng đặc tả~\ref{tab:uc05}, quy trình chi tiết của ca sử dụng này còn được minh họa bằng Biểu đồ hoạt động tại Hình~\ref{fig:act_uc05_recovery}.
+
+\begin{table}[htbp]
+\centering
+\caption{Đặc tả ca sử dụng UC05 -- Làm bài, đóng băng đồng hồ và phục hồi mất kết nối}
+\label{tab:uc05}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC05 -- Làm bài, đóng băng đồng hồ và phục hồi mất kết nối} \\
+\midrule
+Tác nhân chính & Thí sinh (\texttt{STUDENT}) và Bộ đếm thời gian máy chủ. \\
+\midrule
+Tiền điều kiện & Thí sinh đã nhận đề thành công (\texttt{NOTIFY\_START\_EXAM}), phiên làm bài đang hoạt động và chưa nộp bài. \\
+\midrule
+Luồng sự kiện chính &
+1. Mỗi khi thí sinh chọn hoặc thay đổi phương án trả lời ở bất kỳ câu hỏi nào, client gửi \texttt{REQ\_UPDATE\_ANS} (\texttt{0x20}) chứa định danh câu và đáp án hiển thị hiện tại.\newline
+2. Máy chủ kiểm tra trạng thái phiên hợp lệ, ánh xạ ngược từ phương án xáo về phương án gốc, lưu lựa chọn vào \textit{Session Cache} trên RAM và phản hồi \texttt{RES\_UPDATE\_ANS} (\texttt{0x21}).\newline
+3. Cứ khoảng mỗi 10~giây hoặc khi có sự kiện đóng băng, máy chủ đồng bộ trạng thái xuống bảng \texttt{exam\_session\_snapshots} (lưu danh sách câu hỏi, đáp án hiện có, \texttt{remaining\_sec}, \texttt{disconnect\_count}).\newline
+4. Khi thí sinh bấm nộp bài sớm, client gửi \texttt{REQ\_SUBMIT\_EXAM} (\texttt{0x22}); máy chủ chấm điểm theo thang 10 (\textit{số câu đúng / tổng số câu $\times$ 10}), lưu bản ghi chống trùng vào \texttt{exam\_results} và trả về \texttt{RES\_SUBMIT\_EXAM} (\texttt{0x23}). \\
+\midrule
+Luồng sự kiện phát sinh (Mất mạng \& hết giờ) &
+\textbf{A1 -- Đứt kết nối mạng tạm thời:} Khi \texttt{select()} phát hiện socket đóng hoặc \textit{EOF}, nếu thí sinh đang thi chưa nộp, máy chủ lập tức đóng băng đồng hồ cá nhân (\texttt{paused = true}), tăng \texttt{disconnect\_count} thêm 1, lưu ảnh chụp ngay lập tức và mở bộ đếm ân hạn 300~giây. Nếu \texttt{disconnect\_count} $\le 3$ và thí sinh gửi \texttt{REQ\_RECONNECT} (\texttt{0x06}) kịp trong 300~giây, máy chủ khôi phục nguyên trạng đề bài, các đáp án đã chọn và cho chạy tiếp đồng hồ từ \texttt{remaining\_sec}.\newline
+\textbf{E1 -- Vượt quá 3 lần mất mạng hoặc hết 300 giây ân hạn:} Máy chủ chuyển sang cơ chế tự động nộp bài (\texttt{AUTO\_SUBMIT}), chấm các đáp án đã ghi nhận trong snapshot/cache và chốt kết quả vào \texttt{exam\_results}.\newline
+\textbf{E2 -- Hết giờ làm bài cá nhân:} Khi \texttt{remaining\_sec} về 0, máy chủ tự thu bài, gửi \texttt{NOTIFY\_TIME\_OUT} (\texttt{0x24}) kèm kết quả chấm và chặn mọi lệnh sửa đáp án đến sau. \\
+\midrule
+Hậu điều kiện & Kết quả bài thi được ghi nhận duy nhất một lần trong \texttt{exam\_results}; ảnh chụp tạm được giải phóng khỏi luồng chạy; phòng kiểm tra điều kiện chuyển sang \texttt{FINISHED}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.55cm]
+    \node[circle, fill=nqNavy, inner sep=3.5pt] (s) at (0, 0) {};
+    \node[nqbox, text width=6.0cm] (run) at (0, -1.0) {Đang làm bài: nhận \texttt{REQ\_UPDATE\_ANS}, lưu Cache \& Snapshot định kỳ 10s};
+    \node[diamond, aspect=2.3, draw=nqNavy, fill=blue!5, thick, font=\footnotesize\bfseries, align=center] (ev) at (0, -2.7) {Sự kiện xảy ra?};
+
+    \node[nqbox, text width=4.0cm] (sub) at (-5.2, -4.6) {Nộp sớm hoặc\\hết giờ cá nhân};
+    \node[nqbox, text width=4.4cm] (disc) at (5.2, -4.6) {Đứt socket TCP:\\đóng băng \texttt{remaining\_sec}, tăng \texttt{disconnect\_count}};
+
+    \node[diamond, aspect=2.2, draw=nqAmber, fill=yellow!8, thick, font=\footnotesize\bfseries, align=center] (lim) at (5.2, -6.5) {Số lần $\le 3$ \&\\trong 300s ân hạn?};
+
+    \node[nqstate, text width=4.2cm] (rec) at (0.2, -8.3) {Nhận \texttt{REQ\_RECONNECT}: nạp lại đề, đáp án \& chạy tiếp đồng hồ};
+    \node[nqbox, text width=4.6cm, draw=nqRed, fill=red!6] (auto) at (5.2, -9.8) {\texttt{AUTO\_SUBMIT}: tự chấm từ đáp án đã lưu};
+    \node[nqbox, text width=4.2cm, draw=nqGreen, fill=green!6] (grade) at (-5.2, -9.8) {Chấm thang 10 \& ghi chống trùng \texttt{exam\_results}};
+
+    \draw[nqarrow] (s) -- (run);
+    \draw[nqarrow] (run) -- (ev);
+    \draw[nqarrow] (ev.west) -| node[above, pos=0.25, font=\scriptsize] {Nộp / Hết giờ} (sub.north);
+    \draw[nqarrow] (ev.east) -| node[above, pos=0.25, font=\scriptsize] {Mất kết nối} (disc.north);
+    \draw[nqarrow] (sub) -- (grade);
+    \draw[nqarrow] (disc) -- (lim);
+    \draw[nqarrow] (lim.west) -| node[above, pos=0.3, font=\scriptsize] {Có} (rec.north);
+    \draw[nqarrow] (lim.south) -- node[right, font=\scriptsize] {Không (Quá hạn / Lần $>3$)} (auto.north);
+    \draw[nqarrow] (rec.north) |- (run.east);
+    \draw[nqarrow] (auto.west) -- (grade.east);
+\end{tikzpicture}%
+}
+\caption{Biểu đồ hoạt động chi tiết cơ chế đóng băng và khôi phục bài thi (UC05)}
+\label{fig:act_uc05_recovery}
+\end{figure}
+
+Logic khôi phục trên Hình~\ref{fig:act_uc05_recovery} bảo đảm công bằng tuyệt đối cho thí sinh gặp sự cố hạ tầng mạng thông qua việc đóng băng thời gian thay vì trừ lẹm quỹ giờ làm bài, song đồng thời giới hạn chặt số lần mất mạng (tối đa 3~lần) và tổng thời gian chờ từng lượt (tối đa 300~giây) để ngăn hành vi lợi dụng rút dây mạng câu giờ.
+
+\subsection{UC06: Soạn thảo và kiểm duyệt câu hỏi hai bước}
+\label{subsection:uc06}
+
+Ca sử dụng \texttt{UC06} quy định vòng đời chuẩn hóa câu hỏi trắc nghiệm từ khâu biên soạn của Giáo viên đến bước phê duyệt độc lập của Quản trị viên như trong Bảng~\ref{tab:uc06}.
+
+\begin{table}[htbp]
+\centering
+\caption{Đặc tả ca sử dụng UC06 -- Soạn thảo và kiểm duyệt câu hỏi hai bước}
+\label{tab:uc06}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC06 -- Soạn thảo và kiểm duyệt câu hỏi hai bước} \\
+\midrule
+Tác nhân chính & Giáo viên (\texttt{TEACHER}) và Quản trị viên (\texttt{ADMIN}). \\
+\midrule
+Tiền điều kiện & Người dùng đã đăng nhập với vai trò \texttt{TEACHER} (khi soạn/gửi duyệt) hoặc \texttt{ADMIN} (khi phê duyệt/từ chối); môn học mục tiêu đã tồn tại trong bảng \texttt{subjects}. \\
+\midrule
+Luồng sự kiện chính &
+1. Giáo viên nhập môn học, chủ đề, mức độ khó (\texttt{1}: Dễ, \texttt{2}: Trung bình, \texttt{3}: Khó), mục đích sử dụng (\texttt{PRACTICE} hoặc \texttt{EXAM}), nội dung câu hỏi, 4~phương án A--D, đáp án đúng và lời giải thích, sau đó gửi \texttt{REQ\_ADD\_QUESTION} (\texttt{0x50}).\newline
+2. Máy chủ lưu bản ghi vào bảng \texttt{questions} với \texttt{status = 'DRAFT'} và \texttt{created\_by} là giáo viên hiện tại.\newline
+3. Giáo viên có thể sửa lại nội dung qua \texttt{REQ\_EDIT\_QUESTION} (\texttt{0x55}) khi còn ở \texttt{DRAFT}, rồi gửi lệnh \texttt{REQ\_SUBMIT\_REVIEW} (\texttt{0x54}) để chuyển sang \texttt{UNDER\_REVIEW}.\newline
+4. Quản trị viên mở danh sách câu hỏi chờ duyệt qua \texttt{REQ\_LIST\_QUESTIONS} (\texttt{0x52}), thẩm định nội dung và gửi \texttt{REQ\_REVIEW\_QUES} (\texttt{0x51}).\newline
+5. Nếu phê duyệt, câu hỏi chuyển sang \texttt{APPROVED}, gán \texttt{approved\_by} và \texttt{approved\_at}; trigger \texttt{enforce\_question\_approver()} trong PostgreSQL kiểm chứng người duyệt là \texttt{ADMIN}. Nếu từ chối, câu hỏi trở lại \texttt{DRAFT} kèm nội dung giải trình trong \texttt{review\_note}. \\
+\midrule
+Luồng sự kiện phát sinh (Lỗi) &
+\textbf{E1 -- Giáo viên tự duyệt hoặc duyệt chéo:} Mọi yêu cầu \texttt{REQ\_REVIEW\_QUES} từ tài khoản \texttt{TEACHER} đều bị lớp phân quyền máy chủ chặn lại với lỗi \texttt{PERMISSION\_DENIED}; đồng thời ràng buộc CSDL từ chối trực tiếp mọi câu lệnh chuyển sang \texttt{APPROVED} nếu \texttt{approved\_by} không thuộc vai trò \texttt{ADMIN}.\newline
+\textbf{E2 -- Sửa câu đã gửi duyệt hoặc đã duyệt:} Hệ thống từ chối cập nhật trực tiếp khi trạng thái khác \texttt{DRAFT}. \\
+\midrule
+Hậu điều kiện & Chỉ những câu hỏi mang trạng thái \texttt{APPROVED} mới được đưa vào luồng bốc đề thi (\texttt{EXAM}) hoặc luyện tập (\texttt{PRACTICE}) tương ứng đúng với \texttt{usage\_type}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{UC07: Luyện tập tự do và thống kê tiến độ}
+\label{subsection:uc07}
+
+Ca sử dụng \texttt{UC07} phục vụ nhu cầu ôn tập thường xuyên của người học mà không làm ảnh hưởng đến bảo mật kho đề thi chính thức, được đặc tả ở Bảng~\ref{tab:uc07}.
+
+\begin{table}[htbp]
+\centering
+\caption{Đặc tả ca sử dụng UC07 -- Luyện tập tự do và thống kê tiến độ}
+\label{tab:uc07}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+\toprule
+Mã \& Tên UC & \textbf{UC07 -- Luyện tập tự do và thống kê tiến độ} \\
+\midrule
+Tác nhân chính & Thí sinh (\texttt{STUDENT}) và Giáo viên (\texttt{TEACHER}). \\
+\midrule
+Tiền điều kiện & Người dùng đã đăng nhập với vai trò \texttt{STUDENT} hoặc \texttt{TEACHER} (\texttt{ADMIN} bị từ chối theo ma trận phân quyền); cơ sở dữ liệu có sẵn câu hỏi thỏa mãn \texttt{status = 'APPROVED'} và \texttt{usage\_type = 'PRACTICE'}. \\
+\midrule
+Luồng sự kiện chính &
+1. Người dùng mở tab Luyện tập, chọn môn học, mức độ khó (hoặc ngẫu nhiên), số câu hỏi (10, 20 hoặc 30~câu) và thời gian làm bài.\newline
+2. Client gửi \texttt{REQ\_PRACTICE} (\texttt{0x30}); máy chủ lọc nghiêm ngặt các câu hỏi \texttt{APPROVED} có \texttt{usage\_type = 'PRACTICE'} (tuyệt đối loại trừ các câu \texttt{EXAM}), xáo ngẫu nhiên và trả về gói đề luyện tập \texttt{RES\_PRACTICE} (\texttt{0x31}).\newline
+3. Người dùng làm bài trên giao diện câu hỏi và gửi nộp bài.\newline
+4. Máy chủ chấm điểm theo thang 10, tổng hợp số câu đúng và trả về đáp án đúng cùng trường giải thích (\texttt{explanation}) của từng câu hỏi, đồng thời lưu kết quả vào bảng \texttt{exam\_results} với \texttt{mode = 'PRACTICE'} và \texttt{room\_id = NULL}.\newline
+5. Người dùng mở tab Lịch sử qua \texttt{REQ\_VIEW\_HISTORY} (\texttt{0x42}); client dùng Cairo vẽ đồ thị đường biểu diễn biến thiên điểm số theo thời gian. \\
+\midrule
+Luồng sự kiện phát sinh (Lỗi) &
+\textbf{E1 -- Không đủ câu hỏi luyện tập:} Máy chủ thông báo rõ số lượng câu hiện có không đủ đáp ứng bộ lọc độ khó/số câu đã chọn.\newline
+\textbf{E2 -- Tài khoản \texttt{ADMIN} truy cập luyện tập:} Máy chủ từ chối với lỗi \texttt{PERMISSION\_DENIED}. \\
+\midrule
+Hậu điều kiện & Kết quả luyện tập và chi tiết đáp án được lưu vết trong lịch sử cá nhân làm dữ liệu đầu vào cho biểu đồ tiến độ. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Yêu cầu phi chức năng}
+\label{section:2.4}
+
+Bên cạnh các ca sử dụng nghiệp vụ, chất lượng vận hành của hệ thống NetQuiz trong môi trường phòng máy được quy định bởi bốn nhóm yêu cầu phi chức năng kỹ thuật và ma trận phân quyền thống nhất toàn hệ thống.
+
+\textbf{Hiệu năng và khả năng phục vụ đồng thời:} Máy chủ được thiết kế đáp ứng hàng trăm máy trạm kết nối đồng thời trong mạng \gls{LAN} với bảng quản lý tối đa 256~phiên hoạt động cùng lúc và sử dụng vòng lặp \texttt{select()} không chặn có ngưỡng chờ 1~giây. Toàn bộ các truy vấn tới PostgreSQL phải được chuyển sang nhóm bốn luồng công nhân nền nhằm bảo đảm thao tác truy vấn mạng Internet tới Supabase không chặn việc phản hồi gói tin của các thí sinh khác đang thi trong cùng phòng.
+
+\textbf{Độ tin cậy và khả năng chống lỗi đường truyền:} Giao thức truyền thông \gls{TCP} phải miễn nhiễm hoàn toàn trước tình trạng phân mảnh hay dính gói qua kích thước đầu gói cố định 16~byte và kiểm tra tính toàn vẹn nội dung bằng mã kiểm lỗi tổng bù một theo chuẩn RFC~1071. Đối với bài thi chính thức, dữ liệu lựa chọn đáp án và thời gian còn lại phải được sao lưu xuống bảng \texttt{exam\_session\_snapshots} theo chu kỳ khoảng 10~giây kết hợp với ghi tức thì tại thời điểm phát hiện đứt kết nối để bảo đảm ngưỡng ân hạn phục hồi 300~giây hoạt động chính xác. Việc ghi kết quả thi vào \texttt{exam\_results} phải có cơ chế chống ghi trùng khi thí sinh nộp bài đồng thời với sự kiện hết giờ.
+
+\textbf{Bảo mật và kiểm soát truy cập theo vai trò (\gls{RBAC}):} Hệ thống không tin cậy bất kỳ ràng buộc nào chỉ ở phía giao diện mà thực thi kiểm tra quyền hai lớp tại máy chủ: lớp thứ nhất đối chiếu mã lệnh yêu cầu với bảng quyền của vai trò đang gắn trên phiên; lớp thứ hai kiểm tra quyền sở hữu phòng thi của giảng viên hoặc tư cách thí sinh được chỉ định trong phòng. Mật khẩu người dùng bắt buộc gắn \textit{salt} ngẫu nhiên và băm một chiều bằng \gls{SHA256}, xóa sạch vùng nhớ đệm chứa mật khẩu thô ngay sau khi xác thực bằng \texttt{OPENSSL\_cleanse()}, và đường truyền từ máy chủ tới cơ sở dữ liệu Supabase bắt buộc bật mã hóa \gls{TLS} (\texttt{sslmode=require}). Quyền hạn chi tiết của ba vai trò trên toàn bộ hệ thống được chuẩn hóa trong Bảng~\ref{tab:ch2_rbac_matrix}.
+
+\begin{table}[htbp]
+\centering
+\caption{Ma trận phân quyền truy cập theo vai trò (RBAC) trong toàn hệ thống NetQuiz}
+\label{tab:ch2_rbac_matrix}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X >{\centering\arraybackslash}p{2.3cm} >{\centering\arraybackslash}p{2.8cm} >{\centering\arraybackslash}p{3.0cm}}
+\toprule
+\textbf{Nhóm chức năng / Tài nguyên} & \textbf{ADMIN} & \textbf{TEACHER} & \textbf{STUDENT} \\
+\midrule
+Đăng nhập / Đổi mật khẩu / Khôi phục phiên & Có & Có & Có \\
+Tự đăng ký ở màn hình đăng nhập & Không & Không & Chỉ tạo \texttt{STUDENT} \\
+Tạo, khóa/mở khóa, đổi role, reset mật khẩu & Có & Không & Không \\
+Quản lý danh mục môn học & Thêm / Ẩn / Sửa & Chỉ xem & Chỉ xem \\
+Xem nhật ký hệ thống & Thống kê toàn cục & Không & Không \\
+Ngắt phiên người dùng, đóng/hủy phòng cưỡng chế & Có & Không & Không \\
+Xem ngân hàng câu hỏi & Tất cả mọi trạng thái & Câu tự tạo \& \texttt{APPROVED} & Không \\
+Thêm, sửa câu \texttt{DRAFT} \& gửi \texttt{UNDER\_REVIEW} & Không & Có (câu của mình) & Không \\
+Phê duyệt / từ chối câu \texttt{UNDER\_REVIEW} & Duy nhất được phép & Không & Không \\
+Tạo phòng, chỉ định thí sinh, bắt đầu ca thi & Không & Chỉ phòng mình tạo & Không \\
+Xem danh sách phòng thi & Tất cả các phòng & Phòng mình tạo & Phòng được chỉ định \\
+Vào sảnh và làm bài thi chính thức & Chỉ xem trạng thái & Chỉ giám sát phòng mình & Chỉ phòng được gán (\texttt{WAITING} / 5p đầu) \\
+Tham gia chế độ luyện tập (\texttt{PRACTICE}) & Không & Có & Có \\
+Xem kết quả phòng thi & Tất cả các phòng & Phòng mình tạo & Chỉ điểm cá nhân (sau \texttt{FINISHED}) \\
+Lịch sử làm bài và đồ thị Cairo & Thống kê toàn cục & Phổ điểm theo phòng & Tiến độ điểm cá nhân \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Tính khả dụng và khả năng bảo trì:} Giao diện \gls{GTK} cần tự động ẩn hoặc vô hiệu hóa các màn hình ngoài phạm vi vai trò, yêu cầu hộp thoại xác nhận hai bước cho mọi thao tác quản trị có tác động diện rộng (khóa tài khoản, ngắt phiên, đóng hoặc hủy phòng), đồng thời duy trì ghi nhật ký nhất quán tại cả thiết bị đầu cuối máy khách, máy chủ và cơ sở dữ liệu để hỗ trợ truy vết khi vận hành.
+
+Chương~2 đã hoàn thành bức tranh toàn cảnh về yêu cầu chức năng và phi chức năng của hệ thống thông qua khảo sát đối chiếu, phân rã ca sử dụng, đặc tả các luồng xử lý trọng yếu và xác lập ma trận phân quyền \gls{RBAC}. Trên cơ sở các đòi hỏi khắt khe về độ trễ, xử lý luồng byte \gls{TCP}, đồng thời hóa truy vấn cơ sở dữ liệu và bảo mật đã phân tích, Chương~\ref{chapter:Technology} tiếp theo sẽ khảo sát và luận chứng việc lựa chọn các công nghệ nền tảng nhằm hiện thực hóa hệ thống.
+
+\end{document}
